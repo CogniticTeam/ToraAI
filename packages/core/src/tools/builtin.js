@@ -11,6 +11,7 @@ import { readFileSync, writeFileSync, statSync, readdirSync, mkdirSync } from 'n
 import { relative, dirname } from 'node:path';
 import { redact, resolveInRoots, cachedRoots } from '../security.js';
 import { acquireShell, installShellExitHook, runOnce, releaseShell } from './shell.js';
+import { sandboxOptionsForContext } from './shell-sandbox.js';
 import { gitIsWrite } from './git.js';
 import { gitTools } from './git.js';
 import { repoMapTools } from './repomap.js';
@@ -22,6 +23,7 @@ import { taskTools } from './tasks.js';
 import { memoryTools } from './memory.js';
 import { lspTools } from './lsp.js';
 import { semanticTools } from './semantic.js';
+import {webPreviewTool} from './web-preview.js';
 
 installShellExitHook();
 
@@ -45,6 +47,7 @@ const ALIASES = {
   lsp: 'Lsp', symbol: 'Lsp', symbols: 'Lsp', definition: 'Lsp', goto_definition: 'Lsp',
   find_references: 'Lsp', references: 'Lsp', diagnostics: 'Lsp', hover: 'Lsp',
   browser: 'Browser', browse: 'Browser', web_browser: 'Browser', webbrowser: 'Browser',
+  webpreview: 'WebPreview', web_preview: 'WebPreview',
   computer: 'Computer', desktop: 'Computer', screen: 'Computer', mouse: 'Computer', keyboard: 'Computer'
 };
 
@@ -61,7 +64,7 @@ export function canonicalToolName(name) {
 export function toolCategory(name, args = {}) {
   switch (canonicalToolName(name)) {
     case 'Read': case 'Glob': case 'Grep': case 'WebFetch': case 'WebSearch': case 'RepoMap':
-    case 'Lsp': case 'Search':
+    case 'Lsp': case 'Search': case 'WebPreview':
       return 'read';
     case 'Write': case 'Edit':
       return 'write';
@@ -82,7 +85,7 @@ export function toolCategory(name, args = {}) {
     case 'TaskGet': case 'TaskList':
       return 'read';
     case 'MemorySave': case 'MemorySearch': case 'MemoryList': case 'MemoryForget':
-      // 记忆工具只读写 ~/.vega/asapi/memories.json（用户记忆数据），不触碰
+      // 记忆工具只读写 ~/.tora/asapi/memories.json（用户记忆数据），不触碰
       // 工作区文件，归 write 会让默认权限模式每次弹确认卡，功能形同虚设；
       // 全归 read 放行。Forget 虽是删除，但删的是记忆不是文件，且指引限定
       // 只在用户明确要求时使用。
@@ -242,24 +245,25 @@ export const bashTool = {
   async execute({ command, timeout = 120000, reset = false }, ctx) {
     if (!ctx?.cwd) return '工具不可用：未选择工作目录。';
     const limit = ctx.toolOutputLimit ?? 6000;
-    if (reset) releaseShell(ctx.cwd);
+    if (reset) releaseShell(ctx.cwd, ctx.shellOwner);
+    const sandbox = sandboxOptionsForContext(ctx);
 
     const persistent = ctx.persistentShell !== false;
     let res;
     if (persistent) {
-      const sh = acquireShell(ctx.cwd);
+      const sh = acquireShell(ctx.cwd, sandbox, ctx.shellOwner);
       if (sh) {
         res = await sh.run(command, timeout, ctx.signal);
         if (res.broken) {
           // shell 会话挂了 → 回退一次性执行，并让上层不再复用这条 shell
-          releaseShell(ctx.cwd);
-          res = await runOnce(command, ctx.cwd, timeout, ctx.signal);
+          releaseShell(ctx.cwd, ctx.shellOwner);
+          res = await runOnce(command, ctx.cwd, timeout, ctx.signal, sandbox);
         }
       } else {
-        res = await runOnce(command, ctx.cwd, timeout, ctx.signal);
+        res = await runOnce(command, ctx.cwd, timeout, ctx.signal, sandbox);
       }
     } else {
-      res = await runOnce(command, ctx.cwd, timeout, ctx.signal);
+      res = await runOnce(command, ctx.cwd, timeout, ctx.signal, sandbox);
     }
 
     // cd 会改变后续所有工具的工作目录（这是持久 shell 的核心价值）
@@ -705,6 +709,7 @@ export const builtinTools = [
   ...lspTools,
   ...semanticTools,
   ...browserTools,
+  webPreviewTool,
   ...computerTools,
   ...taskTools,
   ...memoryTools,

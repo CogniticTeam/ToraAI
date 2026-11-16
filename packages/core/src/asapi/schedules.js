@@ -1,8 +1,8 @@
 // 定时任务（Schedule）：cron 定时触发 agent 运行。
 //
 // 持久化：
-//   ~/.vega/schedules.json       —— 任务记录数组（结构对齐前端 ScheduleRecord）
-//   ~/.vega/schedule-runs.json   —— 执行历史 { scheduleId: [{session_id, at}] }
+//   ~/.tora/schedules.json       —— 任务记录数组（结构对齐前端 ScheduleRecord）
+//   ~/.tora/schedule-runs.json   —— 执行历史 { scheduleId: [{session_id, at}] }
 //
 // 运行时：startScheduler() 单例 setInterval（unref，不挂住进程退出），
 //   每 20 秒按任务各自的时区做一次 5 段 cron 匹配；同一「分钟键」只触发一次。
@@ -10,10 +10,10 @@
 //   避免本模块与 bridge/store 形成循环依赖。
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { VEGA_DIR } from '../config.js';
+import { TORA_DIR } from '../config.js';
 
-const SCHEDULES_PATH = join(VEGA_DIR, 'schedules.json');
-const RUNS_PATH = join(VEGA_DIR, 'schedule-runs.json');
+const SCHEDULES_PATH = join(TORA_DIR, 'schedules.json');
+const RUNS_PATH = join(TORA_DIR, 'schedule-runs.json');
 const TICK_MS = 20_000;
 const MAX_RUNS_PER_SCHEDULE = 50;
 
@@ -240,16 +240,27 @@ export function listRuns(scheduleId) {
 export function setScheduleFireHandler(fn) {
   fireHandler = typeof fn === 'function' ? fn : null;
 }
+let schedulePaused=()=>false;
+const deferredSchedules=new Map();
+export function setSchedulePauseProvider(fn){schedulePaused=typeof fn==='function'?fn:()=>false;}
 
 /** 评估一轮：匹配到点的任务并触发（供定时器与测试调用）。 */
 export async function evaluateSchedules(now = new Date()) {
   const fired = [];
-  for (const sched of listSchedules()) {
+  const current=listSchedules(),due=new Map();
+  for(const [key,id] of deferredSchedules){const sched=current.find(item=>item.id===id&&item.data?.enabled);if(sched&&!firedKeys.has(key))due.set(key,sched);else deferredSchedules.delete(key);}
+  for (const sched of current) {
     if (!sched.data?.enabled) continue;
     const parts = tzParts(now, sched.data.timezone || 'UTC');
     const key = `${sched.id}:${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
     if (firedKeys.has(key)) continue;
     if (!cronMatches(sched.data.cron_expression, parts)) continue;
+    due.set(key,sched);
+  }
+  for(const [key,sched] of due){
+    if(!getSchedule(sched.id)?.data?.enabled){deferredSchedules.delete(key);continue;}
+    if(schedulePaused()){deferredSchedules.set(key,sched.id);continue;}
+    deferredSchedules.delete(key);
     firedKeys.add(key);
     let sessionId = null;
     try {

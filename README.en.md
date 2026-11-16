@@ -2,95 +2,125 @@
 
 <div align="center">
 
-<img src="logo.PNG" width="120" alt="CoCode logo" />
+<img src="logo.PNG" width="120" alt="Tora logo" />
 
-# CoCode — A Comprehensive Coding Agent
+# Tora — A Comprehensive Coding Agent
 
-**Bring Your Own Model · Low-Token, High-Efficiency · Electron + CLI**
+**Bring Your Own Model · Low-Token, High-Efficiency · CLI / Electron / iOS**
 
 </div>
 
-A self-hosting-friendly coding agent. The frontend adopts an [agentscope](https://github.com/agentscope-ai/agentscope)-style UI (sidebar session list + tool call cards + streaming chat + permission confirmation cards), while the core engine is **zero-dependency**, protocol-complete, and works with any OpenAI-compatible model.
+A self-hosting-friendly coding agent with a **CLI, an Electron desktop edition and a native iOS client**. The desktop edition adopts an [agentscope](https://github.com/agentscope-ai/agentscope)-style UI (sidebar session list + tool call cards + streaming chat + permission confirmation cards), while the core engine is **zero-dependency**, protocol-complete, and works with any OpenAI-compatible endpoint, the native Anthropic Messages API, or a ChatGPT/Codex subscription.
 
 ## ✨ Features
 
-- **Bring your own model**: any OpenAI-compatible endpoint (OpenAI / DeepSeek / Zhipu / Moonshot / Ollama / vLLM…); when the model doesn't support `tool_calls`, it automatically falls back to text-based ReAct instead of breaking entirely
+This repository covers the Tora application and its included tools (CLI, Electron desktop edition, iOS client and the optional account worker). Website source, website assets and operational content are maintained separately and are not part of this open-source repository.
+
+Website history was removed from public branches and tags on 2026-10-01. If you cloned this repository earlier, clone it again rather than merging or pushing the old history. Before publishing, run `npm run verify:public-source` and `node scripts/test-public-source-boundary.mjs --history`.
+
+- **Bring your own model**: any OpenAI-compatible endpoint (OpenAI / DeepSeek / Zhipu / Moonshot / Ollama / vLLM…), plus the native Anthropic Messages API and ChatGPT/Codex subscriptions (device-code authorization, Responses streaming); when the model doesn't support `tool_calls`, it automatically falls back to text-based ReAct instead of breaking entirely
 - **Do more with fewer tokens**: repo map + local code index (symbol / semantic inverted) + automatic context management (evicting old tool outputs + history summarization) + tool output truncation + prompt cache + change-aware context
 - **Zero-dependency core**: the core package depends on no npm modules — pure Node.js (≥18) + fetch
-- **18 built-in tools**: `Bash` `Read` `Write` `Edit` `Glob` `Grep` `WebFetch` `WebSearch` `Git` `RepoMap` `Checkpoint` `Lsp` `Search` `Browser` (built-in browser, supports `screenshot` so the model can see the page) + `TaskCreate` `TaskUpdate` `TaskGet` `TaskList` (structured tasks, shown live in the "Plan" panel) + `Subagent` (spawn sub-agents for parallel research; permissions can only go down, never up)
+- **35 built-in tools (excluding dynamic MCP tools)**:
+  - Files & commands: `Bash` `Read` `Write` `Edit` `Glob` `Grep`
+  - Web & browser: `WebFetch` `WebSearch` `Browser` (supports screenshots for the model) `WebPreview`
+  - Code intelligence: `Git` `RepoMap` `Search` `Lsp` `Checkpoint`
+  - Tasks & collaboration: `TaskCreate` `TaskUpdate` `TaskGet` `TaskList` `Subagent` `AskUserQuestion`
+  - Agent teams: `TeamCreate` `AgentCreate` `AgentRun` `AgentMessage` `AgentHandoff` `AgentList` `TeamDocWrite` `TeamDocRead` `TeamDelete`
+  - Long-term memory: `MemorySave` `MemorySearch` `MemoryList` `MemoryForget`
+  - Computer control: `Computer`
+- **Agent teams**: a captain spawns workers in-session (`AgentCreate` / `AgentRun`) with git-worktree isolation; permissions can only go down, never up
+- **Long-term memory & skills**: `MemorySave` / `MemorySearch` / `MemoryList` / `MemoryForget` plus memory distillation; skill packs, Skill Hub and MCP Hub, custom tools and slash commands
+- **ToCode / ToChat dual modes**: work mode and ordinary chat are separate but share work history; built-in terminal, change previews, webpage previews and a checkpoints panel
+- **Scheduled tasks**: schedules (list / calendar) and automation tasks are dispatched by the engine
+- **Multilingual**: 20 languages/variants on desktop and 15 language/region options on iOS (follow the system, switchable manually)
+- **Optional account service**: auth-worker provides sign-up/login, email codes, passkeys, model-config sync, speech transcription and quotas
 - **MCP server support**: `mcpServers` in `config.json` (stdio transport, same shape as Claude Desktop); tools enter the session as `mcp__server__tool`; visual add/remove and probing in Settings → Advanced
 - **Built-in browser**: the right-side "Browser" panel is a real browser built into the app (Electron `<webview>`) — you can type URLs, log in, and read docs yourself; the Agent can use the `Browser` tool to open pages, read content, click, and type in the very same view
 - **Human-in-the-loop (HITL)**: 5 permission modes + ask-confirmation cards + an allowlist ("always allow" persists in one click)
 - **Lifecycle hooks**: four hook points — `UserPromptSubmit` / `PreToolUse` / `PostToolUse` / `Stop` — driven by arbitrary commands for decisions and context injection
 - **Rollback-able**: a checkpoint is created automatically before every write/execution round; one-click rollback via CLI `/restore` or the desktop "Checkpoints" panel
-- **Debuggable**: every run leaves a replayable timeline (requests / tool calls / permission decisions / context compaction) — CLI `/trace`, desktop "Run History" panel
-- **Two editions**:
+- **Three editions**:
   - **CLI** — terminal REPL with ANSI streaming output and interactive permission confirmations
-  - **Electron desktop** — agentscope-style web UI, local server + Electron shell
+  - **Electron desktop** — agentscope-style web UI with a built-in browser / terminal / music player (Folia) and UI hot updates
+  - **iOS native** — SwiftUI, iOS 26+, chat / model picker / voice / image & video / Apple Intelligence / ChatGPT subscription
 
 ## 📸 Screenshots
 
+Updated on 2026-10-03 using a demo account and sample conversation. No real credentials are shown.
+
 | | |
 |---|---|
-| ![Chat home](docs/screenshots/01-聊天主页-导航栏展开.png) | ![Dark theme](docs/screenshots/19-深色主题.png) |
-| *Chat home · sidebar session list* | *Dark theme* |
-| ![Settings window](docs/screenshots/03-设置窗口.png) | ![Add model](docs/screenshots/12-表单字段顺序-密钥在前.png) |
-| *Settings · connection / advanced options* | *Add model · OpenAI-compatible form* |
+| ![Chat home](docs/screenshots/2026-10-03-chat-home.jpg) | ![Dark theme](docs/screenshots/2026-10-03-dark-chat.jpg) |
+| *Chat home · ToCode and project navigation* | *Dark theme · grouped tool calls and change previews* |
+| ![Settings window](docs/screenshots/2026-10-03-settings.jpg) | ![Add model](docs/screenshots/2026-10-03-add-model.jpg) |
+| *Settings · general preferences and notification sounds* | *Add model · API key and advanced configuration* |
 
 ## 📦 Architecture (monorepo)
 
 ```
 packages/
-├── core/              # Engine + ASAPI protocol adapter (zero-dependency)
+├── core/                        # Engine + ASAPI protocol adapter (zero-dependency)
 │   ├── src/
-│   │   ├── config.js           Model wiring & low-token config (COCODE_HOME redirects the data root)
-│   │   ├── model.js            OpenAI-compatible streaming Chat Completions + SSE parsing + capability probing
-│   │   ├── security.js         Path sandbox / subprocess env sanitization / secret redaction
-│   │   ├── prompt.js           Project instruction injection (COCODE.md / AGENTS.md) + system prompt assembly
-│   │   ├── react.js            Text ReAct action parsing (used when the model lacks function calling)
-│   │   ├── discover.js         Local model auto-discovery (Ollama / LM Studio / vLLM …)
-│   │   ├── commands.js         Custom slash commands (~/.vega/commands/*.md)
-│   │   ├── tools/
-│   │   │   ├── builtin.js      Bash / Read / Write / Edit / Glob / Grep (+ image reading)
-│   │   │   ├── shell.js        Persistent shell sessions (cd / export survive across calls)
-│   │   │   ├── web.js          WebFetch / WebSearch
-│   │   │   ├── git.js          Git tool + repo status probing
-│   │   │   ├── repomap.js      Repository symbol skeleton (proactively saves tokens)
-│   │   │   └── checkpoint.js   Content-addressed checkpoints and rollback
-│   │   ├── context.js          Token estimation + eviction + summarization compaction
-│   │   ├── agent.js            Agent loop (permission gates / parallel tools / HITL / fallback)
-│   │   ├── session.js          Session persistence (CLI)
-│   │   ├── server.js           Simplified CLI HTTP server (backward compatible)
-│   │   ├── asapi/              agentscope frontend protocol adapter
-│   │   │   ├── store.js        agents / credentials / sessions (dual-track storage) + search/branch/export
-│   │   │   ├── protocol.js     AgentEvent factories + Msg building + incremental merging
-│   │   │   ├── bridge.js       runAgent event stream → AgentEvent protocol + SSE broadcast
-│   │   │   └── server.js       Full routing (including frontend SPA hosting)
+│   │   ├── model.js             OpenAI-compatible streaming Chat Completions + SSE parsing + capability probing
+│   │   ├── anthropic.js         Native Anthropic Messages protocol
+│   │   ├── codex.js / codex-auth.js   ChatGPT/Codex subscription (device-code auth + Responses streaming)
+│   │   ├── model-transport.js   HTTP transport, system proxy and error normalization
+│   │   ├── agent.js             Agent loop (permission gates / parallel tools / HITL / critic rework / fallback)
+│   │   ├── context.js           Token estimation + eviction + summarization compaction
+│   │   ├── security.js          Path sandbox / subprocess env sanitization / secret redaction
+│   │   ├── prompt.js            Project instruction injection (TORA.md / AGENTS.md) + system prompt assembly
+│   │   ├── react.js             Text ReAct action parsing (used when the model lacks function calling)
+│   │   ├── hooks.js             The four lifecycle hooks
+│   │   ├── config.js            Model wiring & low-token config (TORA_HOME redirects the data root)
+│   │   ├── discover.js          Local model auto-discovery (Ollama / LM Studio / vLLM …)
+│   │   ├── commands.js          Custom slash commands (~/.tora/commands/*.md)
+│   │   ├── catgirl.js           Optional catgirl persona (re-injected every round)
+│   │   ├── tools/               35 built-in tools
+│   │   │   ├── builtin.js       Bash / Read / Write / Edit / Glob / Grep / AskUserQuestion
+│   │   │   ├── web.js           WebFetch / WebSearch
+│   │   │   ├── web-preview.js / browser.js   Web preview / built-in browser
+│   │   │   ├── git.js / repomap.js / lsp.js / semantic.js / checkpoint.js
+│   │   │   ├── tasks.js / subagent.js / team.js   Structured tasks / sub-agents / agent teams
+│   │   │   ├── memory.js / mcp.js / computer.js   Long-term memory / MCP / computer control
+│   │   │   └── shell.js / shell-sandbox.js        Persistent shell and sandbox
+│   │   ├── asapi/               agentscope frontend protocol adapter
+│   │   │   ├── server.js        Full routing (frontend SPA, SSE, permissions, checkpoints, terminal…)
+│   │   │   ├── bridge.js        runAgent event stream → AgentEvent protocol + SSE broadcast
+│   │   │   ├── protocol.js      AgentEvent factories + Msg building + incremental merging
+│   │   │   ├── store.js         agents / credentials / sessions storage + search/branch/export
+│   │   │   ├── team-store.js / schedules.js / memory.js / hubs.js / skillhub.js
+│   │   │   └── terminal.js / usage.js / session-import.js / session-diff.js
 │   │   └── index.js
-│   └── test/                   End-to-end integration tests (mock SSE, 161 cases)
-├── cli/               # Terminal edition
+│   └── test/                    End-to-end integration tests (mock SSE)
+├── cli/                         # Terminal edition (zero-dependency)
 │   └── src/{index,repl,render,config-wizard}.js
-├── desktop/           # Desktop edition
-│   ├── main.js                Electron main process (starts ASAPI + seeds localStorage)
-│   └── frontend/              agentscope frontend (upstream + light customization: expanded navbar, settings window)
-└── auth-worker/       # Optional cloud service: accounts + subscription credits (Cloudflare Worker + D1)
-    ├── src/index.js           Sign-up / login / model-config sync / Afadian order redemption
-    └── wrangler.toml          Deployment config (D1 binding, Resend email, Turnstile)
+├── desktop/                     # Electron desktop edition
+│   ├── main.js / preload.cjs    Main process, windows/updates/notifications, renderer bridge
+│   ├── folia/                   Built-in music player (Folia, AGPL upstream)
+│   └── frontend/                React 19 + Vite + Tailwind 4 (chat/work/schedule/skills/MCP/knowledge/settings)
+└── auth-worker/                 # Optional cloud service: accounts, verification codes, passkeys, model sync, speech and quotas (Cloudflare Worker + D1)
+    ├── src/                     Routes and business modules
+    └── wrangler.toml            Deployment config (D1 binding, Resend email, Turnstile)
+
+ios/                             # Native SwiftUI client (iOS 26+, Xcode project + SwiftPM core tests)
+scripts/                         # Regression tests, UI automation, packaging and release scripts
+docs/                            # Design docs, audit records, release notes
 ```
 
-> Pure local use (with your own model credentials) requires **no auth-worker deployment and no account**; auth-worker targets users who want multi-device model-config sync or to run their own subscription service.
+> Pure local use (with your own model credentials) requires **no auth-worker deployment and no account**; auth-worker provides accounts, multi-device model-config sync, passkeys, speech transcription and quotas.
 
 ## 🚀 Quick Start
 
 ### 0. Prepare a model
 
 ```bash
-# Config location: ~/.vega/config.json (COCODE_HOME relocates the entire data root)
-# Environment variables take priority; COCODE_* is the canonical prefix, VEGA_* kept for compatibility
-# Note: the VEGA_DIR constant in code and ~/.vega in CLI help are legacy naming (the data root is still .vega)
-export COCODE_BASE_URL="https://api.deepseek.com/v1"
-export COCODE_API_KEY="sk-xxx"
-export COCODE_MODEL="deepseek-flash"
+# Config location: ~/.tora/config.json (TORA_HOME relocates the entire data root)
+# Use TORA_* environment variables; they take priority over the config file
+# First launch copies legacy data to ~/.tora, preserving the original; existing new data is not overwritten
+export TORA_BASE_URL="https://api.deepseek.com/v1"
+export TORA_API_KEY="sk-xxx"
+export TORA_MODEL="deepseek-flash"
 ```
 
 Or run the interactive wizard (it can also probe model services already running on your machine):
@@ -122,7 +152,6 @@ REPL commands:
 | `/commands` | List available custom slash commands |
 | `/index [keyword]` | Rebuild the symbol/semantic index; with a keyword, search directly (word-based, Chinese supported) |
 | `/lsp` | Detect local language servers, inspect `lspServers` config |
-| `/trace [id]` | List run records / print the full timeline of a run |
 | `/hooks` | List active hooks (including whether project hooks are trusted) |
 | `/new` `/sessions` `/load <id>` | Session management |
 | `/model <name>` `/compact` `/stats` | Model & context |
@@ -138,7 +167,7 @@ npm start             # launch the GUI
 ```
 
 The Electron main process will:
-1. Start the ASAPI server (backend + frontend hosting) on a random local port
+1. Start the ASAPI server (backend + frontend hosting) on a local port (3210 by default, falling back to a random port if taken)
 2. Seed localStorage's `server_url` and `username` (**shell convenience**)
 3. Load the UI
 
@@ -147,15 +176,27 @@ The Electron main process will:
 - **Left navbar**: expanded by default (with text labels), `collapsible="none"` — never collapses
 - **Settings window**: click "Settings" at the bottom of the sidebar to open; configure backend URL and username, test the connection, clear data
 - **Permission confirmation card**: floats above the input box when a tool needs authorization; `↑↓` to choose, `Enter` to confirm; choosing "always allow" writes the rule into the allowlist
-- **Right panel** (enable via the top-bar panel menu): Plan / Skills / **Change preview** (uncommitted `git diff`, per-line coloring + add/remove stats) / **Checkpoints** (snapshot before each round's changes, in-place second confirmation before rollback) / **Run History** (timeline per run + active hooks, including an "untrusted project hooks" notice)
+- **Right panel** (enable via the top-bar panel menu): Plan / Skills / **Change preview** (uncommitted `git diff`, per-line coloring + add/remove stats) / **Checkpoints** (snapshot before each round's changes, in-place second confirmation before rollback) / **Hooks** (active hooks and workspace trust controls)
 - **`/` menu**: top half lists custom slash commands (selecting one pastes the template body into the input for you to edit), bottom half lists skills (selecting one attaches it as a chip)
 - **Browser panel** (enable via the top-bar panel menu, or opened automatically by the Agent): address bar + back/forward/reload + the page itself
-- **Settings → General → Advanced**: hook toggles, trace toggle (including "record full request bodies"), change-awareness toggle, language servers (one-click enable/disable; auto-adds `tsserver.path` when detected), code index (rebuild + size), project hook trust (trust/revoke per directory)
+- **Settings → General → Advanced**: hook toggles, change-awareness toggle, language servers (one-click enable/disable; auto-adds `tsserver.path` when detected), code index (rebuild + size), project hook trust (trust/revoke per directory)
 - **No separate "connect to server" onboarding page** — you land straight on the chat page; connection info lives in the settings window
 
 > Frontend customization is concentrated in `frontend/src/components/layout/AppSidebar.tsx`, `frontend/src/components/dialog/SettingsDialog.tsx`, and `frontend/src/App.tsx`; the rest of the upstream code stays untouched.
 
-### 3. Browser only
+### 3. iOS edition
+
+Native SwiftUI client (iOS 26+, Xcode 26 toolchain) for iPhone and iPad:
+
+```bash
+open ios/Tora.xcodeproj        # run in the simulator or on a device from Xcode
+bash ios/test-core.sh          # Foundation core tests (no simulator required)
+python3 ios/test-interactions.py   # simulator touch regressions (needs an iOS runtime)
+```
+
+See [ios/README.md](ios/README.md) for features, verification boundaries and release notes.
+
+### 4. Browser only
 
 ```bash
 node packages/core/src/asapi/server.js 3210
@@ -168,15 +209,17 @@ node packages/core/src/asapi/server.js 3210
 npm test        # = the two commands below
 
 # Core engine: tools / sandbox / permission decisions / HITL / context / project instructions / ReAct fallback / persistent shell
-#              LSP + semantic index / all four hook points / trace & redaction / change awareness / HTTP
-node packages/core/test/run.js        # 96 cases (real LSP included, auto-skipped if no server installed; Browser uses a fake driver)
+#              LSP + semantic index / all four hook points / change awareness / HTTP
+node packages/core/test/run.js        # Real LSP is auto-skipped if unavailable; Browser uses a fake driver
 
 # ASAPI protocol adapter: agentscope-frontend endpoints + SSE chat stream + permissions/checkpoints/git/commands
-#                         index / hook trust / trace replay / HITL event ordering
-node packages/core/test/asapi.js      # 65 cases
+#                         index / hook trust / HITL event ordering
+node packages/core/test/asapi.js
 ```
 
-Tests redirect the data root to a temp directory (`COCODE_HOME`) and **never touch your real `~/.vega`**.
+Tests redirect the data root to a temp directory (`TORA_HOME`) and **never touch your real `~/.tora`**.
+
+Other common regressions: `npm run test:ui` (headless UI), `npm run test:ui:critical`, `npm run test:desktop-security`, `npm run test:providers`; iOS tests are covered in the previous section.
 
 ## 🔌 Model providers
 
@@ -186,10 +229,14 @@ Tests redirect the data root to a temp directory (`COCODE_HOME`) and **never tou
 | DeepSeek | `https://api.deepseek.com/v1` |
 | Zhipu GLM | `https://open.bigmodel.cn/api/paas/v4` |
 | Moonshot Kimi | `https://api.moonshot.cn/v1` |
+| Anthropic (native Messages) | `https://api.anthropic.com/v1` |
 | Ollama (local) | `http://127.0.0.1:11434/v1` |
 | vLLM / SGLang | `http://your-host:8000/v1` |
+| ChatGPT / Codex subscription | Device-code authorization, no API key (Responses streaming) |
 
 Credential management (desktop UI "Credentials" page): each credential is of type `openai_compatible`, storing `base_url` + `api_key`, reusable across sessions on demand. Session-level settings (model name / parameters / working directory) live to the right of the sidebar.
+
+Besides your own credentials, the desktop edition ships provider presets (OpenAI / Anthropic / Zhipu / Moonshot / Shuliuyun / Volcengine Ark …) and supports ChatGPT/Codex subscription login; when a unified official model catalog and billing are needed, the optional auth-worker can proxy requests (keys stay server-side, see [docs/providers](docs/providers/)).
 
 **Capability probing**: if an endpoint rejects the `tools` parameter, the Agent remembers that capability, switches to the text ReAct protocol automatically, and keeps going (the round never fails wholesale); vision capability is inferred from the model name, and can be set manually via `vision` when detection fails.
 
@@ -216,16 +263,16 @@ When asked, the card presents `suggested_rules` (Bash: first words; paths: direc
 
 ### Checkpoints & rollback
 
-Whenever a round involves write/execution tools, a content-addressed snapshot of the working directory is taken before that round starts (`~/.vega/checkpoints/<session>/`, last 10 rounds kept automatically). `/checkpoints` to view, `/restore <round>` to roll back (overwrites changed files, removes files created after the snapshot). This is the prerequisite for daring to enable `bypass`.
+Whenever a round involves write/execution tools, a content-addressed snapshot of the working directory is taken before that round starts (`~/.tora/checkpoints/<session>/`, last 10 rounds kept automatically). `/checkpoints` to view, `/restore <round>` to roll back (overwrites changed files, removes files created after the snapshot). This is the prerequisite for daring to enable `bypass`.
 
 ## 🪶 Low-token strategy
 
 | Strategy | Description |
 |---|---|
 | Repo map (proactive) | A symbol skeleton replaces "repeated glob + grep"; a few hundred tokens replace dozens of tool calls, injected only above a threshold |
-| Local code index | Symbol index (with line numbers) and semantic inverted index persisted to `~/.vega/index/`, rebuilt incrementally by mtime; `Search` matches by words (`findUserById` splits into `find/user/by/id`), Chinese comments split by bigrams, definition lines weighted |
+| Local code index | Symbol index (with line numbers) and semantic inverted index persisted to `~/.tora/index/`, rebuilt incrementally by mtime; `Search` matches by words (`findUserById` splits into `find/user/by/id`), Chinese comments split by bigrams, definition lines weighted |
 | Change-aware context | Injects "recently changed files + dirty git files" into the system prompt, so the model knows files on disk may no longer look like what it remembers |
-| On-demand project instructions | Convention files like `COCODE.md` / `AGENTS.md` are injected only when present, with a character cap |
+| On-demand project instructions | Convention files like `TORA.md` / `AGENTS.md` are injected only when present, with a character cap |
 | Tool output truncation | `cfg.toolOutputLimit` (default 6000 chars); large outputs keep head+tail |
 | Context eviction | Token estimate over budget → older tool results replaced with placeholders (last 4 kept intact) |
 | History summarization | Still over limit → the model summarizes intermediate history once; multimodal content contributes text summaries only, no base64 flooding |
@@ -268,11 +315,11 @@ Navigation actions (`open` / `back` / `forward` / `reload`) are treated as **rea
 
 ### Project instruction files
 
-Drop `COCODE.md` / `AGENTS.md` at the project root (also recognized: `CLAUDE.md` / `.cursorrules` / `.github/copilot-instructions.md` / `.cocode/AGENTS.md`); the content is injected into the system prompt automatically.
+Drop `TORA.md` / `AGENTS.md` at the project root (also recognized: `CLAUDE.md` / `.cursorrules` / `.github/copilot-instructions.md` / `.tora/AGENTS.md`); the content is injected into the system prompt automatically.
 
 ### Custom slash commands
 
-`~/.vega/commands/*.md` or `<project>/.cocode/commands/*.md` (project level overrides same names):
+`~/.tora/commands/*.md` or `<project>/.tora/commands/*.md` (project level overrides same names):
 
 ```markdown
 ---
@@ -288,7 +335,7 @@ Use `/review the latest commit` directly in the REPL; it also appears in the fro
 Without configuration, the `Lsp` tool falls back to the local symbol index (go-to-definition / find-references / diagnostics — zero-dependency and good enough, but no type info). Install a language server, add it to the config, and it switches to real LSP:
 
 ```jsonc
-// ~/.vega/config.json
+// ~/.tora/config.json
 {
   "lspServers": {
     ".ts": {
@@ -303,7 +350,7 @@ Without configuration, the `Lsp` tool falls back to the local symbol index (go-t
 }
 ```
 
-**Desktop Settings → General → Advanced** can configure this in one click: it probes locally installed servers (including `~/.workbuddy`-managed workspaces, `~/.local/bin`, Homebrew and other non-PATH locations), auto-adds `tsserver.path`, and writes the config on "Enable". The CLI exposes the same probe results via `cocode lsp` or REPL `/lsp`.
+**Desktop Settings → General → Advanced** can configure this in one click: it probes locally installed servers (including `~/.workbuddy`-managed workspaces, `~/.local/bin`, Homebrew and other non-PATH locations), auto-adds `tsserver.path`, and writes the config on "Enable". The CLI exposes the same probe results via `tora lsp` or REPL `/lsp`.
 
 Any failure (not installed, handshake timeout, process crash) falls back to the local index, **and the failure reason is stated in the result** — otherwise "configured but not working" and "never configured" look identical.
 
@@ -311,13 +358,13 @@ Any failure (not installed, handshake timeout, process crash) falls back to the 
 
 ### Lifecycle hooks
 
-`~/.vega/hooks.json` (always active) and `<project>/.cocode/hooks.json` (**not executed by default**, see below):
+`~/.tora/hooks.json` (always active) and `<project>/.tora/hooks.json` (**not executed by default**, see below):
 
 ```json
 {
   "hooks": {
     "PreToolUse": [
-      { "matcher": "Bash|Write", "hooks": [{ "type": "command", "command": "node .cocode/hooks/guard.js", "timeout": 10 }] }
+      { "matcher": "Bash|Write", "hooks": [{ "type": "command", "command": "node .tora/hooks/guard.js", "timeout": 10 }] }
     ]
   }
 }
@@ -332,17 +379,9 @@ Hooks receive the event JSON on stdin (`hook_event_name` / `tool_name` / `tool_i
 
 ⚠️ **Project-level hooks are untrusted by default**: they come from repository content — cloning a repo and executing its commands equals arbitrary code execution. You must explicitly trust the directory in settings (or via `POST /hooks/trust`) before they run; while untrusted, the event stream and UI show "detected but skipped".
 
-### Observability
-
-Every run writes a `~/.vega/traces/<session>/<run>.jsonl` (`traceEnabled: false` to disable): request structure, responses, per-round usage, every tool call (including permission decisions and whether a hook blocked it), context compaction events. By default **conversation bodies are not recorded** — only structure (counts / char sizes / tool names); with `traceFullBody` enabled, full bodies are recorded and always redacted.
-
-- CLI: `/trace` to list, `/trace <id>` to print the timeline
-- Desktop: the right-side "Run History" panel
-- HTTP: `GET /traces` / `GET /traces/:id` / `GET /traces/:id/markdown` / `GET /traces/:id/events` (replay the event stream) / `DELETE /traces?keep_days=7`
-
 ### Custom tools
 
-`<project>/.cocode/tools/*.js` or `~/.vega/tools/*.js`, `export default` a tool object or an array of tools:
+`<project>/.tora/tools/*.js` or `~/.tora/tools/*.js`, `export default` a tool object or an array of tools:
 
 ```js
 export default {
@@ -355,7 +394,7 @@ export default {
 
 ## 📋 Protocol notes
 
-The agentscope frontend relies on the `@agentscope-ai/agentscope` npm SDK's `appendEvent` for event merging (no manual handling on the frontend). The AgentEvents produced by CoCode's ASAPI server are fully compatible with that SDK — see the SSE stream validation in `core/test/asapi.js`. Tool names uniformly use **PascalCase** (consistent with the SDK's built-in tool family and the frontend `tool-renderers` mapping); legacy snake_case names in old sessions remain usable through the normalization table.
+The agentscope frontend relies on the `@agentscope-ai/agentscope` npm SDK's `appendEvent` for event merging (no manual handling on the frontend). The AgentEvents produced by Tora's ASAPI server are fully compatible with that SDK — see the SSE stream validation in `core/test/asapi.js`. Tool names uniformly use **PascalCase** (consistent with the SDK's built-in tool family and the frontend `tool-renderers` mapping); legacy snake_case names in old sessions remain usable through the normalization table.
 
 ## 📝 License
 

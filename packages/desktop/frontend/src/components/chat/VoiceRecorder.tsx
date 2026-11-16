@@ -4,7 +4,7 @@
  *   · 录音中输入框显示实时波纹 — AnalyserNode 取 RMS 电平驱动柱条起伏；
  *   · 转写走 GLM-ASR-2512 云端 API（主进程编码 WAV 后 POST，无本地模型）。
  *
- * 纯浏览器环境（无 window.cocodeVoice 桥）整个组件不渲染——语音依赖
+ * 纯浏览器环境（无 window.toraVoice 桥）整个组件不渲染——语音依赖
  * 主进程转发，浏览器里没有这条链路。
  */
 import { Loader2, Mic, Square } from 'lucide-react';
@@ -12,7 +12,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { emitCreditsChanged } from '@/hooks/useCreditsBalance';
 import { useTranslation } from '@/i18n/useI18n.ts';
 import { cn } from '@/lib/utils';
 
@@ -23,7 +22,7 @@ interface VoiceBridge {
 }
 
 function getVoiceBridge(): VoiceBridge | null {
-	return (window as unknown as { cocodeVoice?: VoiceBridge }).cocodeVoice ?? null;
+	return (window as unknown as { toraVoice?: VoiceBridge }).toraVoice ?? null;
 }
 
 /** 录音会话：持有媒体流 / 音频上下文 / 采样块，stop() 时统一回收。 */
@@ -156,9 +155,6 @@ export function VoiceRecorder({
 				text = (await bridge.current?.transcribe(merged)) ?? '';
 			}
 			if (text) onTranscript(text);
-			// 官方 ASR 通道按录音时长扣积分，转写成功后即时刷新侧栏余额
-			// （BYOK 通道不扣费，多刷一次 /auth/me 无副作用）
-			emitCreditsChanged();
 			setError(null);
 		} catch (e) {
 			console.error('[voice] transcribe failed', e);
@@ -251,6 +247,7 @@ export function VoiceRecorder({
 						type="button"
 						variant="ghost"
 						size="icon-lg"
+						aria-label={isRecording ? t('voice.listening') : phase === 'transcribing' ? t('voice.transcribing') : t('voice.micTooltip')}
 						onClick={handleMicClick}
 						disabled={disabled || phase === 'transcribing'}
 						className={cn(

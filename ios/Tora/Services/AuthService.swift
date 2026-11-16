@@ -1,0 +1,163 @@
+import Foundation
+
+struct AuthSession: Codable, Sendable {
+    let token: String
+    let profile: AccountProfile
+}
+
+enum EmailPurpose: String {
+    case login, signup, reset
+}
+
+struct AppleAuthChallenge: Decodable, Sendable {
+    let id: String
+    let nonce: String
+    let expires_at: Double
+}
+
+struct AppleAccountLink: Decodable, Equatable, Sendable {
+    let linked: Bool
+    let email: String?
+}
+
+struct AuthService: Sendable {
+    let baseURL: URL
+    let client: HTTPClient
+
+    func appleChallenge(linking: Bool, token: String?) async throws -> AppleAuthChallenge {
+        try await post("auth/apple/challenge", ["intent": linking ? "link" : "login"], token: token)
+    }
+
+    func appleSignIn(identityToken: String, challengeID: String) async throws -> AuthSession {
+        let response: TokenResponse = try await post("auth/apple/login", ["identity_token": identityToken, "challenge_id": challengeID])
+        return try await session(token: response.token)
+    }
+
+    func linkApple(identityToken: String, challengeID: String, token: String) async throws -> AppleAccountLink {
+        try await post("auth/apple/link", ["identity_token": identityToken, "challenge_id": challengeID], token: token)
+    }
+
+    func appleAccount(token: String) async throws -> AppleAccountLink {
+        try await client.json(at: baseURL.appending(path: "auth/apple"), token: token)
+    }
+
+    static func appleMessage(for error: Error) -> String {
+        if case let ChatError.http(_, code, _) = error {
+            switch code {
+            case "apple_link_required": return L10n.text("请先登录现有账号，再到账号管理中绑定 Apple。")
+            case "apple_already_linked": return L10n.text("此 Apple 账号或当前账号已有其他绑定。")
+            case "apple_email_required": return L10n.text("请允许 Apple 提供邮箱后重试。")
+            default: break
+            }
+        }
+        return L10n.text("Apple 授权未完成，请重试。")
+    }
+
+    func signIn(account: String, password: String) async throws -> AuthSession {
+        let result: TokenResponse = try await post("auth/login", ["account": account, "password": password])
+        return try await session(token: result.token)
+    }
+
+    func sendCode(email: String, purpose: EmailPurpose, verification: String? = nil) async throws {
+        var values = ["email": email, "purpose": purpose.rawValue]
+        if purpose == .reset {
+            guard let verification, !verification.isEmpty else { throw ChatError.invalidResponse(L10n.text("重置密码需要完成安全验证。")) }
+            values["cf-turnstile-response"] = verification
+        }
+        let result: OKResponse = try await post("auth/email-code", values)
+        guard result.ok else { throw ChatError.invalidResponse(L10n.text("验证码发送失败，请重试。")) }
+    }
+
+    func emailLogin(email: String, code: String) async throws -> AuthSession {
+        let result: TokenResponse = try await post("auth/email-login", ["email": email, "code": code])
+        return try await session(token: result.token)
+    }
+
+    func signUp(email: String, code: String, password: String) async throws -> AuthSession {
+        let result: TokenResponse = try await post("auth/signup", ["email": email, "code": code, "password": password])
+        return try await session(token: result.token)
+    }
+
+    func resetPassword(email: String, code: String, password: String) async throws {
+        let proof: ResetResponse = try await post("auth/reset-verify", ["email": email, "code": code])
+        let result: OKResponse = try await post("auth/reset-password", ["email": email, "resetToken": proof.resetToken, "password": password])
+        guard result.ok else { throw ChatError.invalidResponse(L10n.text("重置未完成，请重新验证。")) }
+    }
+
+    func session(token: String) async throws -> AuthSession {
+        guard !token.isEmpty, token.count <= 1024, token.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
+            throw ChatError.invalidResponse(L10n.text("登录凭据无效，请重新登录。"))
+        }
+        let profile: AccountProfile = try await client.json(at: baseURL.appending(path: "auth/me"), token: token)
+        guard profile.id > 0, !profile.email.isEmpty else { throw ChatError.invalidResponse(L10n.text("账号信息无效，请更新登录服务。")) }
+        return AuthSession(token: token, profile: profile)
+    }
+
+    func logout(token: String) async throws {
+        let result: OKResponse = try await post("auth/logout", [:], token: token)
+        guard result.ok else { throw ChatError.invalidResponse(L10n.text("服务端退出未确认。")) }
+    }
+
+    func catalog(token: String) async throws -> OfficialCatalog {
+        try await client.json(at: baseURL.appending(path: "tochat/quota"), token: token)
+    }
+
+    func verifyTrial(token: String, verification: String) async throws {
+        let result: VerificationResponse = try await post("auth/human-verification", ["cf-turnstile-response": verification], token: token)
+        guard result.ok, result.verified else { throw ChatError.invalidResponse(L10n.text("验证尚未完成，请重试。")) }
+    }
+
+    func verificationURL(purpose: VerificationPurpose, dark: Bool) -> URL {
+        let url = baseURL.appending(path: "auth/mobile/verification")
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "action", value: purpose.rawValue), URLQueryItem(name: "theme", value: dark ? "dark" : "light")]
+        return components.url!
+    }
+
+    static func errorMessage(for failure: Error, passwordReset: Bool = false) -> String {
+        guard let failure = failure as? ChatError else { return L10n.text("无法连接登录服务，请检查网络后重试。") }
+        switch failure {
+        case .http(let status, let code, let detail):
+            switch status {
+            case 400, 422: return L10n.text("填写的信息未通过验证，请检查账号、密码或验证码后重试。")
+            case 401: return L10n.text("账号、密码或验证码无效，或登录已失效。请检查后重试。")
+            case 403:
+                let code = code?.lowercased() ?? ""
+                if ["account_banned", "account_disabled", "account_suspended"].contains(code) {
+                    return L10n.text("账号已被停用，请查看账号状态或联系支持。")
+                }
+                let verification = ["human_verification_failed", "human_verification_required", "captcha_required", "turnstile_required"].contains(code)
+                    || detail.contains("人机") || detail.localizedCaseInsensitiveContains("turnstile")
+                    || detail.localizedCaseInsensitiveContains("captcha")
+                if verification {
+                    return passwordReset
+                        ? L10n.text("安全验证未通过或已过期，请重新完成验证后提交重置请求。")
+                        : L10n.text("登录服务仍要求旧版人机验证，但当前客户端已移除登录和注册验证。请更新服务端后重试，这不代表账号被停用。")
+                }
+                if code == "gateway_challenge" {
+                    return L10n.text("登录请求被服务网关拦截（HTTP 403），请检查网络或稍后重试。这不代表账号被停用。")
+                }
+                return L10n.text("登录服务拒绝了本次请求（HTTP 403），请检查网络或服务配置后重试。")
+            case 409: return L10n.text("此账号已注册或当前信息无法使用，请尝试登录或重置密码。")
+            case 429: return L10n.text("请求过于频繁，请稍后重试。")
+            case 500...599: return L10n.text("登录服务暂时不可用，请稍后重试。")
+            default: return L10n.text("请求未完成，请检查输入或稍后重试。")
+            }
+        case .invalidURL: return L10n.text("登录服务地址无效，请通过帮助联系支持。")
+        case .invalidResponse: return L10n.text("登录服务未能确认请求结果，请稍后重试。")
+        case .credentials: return L10n.text("无法安全读取或保存登录凭据，请解锁设备后重试。")
+        case .storage: return L10n.text("无法保存本机账号数据，请检查设备存储空间后重试。")
+        case .interrupted: return L10n.text("连接已中断，请检查网络后重试。")
+        case .noModel: return L10n.text("暂时无法完成登录，请稍后重试。")
+        }
+    }
+
+    private func post<T: Decodable>(_ path: String, _ values: [String: String], token: String? = nil) async throws -> T {
+        try await client.json(at: baseURL.appending(path: path), method: "POST", token: token, body: JSONEncoder().encode(values))
+    }
+}
+
+private struct TokenResponse: Decodable { let token: String }
+private struct OKResponse: Decodable { let ok: Bool }
+private struct ResetResponse: Decodable { let resetToken: String }
+private struct VerificationResponse: Decodable { let ok: Bool; let verified: Bool }

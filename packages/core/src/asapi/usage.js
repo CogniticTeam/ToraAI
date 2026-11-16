@@ -1,20 +1,19 @@
 // 使用统计（设置窗口「使用统计」板块的数据源）。
 //
 // 数据源与职责：
-//   · ~/.vega/usage/daily.json —— **权威 token/工具/模型来源**。bridge 在每次
-//     模型调用结束、工具执行完成时实时写入（usage-store.js），不受 trace GC
-//     影响。首次运行时会把历史 traces 里还能找到的用量一次性迁移进来。
-//   · ~/.vega/sessions/*.json —— 聊天总数、聊天时长（created/updated 独有）。
+//   · ~/.tora/usage/daily.json —— **权威 token/工具/模型来源**。bridge 在每次
+//     模型调用结束、工具执行完成时实时写入（usage-store.js）。旧版留下的
+//     traces 只在首次运行时做一次性用量迁移；新版不再生成运行记录。
+//   · ~/.tora/sessions/*.json —— 聊天总数、聊天时长（created/updated 独有）。
 //
-// 注意：token **只**从 daily.json 来 —— traces 与 bridge 记录的是同一批
-// 调用，两边都算会双倍。
+// 注意：token **只**从 daily.json 来，历史迁移不能重复累计。
 import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { VEGA_DIR } from '../config.js';
+import { TORA_DIR } from '../config.js';
 import { usageStoreDaily, usageStoreMerge, usageStoreMarkMeta } from './usage-store.js';
 
-const TRACES_DIR = join(VEGA_DIR, 'traces');
-const SESSIONS_DIR = join(VEGA_DIR, 'sessions');
+const TRACES_DIR = join(TORA_DIR, 'traces');
+const SESSIONS_DIR = join(TORA_DIR, 'sessions');
 
 const DAY_MS = 86400_000;
 
@@ -36,7 +35,7 @@ function readJsonLines(p) {
 
 /**
  * 一次性迁移：traces 里残存的用量导入 daily.json（打标记，绝不重复导入）。
- * 背景：daily.json 上线前，token 只散落在 traces 里且 7 天 GC——不迁移的话
+ * 背景：daily.json 上线前，token 只散落在旧版 traces 里——不迁移的话
  * 老用户的面板仍是空的。
  */
 function importTracesOnce(daily) {
@@ -75,12 +74,17 @@ function importTracesOnce(daily) {
   usageStoreMarkMeta('__tracesImported', true);
 }
 
+/** 里程碑端点在读取累计值前也需要完成旧 traces 的一次性迁移。 */
+export function ensureUsageHistoryImported() {
+  importTracesOnce(usageStoreDaily());
+}
+
 /**
  * 聚合全部使用数据（纯读 + 可能的一次性迁移）。
  */
 export function usageStats() {
   const daily = usageStoreDaily();
-  importTracesOnce(daily);
+  ensureUsageHistoryImported();
 
   // ---- daily.json：token / 工具 / 模型 / 运行 ----
   const perDay = {}; // 'YYYY-MM-DD' -> { tokens, runs }

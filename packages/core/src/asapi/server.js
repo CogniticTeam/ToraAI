@@ -2,18 +2,25 @@
 // - 完整实现：/health /agent /sessions(/messages /stream /interrupt) /chat /credential /model /workspace
 // - 空态 stub：/channels /hub /skill /mcp /knowledge_bases（对应页面显示空列表）
 // - 定时任务：/schedule CRUD + /schedule/:id/sessions（见 asapi/schedules.js）
-// - CoCode 扩展：/admin/reset /admin/config /admin/workspace-recents /admin/models /admin/models-config
+// - Tora 扩展：/admin/reset /admin/config /admin/workspace-recents /admin/models /admin/models-config
 // - 静态托管 desktop/frontend/dist（SPA fallback 收紧到页面导航）
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { readdirSync, statSync, readFileSync, existsSync } from 'node:fs';
-import { join, dirname, extname } from 'node:path';
+import { join, dirname, extname, resolve, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
+import { discoverSessionImports, previewSessionImports, commitSessionImports, readSessionImportBody } from './session-import.js';
 import { loadConfig, saveConfig, syncEffectiveModel, DEFAULT_CONFIG } from '../config.js';
+import { CODEX_CREDENTIAL_ID, CODEX_PROVIDER, codexStatus, codexModelCards, refreshCodexCatalog, disconnectCodex } from '../codex-auth.js';
+import { routeCodex } from './codex.js';
+import { moderateAgentRole } from './agent-role-moderation.js';
+import { BUILTIN_CREDENTIAL_ID, BUILTIN_PROVIDER_TYPE, getBuiltinModels, isBuiltinCredential, setBuiltinCatalog, builtinAuth, setBuiltinAuth } from '../builtin-models.js';
+import { catgirlSettings } from '../catgirl.js';
+import { normalizeTitleLanguage } from '../title-rules.js';
 import {
   listAgents, getAgent, createAgent, updateAgent, deleteAgent,
-  listCredentials, createCredential, updateCredential, deleteCredential,
+  listCredentials, getCredential, createCredential, updateCredential, deleteCredential,
   createSessionRecord, listSessionRecords, loadSessionRecord, saveSessionRecord, deleteSession,
   addWorkspaceRecent, listWorkspaceRecents,
   listSkills, getSkill, findSkillByCardId, installSkill, deleteSkill, loadSkillMarkdown, importSkillFromLocal,
@@ -22,25 +29,29 @@ import {
   resetAll
 } from './store.js';
 import { HubError } from './hub-error.js';
+import { accessBlockReason, setAccessBlock } from './access.js';
 import { HUBS, providerFor } from './hubs.js';
-import { toSessionView, inputToText, systemNoticeMsg } from './protocol.js';
-import { startChatRun, isRunning, subscribe, interrupt, resolveConfirm, resolveQuestion, isAwaitingConfirm, loadExtraTools } from './bridge.js';
+import { toSessionView, inputToText } from './protocol.js';
+import { startChatRun, isRunning, hasActiveRuns, subscribe, interrupt, resolveConfirm, resolveQuestion, isAwaitingConfirm, loadExtraTools, updateRunningPermissionMode } from './bridge.js';
 import { readGitInfo, runGit } from '../tools/git.js';
 import { realpathAllowMissing } from '../security.js';
 import { listMemories, saveMemory, updateMemory, deleteMemory, searchMemories, loadMemoryConfig, saveMemoryConfig, MemoryValidationError } from './memory.js';
 import { discoverLocalModels } from '../discover.js';
 import { loadCommands } from '../commands.js';
-import { detectVision } from '../model.js';
+import { detectVision, thinkingParameterProperties } from '../model.js';
 import { describeHooks, HOOK_EVENTS } from '../hooks.js';
-import { listTraces, readTrace, renderTrace, gcTraces, traceStats } from '../trace.js';
-import { usageStats } from './usage.js';
-import { PLAN_DEFS, getPlanDef } from '../plans.js';
+import { ensureUsageHistoryImported, usageStats } from './usage.js';
+import { acknowledgeUsageMilestone, usageMilestoneStatus } from './usage-store.js';
 import { buildSymbolIndex } from '../tools/lsp.js';
 import { normalizeMcpServers, mcpStatus } from '../tools/mcp.js';
 import { listServers as mcpListServers, addServer as mcpAddServer, updateServer as mcpUpdateServer, removeServer as mcpRemoveServer, probeServer as mcpProbeServer, callTool as mcpCallTool, listTemplates as mcpListTemplates } from '../tools/mcp-workshop.js';
-import { createTerminal, writeTerminal, killTerminal, getTerminal, subscribeTerminal, replayTerminal } from './terminal.js';
+import { createTerminal, writeTerminal, interruptTerminal, killTerminal, getTerminal, subscribeTerminal, replayTerminal } from './terminal.js';
 import { listCheckpoints, restore as restoreCheckpoint, clearCheckpoints } from '../tools/checkpoint.js';
-import { listBranches, createBranch, switchBranch, deleteBranch, listWorktrees, createWorktree, removeWorktree, stageFiles, unstageFiles, statusFiles, commit, log as gitLog } from '../tools/cocode-git.js';
+import {recordedSessionDiff} from './session-diff.js';
+import {openReplyPreview} from '../web-preview.js';
+import {sessionHistoryKind} from '../session-mode.js';
+import {deleteDisplayedMessage} from './message-delete.js';
+import { listBranches, createBranch, switchBranch, deleteBranch, listWorktrees, createWorktree, removeWorktree, stageFiles, unstageFiles, statusFiles, commit, log as gitLog } from '../tools/tora-git.js';
 import { listAutomations, createAutomation, updateAutomation, deleteAutomation, drainNotifications } from '../tools/automations.js';
 import {
   listTeams as listTeamsStore, getTeam as getTeamStore, createTeam as createTeamStore,
@@ -50,6 +61,7 @@ import { buildSemanticIndex, indexStats } from '../tools/semantic.js';
 import {
   listSchedules, createSchedule, updateSchedule, deleteSchedule,
   listRuns, validateCron, startScheduler, setScheduleFireHandler,
+  setSchedulePauseProvider,evaluateSchedules,
 } from './schedules.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -67,9 +79,9 @@ const EXTRA_BIN_DIRS = () => [
   join(homedir(), '.bun', 'bin'),
   '/opt/homebrew/bin',
   '/usr/local/bin',
-  // 托管运行时的工作区（COCODE_NODE_WORKSPACE 可覆盖）
-  process.env.COCODE_NODE_WORKSPACE
-    ? join(process.env.COCODE_NODE_WORKSPACE, 'node_modules', '.bin')
+  // 托管运行时的工作区（TORA_NODE_WORKSPACE 可覆盖）
+  process.env.TORA_NODE_WORKSPACE
+    ? join(process.env.TORA_NODE_WORKSPACE, 'node_modules', '.bin')
     : join(homedir(), '.workbuddy', 'binaries', 'node', 'workspace', 'node_modules', '.bin')
 ];
 
@@ -113,6 +125,7 @@ function loadSymbolIndexStats(cwd) {
   } catch (e) { return { error: e?.message || String(e) }; }
 }
 const DIST_DIR = join(__dirname, '..', '..', '..', 'desktop', 'frontend', 'dist');
+let uiUpdatePaused=false;
 
 /**
  * 会返回 JSON 的路径前缀。没进这张表的 GET 会落到静态托管（返回 index.html）。
@@ -123,7 +136,8 @@ const API_PREFIXES = [
   '/agent', '/sessions', '/chat', '/credential', '/model', '/workspace',
   '/schedule', '/channels', '/hub', '/skill', '/mcp', '/mcp-workshop', '/knowledge',
   '/health', '/tts-model', '/embedding-model', '/permission', '/commands',
-  '/tools', '/traces', '/hooks', '/admin', '/memories', '/memory-config', '/terminal', '/git', '/automations', '/notifications',
+  // 旧 /traces 仍需走 API 的 404，不能误落到 SPA 静态首页。
+  '/tools', '/hooks', '/traces', '/admin', '/memories', '/memory-config', '/terminal', '/git', '/automations', '/notifications',
   '/teams',
 ];
 
@@ -138,10 +152,20 @@ const AGENT_SCHEMA = {
   schema: {
     title: 'AgentData', type: 'object',
     properties: {
-      name: { type: 'string', title: 'Name', description: '显示在会话侧栏与选择器中' },
+      name: { type: 'string', title: 'Name', minLength: 1, maxLength: 100, description: '显示在会话侧栏与选择器中' },
+      avatar: { type: ['string', 'null'], title: 'Avatar', description: '本地图片转换的 PNG 数据，最大 128 KiB' },
+      personality: { type: 'string', format: 'textarea', title: 'Personality', maxLength: 8000, default: '' },
+      chat_model_config: {
+        type: ['object', 'null'], title: 'Default Model',
+        properties: {
+          type: { type: 'string' }, credential_id: { type: 'string' }, model: { type: 'string' },
+          parameters: { type: 'object' },
+        },
+        required: ['type', 'credential_id', 'model', 'parameters'],
+      },
       system_prompt: {
-        type: 'string', format: 'textarea', title: 'System Prompt',
-        description: '留空则使用 CoCode 内置紧凑提示词（低 token）'
+        type: 'string', format: 'textarea', title: 'Role Instructions', maxLength: 20000,
+        description: '角色在 Tora 中的背景、职责与行为偏好；留空保留基础助手能力'
       },
       context_config: {
         type: 'object', title: 'Context Config',
@@ -158,6 +182,15 @@ const AGENT_SCHEMA = {
           stop_on_reject: { type: 'boolean', title: 'Stop On Reject', default: true }
         }
       },
+      review_config: {
+        type: 'object', title: 'Self Review',
+        properties: {
+          enabled: { type: 'boolean', title: 'Enable Self Review', default: false },
+          max_rounds: { type: 'integer', title: 'Max Review Rounds', minimum: 0, maximum: 3, default: 1 },
+          min_tool_calls: { type: 'integer', title: 'Min Tool Calls', minimum: 1, maximum: 20, default: 1 },
+          only_after_mutation: { type: 'boolean', title: 'Only After Write or Execute', default: true }
+        }
+      },
       invite_config: {
         type: 'object', title: 'Invite Config',
         properties: {
@@ -169,6 +202,65 @@ const AGENT_SCHEMA = {
     required: ['name']
   }
 };
+
+function validRoleAvatar(value) {
+  if (typeof value !== 'string' || value.length > 175000) return false;
+  const match = /^data:image\/png;base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
+  if (!match) return false;
+  const data = Buffer.from(match[1], 'base64');
+  if (data.length < 33 || data.length > 128 * 1024 || data.toString('base64') !== match[1]) return false;
+  if (data.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a' || data.subarray(12, 16).toString() !== 'IHDR') return false;
+  const width = data.readUInt32BE(16), height = data.readUInt32BE(20);
+  if (!width || !height || width > 256 || height > 256 || data.readUInt32BE(8) !== 13) return false;
+  let offset = 8, hasData = false;
+  while (offset + 12 <= data.length) {
+    const length = data.readUInt32BE(offset), type = data.subarray(offset + 4, offset + 8).toString();
+    if (offset + length + 12 > data.length) return false;
+    if (type === 'IDAT' && length > 0) hasData = true;
+    if (type === 'IEND') return length === 0 && hasData && offset + 12 === data.length;
+    offset += length + 12;
+  }
+  return false;
+}
+
+function roleParametersContainCredentials(parameters) {
+  const pending = [parameters];
+  while (pending.length) {
+    for (const [key, value] of Object.entries(pending.pop())) {
+      if (/(?:api(?:key|token)|(?:access|refresh|auth|bearer)token|authorization|headers|baseurl|endpoint|password|secret)$/i.test(key.replace(/[_-]/g, ''))) return true;
+      if (value && typeof value === 'object') pending.push(value);
+    }
+  }
+  return false;
+}
+
+function validateRoleBody(body, partial = false) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return '角色配置必须是对象';
+  if (body.age_confirmation !== undefined && !['adult', 'minor'].includes(body.age_confirmation)) return '年龄确认无效';
+  if (!partial || body.name !== undefined) {
+    if (typeof body.name !== 'string' || !body.name.trim() || body.name.trim().length > 100) return '角色名称应为 1–100 个字符';
+    body.name = body.name.trim();
+  }
+  for (const [key, limit] of [['personality', 8000], ['system_prompt', 20000]]) {
+    if (body[key] !== undefined && (typeof body[key] !== 'string' || body[key].length > limit)) return `${key} 应为不超过 ${limit} 个字符的文本`;
+  }
+  if (body.avatar !== undefined && body.avatar !== null && !validRoleAvatar(body.avatar)) return '头像应为不超过 128 KiB、256×256 像素的本地 PNG 图片';
+  const model = body.chat_model_config;
+  if (model !== undefined && model !== null) {
+    if (typeof model !== 'object' || Array.isArray(model)) return '默认模型配置无效';
+    if (Object.keys(model).some(key => !['type', 'credential_id', 'model', 'parameters'].includes(key))) return '默认模型仅保存模型与凭证引用，不接受密钥或端点';
+    if (typeof model.type !== 'string' || !model.type || model.type.length > 100 || typeof model.model !== 'string' || !model.model.trim() || model.model.length > 512 || typeof model.credential_id !== 'string' || model.credential_id.length > 200) return '默认模型配置无效';
+    if (!['openai_compatible', CODEX_PROVIDER, BUILTIN_PROVIDER_TYPE].includes(model.type)) return '默认模型类型无效';
+    if (!model.parameters || typeof model.parameters !== 'object' || Array.isArray(model.parameters)) return '默认模型参数无效';
+    try { if (JSON.stringify(model.parameters).length > 16000) return '默认模型参数无效'; }
+    catch { return '默认模型参数无效'; }
+    if (roleParametersContainCredentials(model.parameters)) return '模型参数不能包含密钥或端点';
+    if (model.credential_id === TORA_CRED_ID) {
+      if (!enabledModels(loadConfig()).some(item => item.model === model.model)) return '默认模型不可用，请重新选择';
+    } else if (model.credential_id && model.credential_id !== CODEX_CREDENTIAL_ID && !isBuiltinCredential(model.credential_id) && !getCredential(model.credential_id)) return '默认模型凭证不可用，请重新选择';
+  }
+  return null;
+}
 
 const CREDENTIAL_SCHEMAS = {
   schemas: [
@@ -212,34 +304,34 @@ async function readBody(req) {
 // ---------- 多模型列表辅助 ----------
 // 把 ~/.vega/config.json 的 modelList 合成为 "cocode-models" 凭证，
 // 让添加的模型出现在前端 LlmSelect 里。bridge.js 选中 "cocode-models" 时按 model 名查 cfg.modelList。
-const COCODE_CRED_ID = 'cocode-models';
+const TORA_CRED_ID = 'cocode-models';
 
-function enabledModels(cfg) {
-  return (Array.isArray(cfg.modelList) ? cfg.modelList : []).filter((m) => m.enabled && m.model);
+function isCustomModel(m) {
+  return !m?.isOfficial && !String(m?.baseURL || '').includes('/official/v1');
 }
 
-function cocodeCredential(cfg) {
+function isRetiredOfficialModelURL(value) {
+  return String(value ?? '').toLowerCase().includes('/official/v1');
+}
+
+function enabledModels(cfg) {
+  return (Array.isArray(cfg.modelList) ? cfg.modelList : []).filter((m) => isCustomModel(m) && m.enabled && m.model);
+}
+
+function toraCredential(cfg) {
   const now = Math.floor(Date.now() / 1000);
   const models = enabledModels(cfg);
   return {
-    id: COCODE_CRED_ID, user_id: 'local', editable: false,
+    id: TORA_CRED_ID, user_id: 'local', editable: false,
     created_at: now, updated_at: now,
     data: {
-      type: 'openai_compatible', name: 'CoCode 模型', source: 'models-config',
+      type: 'openai_compatible', name: 'Tora 模型', source: 'models-config',
       base_url: models[0]?.baseURL || '', api_key: '', model: '',
       // 前端 LlmSelect 要按模型显示服务商品牌图标。这个合成凭证把一批不同
       // 服务商的模型混在一起，单靠 data.provider 分辨不出来，所以单独给一份
       // "模型名 → provider key" 的映射（未列出的回退成通用图标）。
       model_providers: Object.fromEntries(
         models.map((m) => [m.model, m.provider || 'custom']),
-      ),
-      // 官方模型名列表：LlmSelect 据此在模型名旁渲染「官方」徽标，
-      // 与用户自配模型区分。isOfficial 字段来自云端 user_models.is_official。
-      official_models: models.filter((m) => m.isOfficial).map((m) => m.model),
-      // 官方模型名 → 积分档位：LlmSelect 据此在徽标上标注消耗档位
-      // （tier 由云端 /models 按倍率表解析，未知时回退 standard）。
-      official_tiers: Object.fromEntries(
-        models.filter((m) => m.isOfficial).map((m) => [m.model, m.tier || 'standard']),
       ),
     }
   };
@@ -259,21 +351,23 @@ function isLoopbackHost(req) {
   return host === '127.0.0.1' || host === 'localhost' || host === '';
 }
 
-export function startASAPIServer({ port = 0, host = '127.0.0.1' } = {}) {
+export function startASAPIServer({ port = 0, host = '127.0.0.1', uiResources } = {}) {
+  setSchedulePauseProvider(()=>uiUpdatePaused);
   const server = createServer(async (req, res) => {
-    try { await route(req, res); }
+    try { await route(req, res, uiResources); }
     catch (e) { apiError(res, 500, e?.message || String(e)); }
   });
   // 定时任务到点：建一个归属该 agent 的会话，用任务描述当首条消息跑一轮。
   // 无人值守，权限模式取任务配置（默认 dont_ask），失败由调度器记入执行历史。
   setScheduleFireHandler((sched) => {
+    if (accessBlockReason()) throw new Error(accessBlockReason());
     const agent = getAgent(sched.agent_id);
     if (!agent) throw new Error('agent 不存在');
     const record = createSessionRecord({
       agent_id: sched.agent_id,
       chat_model_config: sched.data?.chat_model_config || null,
       fallback_chat_model_config: null,
-      vegaCfg: loadConfig(),
+      toraCfg: loadConfig(),
       cwd: null,
     });
     record.state.permission_mode = sched.data?.permission_mode || 'dont_ask';
@@ -292,11 +386,29 @@ export function startASAPIServer({ port = 0, host = '127.0.0.1' } = {}) {
   });
 }
 
-async function route(req, res) {
+export function setDesktopAccessBlocked(source, message) {
+  const previous = accessBlockReason();
+  setAccessBlock(source, message);
+  if (message && previous !== accessBlockReason()) for (const session of listSessionRecords()) interrupt(session.id);
+}
+
+// Pause new mutations atomically after all runs finish; never interrupts an existing run.
+export function acquireUIUpdateLock(){
+  if(hasActiveRuns()||uiUpdatePaused)return null;
+  uiUpdatePaused=true;
+  setAccessBlock('ui-update','界面正在更新，请稍后重试');
+  return ()=>{uiUpdatePaused=false;setAccessBlock('ui-update','');void evaluateSchedules().catch(()=>{});};
+}
+
+async function route(req, res, uiResources) {
   const url = new URL(req.url, 'http://localhost');
   const p = url.pathname;
   const method = req.method;
   const q = Object.fromEntries(url.searchParams);
+  const uiBootstrapWrite=uiUpdatePaused&&!accessBlockReason('ui-update')&&['/admin/tochat-config','/admin/models-config'].includes(p);
+  if (accessBlockReason() && !uiBootstrapWrite && method !== 'GET' && method !== 'OPTIONS' && !p.endsWith('/interrupt')) {
+    return apiError(res, 403, accessBlockReason());
+  }
 
   // ---------- CORS 预检 ----------
   // 浏览器 dev 环境跨端口调试：预检直接放行合法 loopback 来源。
@@ -328,31 +440,65 @@ async function route(req, res) {
   // ---------- 静态前端 ----------
   // 带文件扩展名的 GET（favicon、资源文件）优先走静态，避免 /agent 等前缀误吞
   if (method === 'GET' && /\.[a-zA-Z0-9]+$/.test(p)) {
-    return serveStatic(p, res);
+    return serveStatic(p, res, uiResources);
   }
   // 无扩展名的 GET：API 前缀走路由，其余当 SPA 路由丢给静态托管。
   // 注意：这张表必须覆盖**所有** API 前缀 —— 漏一个就会被 serveStatic 吃掉并
   // 返回 index.html，前端拿到 HTML 去 JSON.parse，症状是莫名其妙的
   // "Unexpected token '<'，<!doctype ... is not valid JSON"。
   if (method === 'GET' && !API_PREFIXES.some((pre) => p.startsWith(pre))) {
-    return serveStatic(p, res);
+    return serveStatic(p, res, uiResources);
   }
 
   if (p === '/health' && method === 'GET') {
     return json(res, 200, { status: 'ok', version: '0.1.0', components: {} });
   }
 
-  // ---------- 管理端点（CoCode 扩展，非 agentscope 协议） ----------
+  // ---------- 管理端点（Tora 扩展，非 agentscope 协议） ----------
   // 设置窗口的"清空所有数据"
+  if (p.startsWith('/admin/codex/')) return routeCodex(req, res, p, json);
   if (p === '/admin/reset' && method === 'POST') {
+    disconnectCodex();
     const counts = resetAll();
     return json(res, 200, { status: 'ok', ...counts });
   }
 
-  // 使用统计（设置窗口「使用统计」板块）：聚合 traces 的 token/工具/时长
+  // 使用统计（设置窗口「使用统计」板块）：聚合本地用量与会话数据
   // 与 sessions 的创建/更新时间，纯读操作。
   if (p === '/admin/usage-stats' && method === 'GET') {
     return json(res, 200, usageStats());
+  }
+  if (p === '/admin/usage-milestones' && method === 'GET') {
+    ensureUsageHistoryImported();
+    return json(res, 200, usageMilestoneStatus());
+  }
+  const milestoneAck = p.match(/^\/admin\/usage-milestones\/(\d+)\/ack$/);
+  if (milestoneAck && method === 'POST') {
+    const threshold = Number(milestoneAck[1]);
+    const acknowledged = acknowledgeUsageMilestone(threshold);
+    if (acknowledged === null) return apiError(res, 404, '里程碑不存在或尚未达到');
+    if (!acknowledged) return apiError(res, 500, '里程碑确认尚未保存，请重试');
+    return json(res, 200, { status: 'ok', ...usageMilestoneStatus() });
+  }
+
+  // 彩蛋解锁与人格偏好保存在本地配置；不接收客户端提供的提示词。
+  if (p === '/admin/catgirl' && method === 'GET') {
+    return json(res, 200, catgirlSettings(loadConfig()));
+  }
+  if (p === '/admin/catgirl' && method === 'POST') {
+    try {
+      const body = await readBody(req);
+      if (body.install !== undefined && typeof body.install !== 'boolean') return apiError(res, 422, 'install 必须为布尔值');
+      if (body.enabled !== undefined && typeof body.enabled !== 'boolean') return apiError(res, 422, 'enabled 必须为布尔值');
+      if (body.install === false && body.enabled === true) return apiError(res, 422, '停用语言包时不能开启猫娘人格');
+      const current = catgirlSettings(loadConfig());
+      if (body.enabled === true && !current.installed && body.install !== true) return apiError(res, 409, '请先添加猫娘语言包');
+      const patch = {};
+      if (typeof body.install === 'boolean') patch.catgirlLanguagePackInstalled = body.install;
+      if (typeof body.enabled === 'boolean') patch.catgirlPersonaEnabled = body.enabled;
+      if (body.install === false) patch.catgirlPersonaEnabled = false;
+      return json(res, 200, catgirlSettings(saveConfig(patch)));
+    } catch (e) { return apiError(res, 400, e?.message || String(e)); }
   }
 
   // 读取生效 baseURL/model/apiKey 不回明文
@@ -361,9 +507,48 @@ async function route(req, res) {
     return json(res, 200, { baseURL: cfg.baseURL, model: cfg.model, apiKeySet: !!cfg.apiKey });
   }
   // 写入：apiKey 空字符串/缺省 = 保留原值
+  // Desktop quota reads use Node's transport, independent of Chromium TLS.
+  if(p==='/admin/tochat-human-verification' && method==='POST') {
+    const cfg=loadConfig(),auth=builtinAuth(cfg);
+    if(!auth.authToken)return apiError(res,401,'请先登录');
+    const body=await readBody(req);
+    if(typeof body?.['cf-turnstile-response']!=='string'||body['cf-turnstile-response'].length>2048)return apiError(res,400,'验证请求无效');
+    try{
+      const response=await fetch(String(auth.baseURL||'https://api.cogniticteam.com').replace(/\/+$/,'')+'/auth/human-verification',{method:'POST',headers:{authorization:`Bearer ${auth.authToken}`,'content-type':'application/json'},body:JSON.stringify({'cf-turnstile-response':body['cf-turnstile-response']}),signal:AbortSignal.timeout(15000),redirect:'error'});
+      if(builtinAuth(cfg).authToken!==auth.authToken)return apiError(res,409,'账号已切换，请重试');
+      if(!response.headers.get('content-type')?.includes('application/json'))return apiError(res,502,'验证服务响应无效');
+      return json(res,response.status,await response.json());
+    }catch{return apiError(res,502,'验证服务暂不可用，请重试');}
+  }
+  if(p==='/admin/tochat-quota' && method==='GET') {
+    const cfg=loadConfig(),auth=builtinAuth(cfg);
+    if(!auth.authToken)return apiError(res,503,'官方模型身份尚未同步');
+    try{
+      const response=await fetch(String(auth.baseURL||'https://api.cogniticteam.com').replace(/\/+$/,'')+'/tochat/quota',{headers:{authorization:`Bearer ${auth.authToken}`},signal:AbortSignal.timeout(10000),redirect:'error'});
+      if(builtinAuth(cfg).authToken!==auth.authToken)return apiError(res,409,'账户已更改，请重试');
+      if(!response.ok)return apiError(res,response.status,'官方模型额度暂不可用');
+      if(!response.headers.get('content-type')?.includes('application/json'))return apiError(res,502,'官方模型额度响应无效');
+      const data=await response.json();
+      if(builtinAuth(cfg).authToken!==auth.authToken)return apiError(res,409,'账户已更改，请重试');
+      if(data.catalogRevision!==undefined)setBuiltinCatalog(data.models,data.catalogRevision);
+      return json(res,200,data);
+    }catch{return apiError(res,502,'官方模型连接失败，请稍后重试');}
+  }
+  if(p==='/admin/tochat-config' && method==='POST') {
+    const body=await readBody(req);
+    const baseURL=String(body.baseURL||'https://api.cogniticteam.com').replace(/\/+$/,'');
+    if(!/^https:\/\//.test(baseURL)&&!/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(baseURL)) return apiError(res,422,'官方服务地址必须使用 HTTPS');
+    setBuiltinAuth({baseURL,authToken:String(body.authToken||'')});
+    // Quota polls refresh the runtime auth; unchanged addresses need no disk write.
+    if(loadConfig().tochat?.baseURL!==baseURL)saveConfig({tochat:{baseURL}}); // Account token lives in memory; Electron keeps its persistent copy encrypted.
+    return json(res,200,{status:'ok'});
+  }
   if (p === '/admin/config' && method === 'POST') {
     try {
       const body = await readBody(req);
+      if (typeof body.baseURL === 'string' && isRetiredOfficialModelURL(body.baseURL)) {
+        return apiError(res, 422, '官方模型服务已下线，请配置自定义模型地址');
+      }
       const patch = {};
       if (typeof body.baseURL === 'string' && body.baseURL.trim()) patch.baseURL = body.baseURL.trim().replace(/\/+$/, '');
       if (typeof body.model === 'string' && body.model.trim()) patch.model = body.model.trim();
@@ -381,6 +566,8 @@ async function route(req, res) {
       toolOutputLimit: cfg.toolOutputLimit,
       maxTurns: cfg.maxTurns,
       persistentShell: cfg.persistentShell !== false,
+      shellSandbox: cfg.shellSandbox !== false,
+      shellNetworkAccess: cfg.shellNetworkAccess === true,
       injectProjectContext: cfg.injectProjectContext !== false,
       repoMapInject: cfg.repoMapInject !== false,
       checkpointEnabled: cfg.checkpointEnabled !== false,
@@ -389,8 +576,6 @@ async function route(req, res) {
       hooksEnabled: cfg.hooksEnabled !== false,
       trustProjectHooks: cfg.trustProjectHooks === true,
       trustProjectHooksFor: cfg.trustProjectHooksFor || [],
-      traceEnabled: cfg.traceEnabled !== false,
-      traceFullBody: cfg.traceFullBody === true,
       changesAware: cfg.changesAware !== false,
       changesLimit: cfg.changesLimit ?? 12,
       lspServers: cfg.lspServers || {},
@@ -418,8 +603,8 @@ async function route(req, res) {
       }
       // 行为开关（布尔）
       for (const k of [
-        'persistentShell', 'injectProjectContext', 'repoMapInject', 'checkpointEnabled',
-        'hooksEnabled', 'trustProjectHooks', 'traceEnabled', 'traceFullBody', 'changesAware'
+        'persistentShell', 'shellSandbox', 'shellNetworkAccess', 'injectProjectContext', 'repoMapInject', 'checkpointEnabled',
+        'hooksEnabled', 'trustProjectHooks', 'changesAware'
       ]) {
         if (typeof body[k] === 'boolean') patch[k] = body[k];
       }
@@ -472,6 +657,8 @@ async function route(req, res) {
         toolOutputLimit: next.toolOutputLimit,
         maxTurns: next.maxTurns,
         persistentShell: next.persistentShell !== false,
+        shellSandbox: next.shellSandbox !== false,
+        shellNetworkAccess: next.shellNetworkAccess === true,
         injectProjectContext: next.injectProjectContext !== false,
         repoMapInject: next.repoMapInject !== false,
         checkpointEnabled: next.checkpointEnabled !== false,
@@ -480,8 +667,6 @@ async function route(req, res) {
         hooksEnabled: next.hooksEnabled !== false,
         trustProjectHooks: next.trustProjectHooks === true,
         trustProjectHooksFor: next.trustProjectHooksFor || [],
-        traceEnabled: next.traceEnabled !== false,
-        traceFullBody: next.traceFullBody === true,
         changesAware: next.changesAware !== false,
         changesLimit: next.changesLimit ?? 12,
         lspServers: next.lspServers || {}
@@ -543,36 +728,6 @@ async function route(req, res) {
       const tools = await loadExtraTools(cwd || null);
       return json(res, 200, tools.map((t) => ({ name: t.name, description: t.description || '' })));
     } catch (e) { return apiError(res, 500, e?.message || String(e)); }
-  }
-
-  // ---------- 可观测性：trace / 回放 ----------
-  // trace 是排障入口：用户说「它瞎改了一通」时，先看 trace 里第几轮上下文被压掉了。
-  if (p === '/traces' && method === 'GET') {
-    const traces = listTraces({ sessionId: q.session_id || null, limit: Number(q.limit) || 50 });
-    return json(res, 200, { traces, total: traces.length, stats: traceStats() });
-  }
-  if (p === '/traces' && method === 'DELETE') {
-    return json(res, 200, { status: 'ok', ...gcTraces({ keepDays: Number(q.keep_days) || 7 }) });
-  }
-  if (p.startsWith('/traces/') && method === 'GET') {
-    const rest = decodeURIComponent(p.slice('/traces/'.length));
-    if (rest.endsWith('/events')) {
-      const t = readTrace(rest.slice(0, -'/events'.length));
-      if (!t) return apiError(res, 404, 'trace 不存在');
-      return json(res, 200, { id: t.id, lines: t.lines });
-    }
-    if (rest.endsWith('/markdown')) {
-      const md = renderTrace(rest.slice(0, -'/markdown'.length));
-      return json(res, 200, { markdown: md });
-    }
-    const t = readTrace(rest);
-    if (!t) return apiError(res, 404, 'trace 不存在');
-    // 回放需要的原始事件流（前端可以按顺序重演一遍）
-    return json(res, 200, {
-      id: t.id,
-      start: t.start, end: t.end,
-      turns: t.turns, tools: t.tools, events: t.events, hooks: t.hooks
-    });
   }
 
   // ---------- 钩子 ----------
@@ -740,7 +895,7 @@ async function route(req, res) {
   if (p === '/terminal/create' && method === 'POST') {
     try {
       const body = await readBody(req);
-      const cwd = typeof body.cwd === 'string' && body.cwd ? realpathAllowMissing(body.cwd) : process.cwd();
+      const cwd = typeof body.cwd === 'string' && body.cwd ? realpathAllowMissing(body.cwd) : undefined;
       return json(res, 200, createTerminal({ cwd, shell: typeof body.shell === 'string' ? body.shell : undefined }));
     } catch (e) { return apiError(res, 400, e?.message || String(e)); }
   }
@@ -748,6 +903,11 @@ async function route(req, res) {
     const body = await readBody(req);
     if (typeof body.data !== 'string') return apiError(res, 422, 'data 必须是字符串');
     if (!writeTerminal(tm[1], body.data)) return apiError(res, 404, '终端不存在或已退出');
+    return json(res, 200, { status: 'ok' });
+  }
+  if ((tm = p.match(/^\/terminal\/([\w-]+)\/interrupt$/)) && method === 'POST') {
+    if (process.platform === 'win32') return apiError(res, 501, '当前系统暂不支持终端中断');
+    if (!interruptTerminal(tm[1])) return apiError(res, 404, '终端不存在或已退出');
     return json(res, 200, { status: 'ok' });
   }
   if ((tm = p.match(/^\/terminal\/([\w-]+)\/stream$/)) && method === 'GET') {
@@ -780,21 +940,54 @@ async function route(req, res) {
     if (!killTerminal(tm[1])) return apiError(res, 404, '终端不存在或已退出');
     return json(res, 200, { status: 'ok' });
   }
-  // 代理拉模型列表：绕开浏览器 CORS 限制
-  if (p === '/admin/models' && method === 'GET') {
-    const target = (q.baseURL || loadConfig().baseURL || '').replace(/\/+$/, '');
+  // 代理拉模型列表：密钥由 POST body 传入，避免落到 URL/访问日志；保留旧 GET 兼容调用方。
+  if (p === '/admin/models' && (method === 'POST' || method === 'GET')) {
+    let input = q;
+    if (method === 'POST') {
+      try { input = await readBody(req); }
+      catch { return apiError(res, 400, '请求体必须是 JSON'); }
+      if (!input || typeof input !== 'object' || Array.isArray(input)) {
+        return apiError(res, 400, '请求体必须是对象');
+      }
+    }
+    const target = String(input.baseURL || loadConfig().baseURL || '').replace(/\/+$/, '');
     if (!/^https?:\/\//.test(target)) return apiError(res, 400, 'baseURL 必须是 http(s) 地址');
+    const provider = String(input.provider || '');
     const headers = { accept: 'application/json' };
-    if (q.apiKey) headers.authorization = `Bearer ${q.apiKey}`;
+    if (input.apiKey) {
+      if (provider === 'anthropic') headers['x-api-key'] = String(input.apiKey);
+      else headers.authorization = `Bearer ${input.apiKey}`;
+    }
+    if (provider === 'anthropic') headers['anthropic-version'] = '2023-06-01';
+    if (provider === 'google') headers['x-goog-api-client'] = 'tora-desktop/1.0.0';
     try {
-      const upstream = await fetch(target + '/models', {
+      // Claude 模型列表默认仅返回 20 项；请求上限页即可覆盖当前可用模型。
+      const listURL = target + (provider === 'anthropic' ? '/models?limit=1000' : '/models');
+      const upstream = await fetch(listURL, {
         headers, signal: AbortSignal.timeout(12000)
       });
-      if (!upstream.ok) return apiError(res, 502, `上游 ${target}/models 返回 ${upstream.status}`);
+      if (!upstream.ok) return apiError(res, 502, `上游模型列表返回 ${upstream.status}`);
       const body = await upstream.json();
       const list = Array.isArray(body) ? body : body.data ?? body.models ?? [];
-      const ids = list.map((m) => (typeof m === 'string' ? m : m?.id ?? m?.name))
+      let ids = list.map((m) => (typeof m === 'string' ? m : m?.id ?? m?.name))
         .filter((s) => typeof s === 'string');
+      // OpenAI 的 /models 同时返回 embedding、音视频等模型；这里只展示适合
+      // Tora Chat Completions 接入的候选项。仍可在表单中手动输入其他模型 ID。
+      if (input.provider === 'openai') {
+        ids = ids.filter((id) => /^(?:gpt-(?:[3-9]|oss)|o[1-9](?:[.-]|$)|chatgpt-|ft:gpt-[3-9])/i.test(id)
+          && !/(?:^|[-_.])(?:audio|image|realtime|transcribe|tts|search|embedding|moderation|pro|codex)(?:[-_.]|$)/i.test(id));
+      } else if (provider === 'google') {
+        ids = ids.filter((id) => /^gemini-/i.test(id)
+          && !/(?:^|[-_.])(?:audio|image|live|tts|transcribe|embedding|robotics|computer-use|research|omni)(?:[-_.]|$)/i.test(id));
+      } else if (provider === 'stepfun' || provider === 'stepfun-global') {
+        ids = ids.filter((id) => /^step-/i.test(id)
+          && !/(?:^|[-_.])(?:audio|asr|tts|music|image|realtime)(?:[-_.]|$)/i.test(id));
+      } else if (provider === 'apiyi' || provider === 'shuliuyun') {
+        // 网关目录还含图像、视频、音频与向量模型；Tora 当前使用 Chat Completions。
+        ids = ids.filter((id) => !/(?:^|[-_.])(?:audio|asr|tts|image|realtime|transcribe|embedding|rerank|moderation)(?:[-_.]|$)/i.test(id)
+          && !/^(?:sora|veo|wan|seedance|seedream|flux|dall-e|ideogram|recraft|whisper|(?:nano-)?banana)(?:[-_.\d]|$)/i.test(id)
+          && !/^gpt-.*[-_.]pro(?:[-_.]|$)/i.test(id));
+      }
       return json(res, 200, { models: ids });
     } catch (e) { return apiError(res, 502, `拉取模型列表失败: ${e?.message || e}`); }
   }
@@ -804,7 +997,7 @@ async function route(req, res) {
   // 列表：apiKey 不回明文
   if (p === '/admin/models-config' && method === 'GET') {
     const cfg = loadConfig();
-    const items = (Array.isArray(cfg.modelList) ? cfg.modelList : []).map((m) => ({
+    const items = (Array.isArray(cfg.modelList) ? cfg.modelList : []).filter(isCustomModel).map((m) => ({
       id: m.id, provider: m.provider, label: m.label, model: m.model,
       baseURL: m.baseURL, enabled: !!m.enabled, apiKeySet: !!m.apiKey,
       vision: typeof m.vision === 'boolean' ? m.vision : null
@@ -819,6 +1012,7 @@ async function route(req, res) {
       const body = await readBody(req);
       const models = Array.isArray(body.models) ? body.models : [];
       const list = models
+		.filter(isCustomModel)
         .map((m) => ({
           id: typeof m.id === 'string' && m.id ? m.id : `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
           provider: String(m.provider ?? 'custom'),
@@ -828,8 +1022,6 @@ async function route(req, res) {
           apiKey: String(m.apiKey ?? ''),
           enabled: m.enabled !== false,
           ...(m.vision === null || typeof m.vision === 'boolean' ? { vision: m.vision } : {}),
-          ...(typeof m.isOfficial === 'boolean' ? { isOfficial: m.isOfficial } : {}),
-          ...(typeof m.tier === 'string' && m.tier ? { tier: m.tier } : {}),
         }))
         .filter((m) => m.model && /^https?:\/\//.test(m.baseURL));
       saveConfig({ modelList: list });
@@ -844,6 +1036,7 @@ async function route(req, res) {
       const body = await readBody(req);
       const baseRaw = String(body.baseURL ?? '').trim().replace(/\/+$/, '');
       if (!/^https?:\/\//.test(baseRaw)) return apiError(res, 422, 'baseURL 必须是 http(s) 地址');
+      if (isRetiredOfficialModelURL(baseRaw)) return apiError(res, 422, '官方模型服务已下线，请配置自定义模型地址');
       const cfg = loadConfig();
       const list = Array.isArray(cfg.modelList) ? [...cfg.modelList] : [];
       const provider = String(body.provider ?? 'custom');
@@ -900,6 +1093,9 @@ async function route(req, res) {
       if (idx < 0) return apiError(res, 404, '模型不存在');
       if (method === 'PATCH') {
         const body = await readBody(req);
+        if (typeof body.baseURL === 'string' && isRetiredOfficialModelURL(body.baseURL)) {
+          return apiError(res, 422, '官方模型服务已下线，请配置自定义模型地址');
+        }
         if (typeof body.model === 'string' && body.model.trim()) list[idx].model = body.model.trim();
         if (typeof body.baseURL === 'string' && /^https?:\/\//.test(body.baseURL.trim())) {
           list[idx].baseURL = body.baseURL.trim().replace(/\/+$/, '');
@@ -919,102 +1115,21 @@ async function route(req, res) {
     } catch (e) { return apiError(res, 400, e?.message || String(e)); }
   }
 
-  // ---------- 套餐（Coding Plan / Token Plan） ----------
-  // GET /admin/plans                 → 目录 + 各套餐接入状态
-  // POST /admin/plans/:key/connect   → {apiKey} → 按套餐默认模型批量写入 modelList（专用端点内置）
-  // DELETE /admin/plans/:key/connect → 断开（禁用该套餐专用端点的所有模型条目）
-  if (p === '/admin/plans' && method === 'GET') {
-    const cfg = loadConfig();
-    // connected：modelList 中存在 baseURL 匹配且填了 key 的条目
-    const plans = PLAN_DEFS.map((def) => {
-      const hit = (Array.isArray(cfg.modelList) ? cfg.modelList : []).find(
-        (x) => x.baseURL === def.baseURL && x.apiKey);
-      return {
-        key: def.key, name: def.name, vendor: def.vendor, note: def.note,
-        models: def.models, keyUrl: def.keyUrl, buyUrl: def.buyUrl,
-        connected: !!hit,
-      };
-    });
-    return json(res, 200, { plans });
-  }
-  if ((mm = p.match(/^\/admin\/plans\/([\w-]+)\/connect$/)) && method === 'POST') {
-    const def = getPlanDef(mm[1]);
-    if (!def) return apiError(res, 404, '套餐不存在');
-    const body = await readBody(req);
-    const apiKey = String(body.apiKey ?? '').trim();
-    if (!apiKey) return apiError(res, 422, 'apiKey 不能为空');
-    // 写入前鉴权探活：用套餐专用端点 GET /models 做一次轻量校验。
-    // 只拦截「明确的鉴权/订阅失败」；网络异常、超时或不支持列举模型的端点
-    // 一律放行，避免探针自身的兼容性误杀可用配置。
-    try {
-      const probe = await fetch(def.baseURL + '/models', {
-        headers: { authorization: `Bearer ${apiKey}` },
-        signal: AbortSignal.timeout(8000),
-      });
-      if (probe.status === 401 || probe.status === 403) {
-        return apiError(res, probe.status,
-          `API Key 校验未通过（HTTP ${probe.status}）。请确认：1) 粘贴的是「${def.name}」套餐专属 API Key，与平台按量计费的普通 Key 不通用；2) Key 未被删除或禁用；3) 创建该 Key 的账号已订阅套餐且在有效期内。`);
-      }
-      if (probe.status === 400) {
-        const pb = await probe.text().catch(() => '');
-        if (/InvalidSubscription|does not have a valid [^"]*subscription|subscription has expired/i.test(pb)) {
-          return apiError(res, 400,
-            `该账号未订阅「${def.name}」或套餐已过期，请先完成订阅或续费后再接入。`);
-        }
-      }
-    } catch { /* 网络异常/超时不阻塞接入 */ }
-    const cfg = loadConfig();
-    const list = Array.isArray(cfg.modelList) ? [...cfg.modelList] : [];
-    let added = 0, updated = 0;
-    for (const model of def.models) {
-      const idx = list.findIndex((x) => x.baseURL === def.baseURL && x.model.toLowerCase() === model.toLowerCase());
-      if (idx >= 0) { list[idx].apiKey = apiKey; list[idx].enabled = true; updated++; }
-      else {
-        list.push({
-          id: `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
-          provider: def.key, label: def.name, model, baseURL: def.baseURL,
-          apiKey, enabled: true,
-        });
-        added++;
-      }
-    }
-    // 同步清理：套餐目录已下架/改名的旧模型条目（仅清理本套餐自动写入的条目，
-    // 用户自定义同端点条目不触碰）
-    let removed = 0;
-    for (let i = list.length - 1; i >= 0; i--) {
-      const x = list[i];
-      if (x.provider === def.key && x.baseURL === def.baseURL
-        && !def.models.some((m) => m.toLowerCase() === String(x.model ?? '').toLowerCase())) {
-        list.splice(i, 1);
-        removed++;
-      }
-    }
-    saveConfig({ modelList: list });
-    const next = syncEffectiveModel();
-    return json(res, 200, { status: 'ok', added, updated, removed, effective: { baseURL: next.baseURL, model: next.model, apiKeySet: !!next.apiKey } });
-  }
-  if ((mm = p.match(/^\/admin\/plans\/([\w-]+)\/connect$/)) && method === 'DELETE') {
-    const def = getPlanDef(mm[1]);
-    if (!def) return apiError(res, 404, '套餐不存在');
-    const cfg = loadConfig();
-    const list = Array.isArray(cfg.modelList) ? [...cfg.modelList] : [];
-    // 断开 = 彻底移除该套餐专用端点的所有条目（只禁用的话 connected 判定
-    // 仍会命中 apiKey，前端表现为"断不开"）
-    const kept = list.filter((x) => x.baseURL !== def.baseURL);
-    const removed = list.length - kept.length;
-    saveConfig({ modelList: kept });
-    const next = syncEffectiveModel();
-    return json(res, 200, { status: 'ok', removed, effective: { baseURL: next.baseURL, model: next.model, apiKeySet: !!next.apiKey } });
-  }
-
   if (p === '/agent/' && method === 'GET') {
     const agents = listAgents();
     return json(res, 200, { agents, total: agents.length });
   }
   if (p === '/agent/' && method === 'POST') {
     const body = await readBody(req);
-    if (!body.name?.trim()) return apiError(res, 422, 'name 不能为空');
-    const agent = createAgent(body);
+    const error = validateRoleBody(body);
+    if (error) return apiError(res, 422, error);
+    const { age_confirmation, ...data } = body;
+    const reviewError = await moderateAgentRole(data, age_confirmation);
+    if (reviewError) return json(res, reviewError.status, { code: reviewError.code, detail: reviewError.detail });
+    if (accessBlockReason()) return apiError(res, 403, accessBlockReason());
+    const validationError = validateRoleBody(data);
+    if (validationError) return apiError(res, 422, validationError);
+    const agent = createAgent(data);
     return json(res, 200, { agent_id: agent.id });
   }
   if (p === '/agent/schema/v2' && method === 'GET') {
@@ -1023,11 +1138,37 @@ async function route(req, res) {
   let m;
   if ((m = p.match(/^\/agent\/([\w-]+)$/))) {
     if (method === 'PATCH') {
+      const existing = getAgent(m[1]);
+      if (!existing) return apiError(res, 404, 'agent 不存在');
+      if (!existing.editable) return apiError(res, 403, '角色为只读');
       const body = await readBody(req);
-      const agent = updateAgent(m[1], body);
+      const current = getAgent(m[1]);
+      if (!current) return apiError(res, 404, 'agent 不存在');
+      if (!current.editable) return apiError(res, 403, '角色为只读');
+      if (accessBlockReason()) return apiError(res, 403, accessBlockReason());
+      const error = validateRoleBody(body, true);
+      if (error) return apiError(res, 422, error);
+      const { age_confirmation, ...patch } = body;
+      const changedText = ['name', 'personality', 'system_prompt'].some(key => patch[key] !== undefined && patch[key] !== (current.data[key] ?? ''));
+      if (changedText) {
+        const reviewError = await moderateAgentRole({ ...current.data, ...patch }, age_confirmation);
+        if (reviewError) return json(res, reviewError.status, { code: reviewError.code, detail: reviewError.detail });
+        if (accessBlockReason()) return apiError(res, 403, accessBlockReason());
+        const latest = getAgent(m[1]);
+        if (!latest) return apiError(res, 404, 'agent 不存在');
+        if (!latest.editable) return apiError(res, 403, '角色为只读');
+        if (JSON.stringify(latest.data) !== JSON.stringify(current.data)) {
+          return json(res, 409, { code: 'ROLE_REVIEW_STALE', detail: '角色已在审核期间发生变化，请检查后重新保存。' });
+        }
+        const validationError = validateRoleBody(patch, true);
+        if (validationError) return apiError(res, 422, validationError);
+      }
+      const agent = updateAgent(m[1], patch);
       return agent ? json(res, 200, agent) : apiError(res, 404, 'agent 不存在');
     }
     if (method === 'DELETE') {
+      const current = getAgent(m[1]);
+      if (current && !current.editable) return apiError(res, 403, '角色为只读');
       deleteAgent(m[1]);
       return json(res, 200, { status: 'ok' });
     }
@@ -1038,6 +1179,15 @@ async function route(req, res) {
   }
 
   // ---------- Sessions ----------
+  if (p.startsWith('/sessions/import/')) {
+    if (!isLoopbackHost(req)) return apiError(res, 403, '导入功能仅允许本机访问');
+    try {
+      if (p === '/sessions/import/sources' && method === 'GET') return json(res, 200, await discoverSessionImports(q.source));
+      if (p === '/sessions/import/preview' && method === 'POST') return json(res, 200, await previewSessionImports(await readSessionImportBody(req)));
+      if (p === '/sessions/import/commit' && method === 'POST') return json(res, 200, await commitSessionImports(await readSessionImportBody(req,1024*1024)));
+      return apiError(res, 404, '导入端点不存在');
+    } catch (error) { return json(res, error.status || 400, { detail: error.message, code: error.code || 'import_failed' }); }
+  }
   if (p === '/sessions/' && method === 'GET') {
     const views = listSessionRecords()
       .filter((s) => !q.agent_id || s.agent_id === q.agent_id)
@@ -1052,22 +1202,36 @@ async function route(req, res) {
     if (!body.agent_id) return apiError(res, 422, 'agent_id 不能为空');
     // 死 agent_id 一律 404：否则会产出指向不存在 agent 的会话，
     // 前端之后每条消息都撞 404 "agent 不存在"，还无处自救。
-    if (!getAgent(body.agent_id)) return apiError(res, 404, 'agent 不存在');
+    const agent = getAgent(body.agent_id);
+    if (!agent) return apiError(res, 404, 'agent 不存在');
     const record = createSessionRecord({
       agent_id: body.agent_id,
       chat_model_config: body.chat_model_config || null,
       fallback_chat_model_config: body.fallback_chat_model_config || null,
-      vegaCfg: loadConfig(),
+      toraCfg: loadConfig(),
       cwd: body.cwd || null,
     });
+    record.config.application_mode=body.application_mode==='tochat'?'tochat':'tocode';
+    record.config.task_mode=body.task_mode==='chat'?'chat':'work';
+    const inheritedRoleModel = !body.chat_model_config && agent.data.chat_model_config;
+    record.config.model_source = inheritedRoleModel
+      ? (isBuiltinCredential(inheritedRoleModel.credential_id) ? 'official' : 'custom')
+      : (body.model_source === 'custom' ? 'custom' : 'official');
+    record.config.web_search=body.web_search===true;
+    const titleLanguage=normalizeTitleLanguage(body.title_language);
+    if(titleLanguage)record.config.title_language=titleLanguage;
+    if(record.config.application_mode==='tochat'&&record.config.task_mode==='chat') record.config.cwd=null;
+    saveSessionRecord(record);
     // 无会话时前端把权限模式记在本地，随第一条消息带过来 —— 与 cwd 同一策略。
     if (body.permission_mode) {
-      record.state.permission_mode = body.permission_mode;
-      record.state.permission_context = {
-        ...(record.state.permission_context && typeof record.state.permission_context === 'object'
-          ? record.state.permission_context : {}),
-        mode: body.permission_mode
-      };
+      if (body.permission_mode) {
+        record.state.permission_mode = body.permission_mode;
+        record.state.permission_context = {
+          ...(record.state.permission_context && typeof record.state.permission_context === 'object'
+            ? record.state.permission_context : {}),
+          mode: body.permission_mode
+        };
+      }
       saveSessionRecord(record);
     }
     return json(res, 200, { session_id: record.id });
@@ -1082,10 +1246,12 @@ async function route(req, res) {
     return json(res, 200, { results, total: results.length, query: q.q || q.query || '' });
   }
   if ((m = p.match(/^\/sessions\/([\w-]+)\/fork$/)) && method === 'POST') {
+    if (isRunning(m[1])) return apiError(res, 409, '会话正在运行，先等待本轮完成再创建分支');
     let body = {};
     try { body = await readBody(req); } catch { /* 允许空 body */ }
     const r = forkSession(m[1], { upto: Number.isFinite(Number(body.upto)) ? Number(body.upto) : undefined, name: body.name });
     if (!r) return apiError(res, 404, '会话不存在');
+    if (r.error) return apiError(res, 409, r.error);
     return json(res, 200, { status: 'ok', session_id: r.id, name: r.name, message_count: r.messages });
   }
   if ((m = p.match(/^\/sessions\/([\w-]+)\/export$/)) && method === 'GET') {
@@ -1102,6 +1268,15 @@ async function route(req, res) {
     return json(res, 200, r);
   }
   // 检查点：列出 / 回滚到第 N 轮
+  if ((m=p.match(/^\/sessions\/([\w-]+)\/preview$/))&&method==='POST'){
+    const record=loadSessionRecord(m[1]);
+    if(!record)return apiError(res,404,'会话不存在');
+    if(sessionHistoryKind(record.config)==='chat')return apiError(res,403,'聊天模式不提供本地网页预览');
+    const body=await readBody(req),message=record.display.find(message=>message.id===body.reply_id&&message.role==='assistant');
+    if(!message)return apiError(res,404,'找不到此网页回复');
+    try{return json(res,200,await openReplyPreview(message,{cwd:record.config.cwd,allowedRoots:loadConfig().allowedRoots}));}
+    catch(error){return apiError(res,400,error.message);}
+  }
   if ((m = p.match(/^\/sessions\/([\w-]+)\/checkpoints$/)) && method === 'GET') {
     return json(res, 200, { checkpoints: listCheckpoints(m[1]) });
   }
@@ -1123,34 +1298,26 @@ async function route(req, res) {
       const body = await readBody(req);
       const s = loadSessionRecord(id);
       if (!s) return apiError(res, 404, '会话不存在');
-      if (isRunning(id)) return apiError(res, 409, '会话正在运行，配置已被快照，稍后再改');
+      const permissionOnly = Object.keys(body).length === 1 && 'permission_mode' in body;
+      if ('permission_mode' in body && !['default', 'accept_edits', 'explore', 'bypass', 'dont_ask'].includes(body.permission_mode)) {
+        return apiError(res, 400, '无效的权限模式');
+      }
+      if (isRunning(id) && !permissionOnly) return apiError(res, 409, '会话正在运行，仅允许修改权限模式');
       if (typeof body.name === 'string') {
         s.config.name = body.name.slice(0, 40);
         s.config.naming = { auto: false };
       }
       if (body.chat_model_config) {
-        const prev = s.config.chat_model_config;
-        const next = body.chat_model_config;
-        // 首次选模型（此前未设置，或仅有会话创建时注入的默认模型——
-        // 用户从未主动选过）不算"切换"，不提示；只有用户上一次主动
-        // 选择过的模型名发生变更才提示。user_selected 标记随上次
-        // PATCH 写入，是"这次变更是否值得提示"的判据。
-        const hadUserSelected = !!prev?.model && !!prev.user_selected;
-        const changed = hadUserSelected && String(prev.model) !== String(next.model || '');
-        s.config.chat_model_config = { ...next, user_selected: true };
-        if (changed) {
-          // 模型切换提示（会话级事实，落盘进 display：刷新后仍可见）。
-          // 只记录模型名维度；credential/参数等静默变更不打扰时间线。
-          (s.display ||= []).push(systemNoticeMsg(
-            `模型已从 ${prev?.model || '（未设置）'} 更改为 ${next.model || '（未设置）'}`,
-            { kind: 'model_switch', from: prev?.model ?? null, to: next.model ?? null },
-          ));
-        }
+        s.config.chat_model_config = { ...body.chat_model_config, user_selected: true };
       }
       if ('fallback_chat_model_config' in body) s.config.fallback_chat_model_config = body.fallback_chat_model_config ?? null;
+      if (s.config.application_mode === 'tochat' && typeof body.web_search === 'boolean') {
+        s.config.web_search = body.web_search;
+      }
       if ('cwd' in body) {
-        s.config.cwd = body.cwd ?? null;
-        if (body.cwd) addWorkspaceRecent(body.cwd);
+        const chatOnly = s.config.application_mode === 'tochat' && s.config.task_mode === 'chat';
+        s.config.cwd = chatOnly ? null : body.cwd ?? null;
+        if (s.config.cwd) addWorkspaceRecent(s.config.cwd);
       }
       if (body.permission_mode) {
         // 前端通过 state_updated SSE / PermissionPanel 读
@@ -1163,7 +1330,12 @@ async function route(req, res) {
           ? s.state.permission_context : {};
         s.state.permission_context = { ...ctx, mode: body.permission_mode };
       }
-      return json(res, 200, toSessionView(saveSessionRecord(s), 'idle').session);
+      const saved = saveSessionRecord(s);
+      if (body.permission_mode) updateRunningPermissionMode(id, {
+        permission_mode: saved.state.permission_mode,
+        permission_context: saved.state.permission_context,
+      });
+      return json(res, 200, toSessionView(saved, isRunning(id) ? 'running' : 'idle').session);
     }
     if (method === 'DELETE') {
       if (isRunning(id)) return apiError(res, 409, '会话正在运行，无法删除');
@@ -1178,9 +1350,25 @@ async function route(req, res) {
       }) : apiError(res, 404, '会话不存在');
     }
   }
+  if ((m = p.match(/^\/sessions\/([\w-]+)\/messages\/([\w-]+)$/)) && method === 'DELETE') {
+    if (isRunning(m[1])) return apiError(res, 409, '请等待回复完成后删除消息');
+    const record = loadSessionRecord(m[1]);
+    if (!record || (q.agent_id && record.agent_id !== q.agent_id)) return apiError(res, 404, '会话不存在');
+    if (!deleteDisplayedMessage(record, m[2])) return apiError(res, 404, '消息不存在');
+    return json(res, 200, {status:'ok'});
+  }
   if ((m = p.match(/^\/sessions\/([\w-]+)\/messages$/)) && method === 'GET') {
     const s = loadSessionRecord(m[1]);
     if (!s) return apiError(res, 404, '会话不存在');
+    const last = s.display?.[s.display.length - 1];
+    if (!isRunning(m[1]) && last?.role === 'assistant' && last.finished_at === null) {
+      last.finished_at = new Date().toISOString();
+      last.finished_reason = 'interrupted';
+      for (const block of last.content || []) {
+        if (block.type === 'tool_call' && block.state === 'asking') block.state = 'finished';
+      }
+      saveSessionRecord(s);
+    }
     return json(res, 200, { messages: s.display || [], is_running: isRunning(m[1]), has_more: false });
   }
   if ((m = p.match(/^\/sessions\/([\w-]+)\/stream$/)) && method === 'GET') {
@@ -1192,10 +1380,13 @@ async function route(req, res) {
       'x-accel-buffering': 'no'
     });
     res.write(': connected\n\n');
-    const send = (event) => {
-      try { res.write(`data: ${JSON.stringify(event)}\n\n`); } catch { /* closed */ }
+    const send = (frame) => {
+      try { res.write(`id: ${frame.cursor}\ndata: ${JSON.stringify(frame.event)}\n\n`); } catch { /* closed */ }
     };
-    const unsub = subscribe(sid, send);
+    const cursor = typeof q.after_cursor === 'string' ? q.after_cursor : req.headers['last-event-id'];
+    const unsub = subscribe(sid, send, cursor, (status) => {
+      try { res.write(`: stream-status ${JSON.stringify(status)}\n\n`); } catch { /* closed */ }
+    });
     const hb = setInterval(() => {
       try { res.write(': ka\n\n'); } catch { /* closed */ }
     }, 15000);
@@ -1212,6 +1403,7 @@ async function route(req, res) {
     const body = await readBody(req);
     const { agent_id, session_id, input, auto_context, selected_skill_ids } = body;
     if (!session_id || !agent_id) return apiError(res, 422, '需要 agent_id 与 session_id');
+    if(body.view_mode!==undefined&&!['tocode','tochat'].includes(body.view_mode))return apiError(res,422,'无效的应用视图');
 
     // AskUserQuestion 作答：前端把问题面板的答案当 input POST 回来（同
     // USER_CONFIRM_RESULT，不开启新 run，只唤醒挂起的那一轮）。
@@ -1261,6 +1453,7 @@ async function route(req, res) {
     if (!text && !contextText && !images.length) return json(res, 200, { status: 'ok', session_id }); // 续跑/空输入：no-op
     const run = startChatRun(session_id, agent, {
       userText: text,
+      viewMode: body.view_mode,
       contextText,
       images,
       // 只用于 display 气泡上的技能 chip；技能正文在 auto_context 里。
@@ -1274,7 +1467,9 @@ async function route(req, res) {
   // 合并手动凭证 + 设置窗口模型列表合成的 cocode-models（仅在有启用模型时出现）
   if (p === '/credential/' && method === 'GET') {
     const cfg = loadConfig();
-    const credentials = [...listCredentials(), ...(enabledModels(cfg).length ? [cocodeCredential(cfg)] : [])];
+    const builtin=builtinAuth(cfg).authToken?[{id:BUILTIN_CREDENTIAL_ID,user_id:'local',editable:false,created_at:0,updated_at:0,data:{type:BUILTIN_PROVIDER_TYPE,name:'Tora',source:'builtin-models',model_providers:Object.fromEntries(getBuiltinModels().filter(model=>model.enabled!==false).map(model=>[model.id,model.provider]))}}]:[];
+    const codex = codexStatus().connected && codexModelCards().length ? [{ id: CODEX_CREDENTIAL_ID, user_id: 'local', editable: false, created_at: 0, updated_at: 0, data: { type: CODEX_PROVIDER, name: 'Codex', provider: 'openai', source: 'codex-subscription' } }] : [];
+    const credentials = [...listCredentials(), ...(enabledModels(cfg).length ? [toraCredential(cfg)] : []), ...builtin, ...codex];
     return json(res, 200, { credentials, total: credentials.length });
   }
   if (p === '/credential/schemas' && method === 'GET') {
@@ -1303,7 +1498,17 @@ async function route(req, res) {
   // 优先用设置窗口模型列表的启用项；为空时退回内置默认
   if (p === '/model/' && method === 'GET') {
     const cfg = loadConfig();
+    if (q.provider === CODEX_PROVIDER) {
+      await refreshCodexCatalog();
+      const cards = codexModelCards();
+      return json(res, 200, { models: cards, total: cards.length });
+    }
+    if(q.provider===BUILTIN_PROVIDER_TYPE) {
+      const cards=builtinAuth(cfg).authToken?getBuiltinModels().filter(model=>model.enabled!==false).map(model=>({type:'chat_model',name:model.id,label:model.name,status:'active',deprecated_at:null,input_types:model.inputTypes||inputTypesFor(model.id,true),output_types:['text'],context_size:model.context,output_size:model.maxOutput||16384,parameter_schema:{type:'object',properties:{}},parameters_overrides:{}})):[];
+      return json(res,200,{models:cards,total:cards.length});
+    }
     const enabled = enabledModels(cfg);
+    const credential = q.credential_id ? getCredential(q.credential_id) : null;
     const cards = enabled.length
       ? enabled.map((x) => ({
           type: 'chat_model', name: x.model, label: `${x.label || x.provider} / ${x.model}`,
@@ -1312,11 +1517,16 @@ async function route(req, res) {
           context_size: 128000, output_size: 16384,
           parameter_schema: {
             type: 'object',
-            properties: { temperature: { type: 'number', title: 'Temperature', minimum: 0, maximum: 2 } }
+            properties: {
+              temperature: { type: 'number', title: 'Temperature', minimum: 0, maximum: 2 },
+              ...thinkingParameterProperties(credential?.data?.base_url
+                ? { ...cfg, baseURL: credential.data.base_url, model: x.model }
+                : { ...cfg, ...x }),
+            }
           },
           parameters_overrides: {}
         }))
-      : modelCards(cfg);
+      : modelCards(cfg, credential);
     return json(res, 200, { models: cards, total: cards.length });
   }
   if (p === '/tts-model/' || p === '/embedding-model/') {
@@ -1326,7 +1536,7 @@ async function route(req, res) {
   // ---------- Workspace ----------
   if (p === '/workspace/directories' && method === 'GET') {
     // 工作目录必须以当前会话选中的为准；不接收 process.cwd() 兜底，
-    // 避免 Electron 进程的 cwd（CoCode 包根）泄漏成默认工作区。
+    // 避免 Electron 进程的 cwd（Tora 包根）泄漏成默认工作区。
     let root = null;
     if (q.session_id) {
       const rec = loadSessionRecord(q.session_id);
@@ -1353,11 +1563,14 @@ async function route(req, res) {
     return json(res, 200, { path: target, entries });
   }
   if (p === '/workspace/status' && method === 'GET') {
-    // 同上：cwd 严格取自 session.config.cwd；未选工作目录时诚实返回 null。
+    // 已建会话严格读取 session.config.cwd；新任务尚无 session 时，仅在用户
+    // 明确选择 cwd 后允许预览该目录的 Git 状态，不回退进程工作目录。
     let cwd = null;
     if (q.session_id) {
       const rec = loadSessionRecord(q.session_id);
       cwd = rec?.config?.cwd || null;
+    } else if (q.cwd) {
+      cwd = q.cwd;
     }
     if (!cwd) return json(res, 200, { workdir: null, cwd: null, git: null });
     // git 字段从占位 null 变成真实状态（分支/脏文件/ahead-behind）
@@ -1374,13 +1587,27 @@ async function route(req, res) {
     const cwd = rec?.config?.cwd || null;
     if (!cwd) return apiError(res, 422, '该会话还没有工作目录');
     const root = realpathAllowMissing(cwd);
+    const repo = await runGit(['rev-parse', '--is-inside-work-tree'], root);
+    if(q.staged!=='1'&&(repo.code===-1||repo.stdout.trim()==='false'||/not a git repository/i.test(repo.stderr||''))){
+      const diff=recordedSessionDiff(rec,root,q.path);
+      if(diff)return json(res,200,{diff,root,source:'session'});
+    }
+    if (repo.code === -1) {
+      return json(res, 200, { diff: '', error_code: 'git_unavailable', error: 'Git 不可用，无法读取变更预览' });
+    }
+    if (repo.stdout.trim() === 'false' || /not a git repository/i.test(repo.stderr || '')) {
+      return json(res, 200, { diff: '', error_code: 'not_git_repository', error: '当前文件夹不是 Git 仓库' });
+    }
+    if (!repo.ok) {
+      return json(res, 200, { diff: '', error_code: 'git_diff_failed', error: '无法读取 Git 改动，请稍后重试' });
+    }
     // 参数数组直接透传，避免 shell 注入；只允许只读的 diff 相关写法
     const args = ['diff'];
     if (q.staged === '1') args.push('--cached');
     if (q.path) args.push('--', String(q.path));
     const r = await runGit(args, root);
-    if (!r.ok && r.code !== 0) {
-      return json(res, 200, { diff: '', error: (r.stderr || '').trim() || 'git diff 失败（可能不是 git 仓库）' });
+    if (!r.ok) {
+      return json(res, 200, { diff: '', error_code: 'git_diff_failed', error: '无法读取 Git 改动，请稍后重试' });
     }
     let diff = r.stdout;
     const MAX = 200000;
@@ -1493,12 +1720,14 @@ async function route(req, res) {
   if (p === '/automations' && method === 'POST') {
     const body = await readBody(req);
     const r = createAutomation(body);
+    if (r?.ok === false) return apiError(res, 400, r.error);
     return json(res, 200, r);
   }
   if ((m = p.match(/^\/automations\/([\w-]+)$/)) && method === 'PATCH') {
     const body = await readBody(req);
     const r = updateAutomation(m[1], body);
     if (!r) return apiError(res, 404, '规则不存在');
+    if (r?.ok === false) return apiError(res, 400, r.error);
     return json(res, 200, r);
   }
   if ((m = p.match(/^\/automations\/([\w-]+)$/)) && method === 'DELETE') {
@@ -1776,7 +2005,7 @@ async function route(req, res) {
 
 // ---------- 用户 library：/skill ----------
   // /skill（GET）—— 硬导航走 SPA，XHR/fetch 走 JSON 列表
-  if (p === '/skill' && method === 'GET' && isPageNavigation(req)) return serveStatic(p, res);
+  if (p === '/skill' && method === 'GET' && isPageNavigation(req)) return serveStatic(p, res, uiResources);
   if (p === '/skill' && method === 'GET') {
     return json(res, 200, listSkills());
   }
@@ -1878,7 +2107,7 @@ async function route(req, res) {
     } catch (e) { return apiError(res, 400, e.message); }
   }
   if (p === '/mcp') {
-    if (method === 'GET' && isPageNavigation(req)) return serveStatic(p, res);
+    if (method === 'GET' && isPageNavigation(req)) return serveStatic(p, res, uiResources);
     return json(res, 200, []);
   }
   if (p === '/knowledge_bases/' || p === '/knowledge_bases') {
@@ -1892,7 +2121,7 @@ async function route(req, res) {
   // 未被任何 handler 匹配的 API 调用（典型：旧进程缺新端点），必须回 404 JSON，
   // 否则前端 res.json() 会因 "<!doctype" 抛出无从定位的 SyntaxError。
   if (method === 'GET' && !/\.[a-zA-Z0-9]+$/.test(p) && isPageNavigation(req)) {
-    return serveStatic(p, res);
+    return serveStatic(p, res, uiResources);
   }
   apiError(res, 404, `接口不存在: ${method} ${p}`);
 }
@@ -1928,7 +2157,7 @@ function inputTypesFor(modelName, visionFlag) {
   return vision ? ['text', ...VISION_INPUT_TYPES] : ['text'];
 }
 
-function modelCards(cfg) {
+function modelCards(cfg, credential) {
   const names = new Set([cfg.model, ...(cfg.models || [])]);
   names.delete('');
   return [...names].map((name) => ({
@@ -1937,42 +2166,40 @@ function modelCards(cfg) {
     context_size: 128000, output_size: 16384,
     parameter_schema: {
       type: 'object',
-      properties: { temperature: { type: 'number', title: 'Temperature', minimum: 0, maximum: 2 } }
+      properties: {
+        temperature: { type: 'number', title: 'Temperature', minimum: 0, maximum: 2 },
+        ...thinkingParameterProperties({ ...cfg, ...(credential?.data?.base_url ? { baseURL: credential.data.base_url } : {}), model: name }),
+      }
     },
     parameters_overrides: {}
   }));
 }
 
-async function serveStatic(path, res) {
-  let file = path === '/' ? '/index.html' : path;
-  const full = join(DIST_DIR, file);
-  if (!full.startsWith(DIST_DIR)) return apiError(res, 403, 'forbidden');
-  try {
-    const st = await stat(full);
-    if (st.isDirectory()) throw new Error('dir');
-    const data = await readFile(full);
-    const isHtml = (MIME[extname(full)] || '').startsWith('text/html');
-    res.writeHead(200, {
-      'content-type': MIME[extname(full)] || 'application/octet-stream',
-      ...(isHtml ? { 'cache-control': 'no-cache' } : {})
-    });
+async function serveStatic(path, res, uiResources) {
+  const resources=uiResources?.()||{},versioned=/^\/ui\/(ui-\d+)\/(.*)$/.exec(path);
+  let root=DIST_DIR,file;
+  if(path.startsWith('/ui/')){
+    if(!versioned||!resources.versions?.has(versioned[1]))return apiError(res,404,'UI version not found');
+    root=resources.versions.get(versioned[1]);file=versioned[2];
+  }else if(path==='/'||path==='/index.html'||!extname(path)){
+    root=resources.activeDirectory||DIST_DIR;file='index.html';
+  }else file=path.slice(1); // /assets always serves bundled resources for old windows.
+  try{file=decodeURIComponent(file);}catch{return apiError(res,400,'Invalid asset path');}
+  if(file.includes('\\')||file.split('/').some(part=>part==='..')||file==='release.json')return apiError(res,403,'forbidden');
+  const full=resolve(root,file),within=relative(resolve(root),full);
+  if(!within||within.startsWith('..')||isAbsolute(within))return apiError(res,403,'forbidden');
+  try{
+    const st=await stat(full);if(!st.isFile())return apiError(res,404,'Asset not found');
+    const data=await readFile(full),isHtml=(MIME[extname(full)]||'').startsWith('text/html');
+    res.writeHead(200,{'content-type':MIME[extname(full)]||'application/octet-stream','cache-control':isHtml?'no-store':versioned?'public, max-age=31536000, immutable':'no-cache','x-content-type-options':'nosniff'});
     return res.end(data);
-  } catch {
-    // SPA fallback
-    try {
-      const data = await readFile(join(DIST_DIR, 'index.html'));
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' });
-      return res.end(data);
-    } catch {
-      return apiError(res, 404, '前端未构建：请先在 packages/desktop/frontend 执行 npm run build');
-    }
-  }
+  }catch{return apiError(res,404,'前端资源不存在或尚未构建');}
 }
 
 // CLI 直跑入口：node asapi/server.js [port]
 if (process.argv[1] && process.argv[1].endsWith('asapi/server.js')) {
   const port = Number(process.argv[2] || 3210);
   startASAPIServer({ port }).then((srv) => {
-    console.log(`CoCode ASAPI 服务已启动: http://127.0.0.1:${srv.address().port}`);
+    console.log(`Tora ASAPI 服务已启动: http://127.0.0.1:${srv.address().port}`);
   });
 }

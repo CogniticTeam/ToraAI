@@ -1,3 +1,4 @@
+import {DOUBAO_MODEL_ID,mediaInputPart} from '../chat-media.js';
 // ASAPI 聊天桥：POST /chat/ 触发后台运行，runAgent 事件流 → AgentEvent SSE 协议
 // 关键语义（与前端 useMessages/appendEvent 对齐）：
 //  - REPLY_START 按 reply_id 建 Msg；REPLY_END 收尾；运行结束清空缓冲，
@@ -8,17 +9,24 @@
 //    路由到挂起的 resolver。等待期间会把当前回复快照写进 display，
 //    这样刷新页面仍能看到确认卡片并作答。
 import { readdirSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { runAgent } from '../agent.js';
-import { loadConfig, saveConfig, VEGA_DIR } from '../config.js';
-import { getCredential, loadSessionRecord, saveSessionRecord } from './store.js';
+import { loadConfig, saveConfig, TORA_DIR } from '../config.js';
+import { CODEX_CREDENTIAL_ID, CODEX_PROVIDER, resolveCodexModel, refreshCodexCatalog, assertCodexConnection } from '../codex-auth.js';
+import { builtinAuth, getBuiltinModels, isBuiltinModel, builtinModelAllowed } from '../builtin-models.js';
+import { getCredential, loadSessionRecord, saveForkSnapshot, saveSessionRecord } from './store.js';
 import { E, userMsg, assistantMsgShell, askingToolCall } from './protocol.js';
+import {sessionForView,sessionModelSource} from '../session-mode.js';
+import {prepareReplyPreview} from '../web-preview.js';
 import { recordUsage } from './usage-store.js';
-import { calcCredits } from '../credit-rates.js';
+import { accessBlockReason } from './access.js';
 import { generateTitle, placeholderTitle } from '../title.js';
 import { distillAfterRun } from './memory-distill.js';
+import { appendSessionEvent } from './session-events.js';
+import { realpathAllowMissing } from '../security.js';
 
 /** 每个会话一个 bus：running 时含事件缓冲与订阅者 */
 const buses = new Map();
@@ -28,6 +36,8 @@ function getBus(sessionId) {
   if (!bus) {
     bus = {
       running: false, replyId: null, events: [], subs: new Set(), ac: null,
+      streamId: randomUUID(), sequence: 0,
+      lastReplyEnd: null,
       // HITL：tool_call_id -> resolver
       pending: new Map(),
       // AskUserQuestion：ask_id -> resolver（answer 事件按 id 唤醒）
@@ -44,11 +54,20 @@ function getBus(sessionId) {
   return bus;
 }
 
-function push(bus, event) {
-  bus.events.push(event);
+function push(bus, event, retain = true) {
+  if (event.type === 'REPLY_END') bus.lastReplyEnd = event;
+  const frame = { cursor: `${bus.streamId}:${++bus.sequence}`, sequence: bus.sequence, event };
+  if (retain) bus.events.push(frame);
   for (const send of bus.subs) {
-    try { send(event); } catch { /* 订阅者已断开 */ }
+    try { send(frame); } catch { /* 订阅者已断开 */ }
   }
+}
+
+function journal(session, type, data) {
+  const entry = appendSessionEvent(session.id, type, data);
+  // This in-memory record already contains the change just journaled. If it is
+  // saved later by naming or state updates, it must not replay its own old copy.
+  session.__journal_offset = entry.nextOffset;
 }
 
 export function isRunning(sessionId) {
@@ -56,10 +75,30 @@ export function isRunning(sessionId) {
   return !!b?.running;
 }
 
+/** Includes background and approval-waiting runs; renderer reload must not disrupt them. */
+export function hasActiveRuns(){return [...buses.values()].some(bus=>bus.running);}
+
 /** 该会话是否正在等用户确认（前端可用于显示提示） */
 export function isAwaitingConfirm(sessionId) {
   const b = buses.get(sessionId);
   return !!b?.running && b.pending.size > 0;
+}
+
+
+/** PATCH 已持久化后通知运行中的任务与在线视图，待审批调用重新过权限闸口。 */
+export function updateRunningPermissionMode(sessionId, state) {
+  const bus = buses.get(sessionId);
+  if (!bus) return;
+  if (bus.activeSession) bus.activeSession.state = { ...bus.activeSession.state, ...state };
+  push(bus, E.custom('state_updated', state));
+  for (const finish of [...bus.pending.values()]) finish({ recheck: true });
+  for (const [key, rec] of [...bus.subagentPending]) {
+    bus.subagentPending.delete(key);
+    rec.finish({ recheck: true });
+    push(bus, E.custom('subagent_user_confirm_result', {
+      worker_session_id: rec.entry.worker_session_id, reply_id: rec.entry.reply_id,
+    }));
+  }
 }
 
 // ---------- 子代理 HITL / team 通知（供 tools/team.js 使用） ----------
@@ -111,60 +150,115 @@ export function cancelSubagentConfirms(leaderSessionId, workerSessionId, reason)
   }
 }
 
-/** 解析会话模型配置 → vega cfg（自接入：凭证 base_url/api_key + 会话级 model） */
+/** 解析会话模型配置 → tora cfg（自接入：凭证 base_url/api_key + 会话级 model） */
 export function resolveRunCfg(session, agent) {
-  const vegaCfg = loadConfig();
+  const toraCfg = loadConfig();
   const mc = session.config?.chat_model_config || {};
-  let baseURL = vegaCfg.baseURL;
-  let apiKey = vegaCfg.apiKey;
+  let baseURL = toraCfg.baseURL;
+  let apiKey = toraCfg.apiKey;
   let visionOverride;
-  let officialModel = false;
-  if (mc.credential_id) {
-    const cred = getCredential(mc.credential_id);
-    if (cred?.data?.base_url) {
-      baseURL = cred.data.base_url;
-      if (cred?.data?.api_key) apiKey = cred.data.api_key;
-    } else {
-      // 合成凭证（cocode-models，来自设置窗口模型列表）：按选中模型名解析
-      const hit = (vegaCfg.modelList || []).find((x) => x.enabled && x.model === mc.model);
-      if (hit) {
-        baseURL = hit.baseURL; apiKey = hit.apiKey;
-        // 条目上的显式能力位（vision true/false）覆盖全局推断
-        if (typeof hit.vision === 'boolean') visionOverride = hit.vision;
-        // 官方模型标记：数据面走 auth-worker 计费网关（baseURL 已指向它），
-        // 自定义模型永不为 true，不参与积分。带到 cfg 供事件/统计使用。
-        if (hit.isOfficial) officialModel = true;
-      }
+  let modelProvider;
+  const cred = mc.credential_id ? getCredential(mc.credential_id) : null;
+  if (mc.credential_id && !cred && mc.credential_id !== 'cocode-models' && mc.credential_id !== CODEX_CREDENTIAL_ID && sessionModelSource(session.config) !== 'official') {
+    throw new Error('模型凭证不可用，请重新选择模型');
+  }
+  if (cred?.data?.base_url) {
+    baseURL = cred.data.base_url;
+    // An explicitly keyless endpoint must never inherit another provider's secret.
+    apiKey = cred.data.api_key ?? '';
+  } else {
+    // 新会话可能没有 credential_id，但仍选中了模型列表中的模型。
+    // 必须按模型名读取其 endpoint / key / 视觉能力，不能只用全局默认值。
+    const hit = (toraCfg.modelList || []).find(
+      (x) => x.enabled && !x.isOfficial && !String(x.baseURL || '').includes('/official/v1') && x.model === mc.model,
+    );
+    if (hit) {
+      baseURL = hit.baseURL; apiKey = hit.apiKey;
+      modelProvider = hit.provider;
+      if (typeof hit.vision === 'boolean') visionOverride = hit.vision;
+    } else if (mc.credential_id === 'cocode-models') {
+      throw new Error('模型不可用，请重新选择模型');
     }
   }
   const cfg = {
-    ...vegaCfg,
+    ...toraCfg,
     baseURL,
     apiKey,
-    model: mc.model || vegaCfg.model,
-    temperature: mc.parameters?.temperature ?? vegaCfg.temperature,
+    ...(modelProvider ? { provider: modelProvider } : {}),
+    model: mc.model || toraCfg.model,
+    temperature: mc.parameters?.temperature ?? toraCfg.temperature,
     // 深度思考：默认开启（显式 false 才关）；thinkingEffort 为强度档（low/medium/high）
     thinking: mc.parameters?.thinking !== false,
     thinkingEffort: typeof mc.parameters?.thinkingEffort === 'string' ? mc.parameters.thinkingEffort : undefined
   };
-  if (visionOverride !== undefined) cfg.vision = visionOverride;
-  cfg.isOfficial = officialModel;
-  if (agent?.data?.system_prompt) cfg.systemPrompt = agent.data.system_prompt;
+  const declaredContext=Number(mc.parameters?.contextSize);
+  if(Number.isSafeInteger(declaredContext)&&declaredContext>=1024&&declaredContext<=10000000){
+    cfg.maxTokensBudget=Math.max(1024,declaredContext-16384-8192);
+  }
+  cfg.appMode=session.config?.application_mode==='tochat'?'tochat':'tocode';
+  if(session.config?.application_mode==='tochat') {
+    cfg.appMode='tochat';cfg.tochatMode=session.config.task_mode==='work'?'work':'chat';
+    // ToChat exposes public web tools automatically; the model chooses when to use them.
+    // Legacy sessions with web_search=false must not silently lose this capability.
+    cfg.webSearch=true;
+    cfg.injectProjectContext=cfg.tochatMode==='work';cfg.defaultScopeFullDisk=false;
+  }
+  const builtin=sessionModelSource(session.config)==='official';
+  if(builtin) {
+    const model=mc.model||'deepseek-flash';
+    if(!isBuiltinModel(model))throw Error('不支持的内置模型');
+    const auth=builtinAuth(toraCfg);
+    cfg.baseURL=String(auth.baseURL||'https://api.cogniticteam.com').replace(/\/+$/,'')+'/tochat/v1';
+    const metadata=getBuiltinModels().find(item=>item.id===model),maximum=metadata.context;
+    // Context selection was removed; legacy smaller choices no longer cap a run.
+    cfg.maxTokensBudget=Math.max(1024,maximum-(metadata.maxOutput||16384)-8192);
+    cfg.apiKey=auth.authToken||'';cfg.model=model;cfg.provider='tochat-official';cfg.vision=metadata.inputTypes?.some(type=>type.startsWith('image/'))??true;cfg.thinking=true;
+    if(metadata.efforts?.length&&!metadata.efforts.includes(cfg.thinkingEffort))cfg.thinkingEffort=metadata.efforts.includes('high')?'high':metadata.efforts[0];
+    if(!builtinModelAllowed(model,cfg.appMode==='tocode'?'tocode':cfg.tochatMode))throw Error(`${metadata.name} 仅支持 ${(metadata.modes||[]).join('、')} 模式`);
+    if(cfg.appMode==='tocode')cfg.tochatMode='work'; // Shared work quota, with ToCode's original tools and permissions.
+  }
+  const codex = mc.credential_id === CODEX_CREDENTIAL_ID || mc.type === CODEX_PROVIDER;
+  if (codex) {
+    Object.assign(cfg, resolveCodexModel(mc.model));
+  }
+  if (visionOverride !== undefined && cfg.provider!=='tochat-official' && !codex) cfg.vision = visionOverride;
+  if (agent?.data) cfg.agentRole = {
+    name: agent.data.name,
+    personality: agent.data.personality || '',
+    system_prompt: agent.data.system_prompt || '',
+  };
   if (agent?.data?.context_config?.tool_result_limit) cfg.toolOutputLimit = agent.data.context_config.tool_result_limit;
   if (agent?.data?.react_config?.max_iters) cfg.maxTurns = agent.data.react_config.max_iters;
+  // Agent 级自我复核：继承全局默认，按当前 Agent 局部覆盖。这里只接受已知字段，
+  // 防止表单/旧数据把任意对象散落进运行配置。
+  if (agent?.data?.review_config && typeof agent.data.review_config === 'object') {
+    const review = agent.data.review_config;
+    cfg.review = {
+      ...(toraCfg.review || {}),
+      ...(typeof review.enabled === 'boolean' ? { enabled: review.enabled } : {}),
+      ...(Number.isInteger(review.max_rounds) ? { max_rounds: review.max_rounds } : {}),
+      ...(Number.isInteger(review.min_tool_calls) ? { min_turns: review.min_tool_calls } : {}),
+      ...(typeof review.only_after_mutation === 'boolean' ? { only_after_mutation: review.only_after_mutation } : {})
+    };
+  }
   return cfg;
 }
 
 /**
  * 加载额外工具：让 skill / 项目可以真的"带工具进来"。
- * 约定：`<工作目录>/.cocode/tools/*.js` 与 `~/.vega/tools/*.js`，
+ * 约定：`<工作目录>/.tora/tools/*.js` 与 `~/.tora/tools/*.js`，
  * 每个模块 default export 一个工具或工具数组：
  *   { name, description, parameters, execute(args, ctx) }
  * 这是 agent.js 里 extraTools 参数的落地入口（原先 bridge 从不传，形同虚设）。
  */
-export async function loadExtraTools(cwd) {
-  const dirs = [join(VEGA_DIR, 'tools')];
-  if (cwd) dirs.unshift(join(cwd, '.cocode', 'tools'));
+export async function loadExtraTools(cwd, cfg = loadConfig()) {
+  const dirs = [join(TORA_DIR, 'tools')];
+  const trusted = cwd && Array.isArray(cfg.trustProjectToolsFor)
+    && cfg.trustProjectToolsFor.some(path => typeof path === 'string'
+      && realpathAllowMissing(path) === realpathAllowMissing(cwd));
+  // Imports execute module-level code, before any tool permission gate. Project
+  // code requires its own explicit trust; hook trust and bypass do not imply it.
+  if (trusted) dirs.unshift(join(cwd, '.tora', 'tools'));
   const tools = [];
   for (const dir of dirs) {
     let files;
@@ -204,15 +298,18 @@ const blkId = () => `blk-${Math.random().toString(36).slice(2, 10)}`;
  * 不能因为取名前置而变成 Promise。真正的流程在 _startChatRunAsync。
  */
 export function startChatRun(sessionId, agent, payload) {
+  if (accessBlockReason()) throw new Error(accessBlockReason());
   const bus = getBus(sessionId);
   if (bus.running) return { error: '会话正在运行中，请稍候或先中止' };
   const session = loadSessionRecord(sessionId);
   if (!session) return { error: '会话不存在' };
+  try{sessionForView(session,typeof payload==='object'?payload?.viewMode:undefined);}catch(error){return {error:error.message};}
   _startChatRunAsync(sessionId, agent, payload).catch((e) => {
     // 取名/落盘等前置步骤失败：广播 error 事件而不是静默吞掉；
     // 同时复位运行态，避免 _runImpl 启动前抛错时该会话永久卡在"运行中"，
     // 后续所有请求都会命中 409。_finishRun 若已跑过，此处赋值是幂等无副作用。
     bus.running = false;
+    bus.activeSession = null;
     bus.replyId = null;
     push(bus, E.replyEnd(sessionId, `reply-err-${Date.now().toString(36)}`, 'error', { type: 'internal', message: e?.message || String(e) }));
   });
@@ -231,9 +328,13 @@ async function _startChatRunAsync(sessionId, agent, payload) {
   const selectedSkillIds =
     typeof payload === 'string' ? [] : (Array.isArray(payload?.selected_skill_ids) ? payload.selected_skill_ids : []);
 
+  const cfg = resolveRunCfg(sessionForView(session,typeof payload==='object'?payload?.viewMode:undefined), agent);
+  if(images.some(im=>/^audio\/|^video\//.test(im.media_type||im.data_url?.match(/^data:([^;,]+)/)?.[1]||''))&&!(cfg.model===DOUBAO_MODEL_ID&&cfg.appMode==='tochat'&&['chat','work'].includes(cfg.tochatMode)))throw Error('音频和视频附件仅支持豆包 ToChat 模式');
+
   const replyId = `reply-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   bus.replyId = replyId;
   bus.running = true;
+  bus.activeSession = session;
   bus.pending = new Map();
   bus.subagentPending = new Map();
   bus.parked = false;
@@ -248,7 +349,7 @@ async function _startChatRunAsync(sessionId, agent, payload) {
     content: images.length
       ? [
           { type: 'text', text: internalContent },
-          ...images.map((im) => ({ type: 'image_url', image_url: { url: im.data_url ?? im.url } }))
+          ...images.map((im) => mediaInputPart(im.data_url ?? im.url, im.media_type))
         ]
       : internalContent
   });
@@ -271,45 +372,51 @@ async function _startChatRunAsync(sessionId, agent, payload) {
       })),
     ),
   );
-  // AI 自动命名（仅首轮）：**先开工、后台取名**。首轮立即以占位标题启动
-  // Agent（REPLY_START 毫秒级到达，用户零等待），AI 标题在后台生成 ——
-  // 成功后改名、落盘并广播 session_updated，侧栏实时刷新为最终名字；
-  // 失败/超时静默保留占位标题（generateTitle 自带 20s 超时兜底）。
-  // 无论成败都锁 naming.auto=false —— 仅第一次，后续轮次零额外请求。
+  // Only the first user message is summarized; manual names take precedence.
   const firstRun = session.config.naming?.auto !== false;
-  const cfg = resolveRunCfg(session, agent);
-  if (firstRun) {
-    session.config.naming = { auto: false };
-    const ph = placeholderTitle(userText);
-    if (!session.config.name || session.config.name === ph) {
-      session.config.name = session.config.name || ph;
-      saveSessionRecord(session);
-      generateTitle(cfg, { userText })
-        .then((t) => {
-          if (!t) return;
-          session.config.name = t;
-          saveSessionRecord(session);
-          for (const send of bus.subs) { try { send(E.custom('session_updated', {})); } catch { /* ignore */ } }
-        })
-        .catch(() => { /* 保留占位标题 */ });
-    } else {
-      saveSessionRecord(session);
+  cfg.tochatMessageId=replyId;
+  if(firstRun){
+    const ph=placeholderTitle(userText);
+    const shouldName=(!session.config.name||session.config.name===ph)&&!!userText.trim();
+    session.config.name=session.config.name||ph;
+    session.config.naming={auto:false,...(shouldName?{pending:true}:{})};
+    saveSessionRecord(session);
+    if(shouldName){
+      const nameOnce=async()=>{
+        const title=await generateTitle(cfg,{userText,language:session.config.title_language});
+        // Re-read after I/O: never resurrect deleted sessions or overwrite manual changes.
+        const saved=loadSessionRecord(sessionId);
+        if(!saved?.config.naming?.pending)return;
+        const activeBus=buses.get(sessionId);
+        const latest=activeBus?.activeSession||saved;
+        if(!latest.config.naming?.pending)return;
+        latest.config.naming={auto:false};
+        if(title&&latest.config.name===ph)latest.config.name=title;
+        saveSessionRecord(latest);
+        if(title)push(activeBus||bus,E.custom('session_updated',{}),!!activeBus?.running);
+      };
+      // Metadata naming runs in the background; Agent replies never await it.
+      void nameOnce().catch(()=>{});
     }
   }
+
+  // A run boundary plus the admitted model history lets a restarted process
+  // recover the user input even if it exits before the next JSON snapshot.
+  journal(session, 'run-started', {
+    replyId,
+    user: session.display.at(-1),
+    internal: session.internal
+  });
 
   // 本次运行的 display 块由事件流增量构建（见 _runImpl）。不能在收尾时
   // 从 session.internal 反推：上下文自动压缩会 splice 掉中段历史，按索
   // 引切片会错位，按 run 标记筛选又会丢掉已被摘要的那部分。
   const replyBlocks = [];
-  // 本条回复累计消耗的积分：官方模型逐轮按 usage 以与网关一致的口径累计
-  // （逐次调用取整再求和，与实际扣费完全对齐），结束时写进消息 metadata。
-  const credits = { used: 0 };
-
-  _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks, credits)
+  _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks)
     .catch((e) => {
       push(bus, E.replyEnd(sessionId, replyId, 'error', { type: 'internal', message: e?.message || String(e) }));
     })
-    .finally(() => _finishRun(session, bus, sessionId, replyId, replyBlocks, cfg, credits));
+    .finally(() => _finishRun(session, bus, sessionId, replyId, replyBlocks, cfg));
 
   return { replyId };
 }
@@ -318,17 +425,21 @@ async function _startChatRunAsync(sessionId, agent, payload) {
  * 把当前 replyBlocks 快照写入 display（按 reply_id upsert）。
  * 等待用户确认时用它 —— 否则刷新页面会因为"回复还没结束"而看不到确认卡片。
  */
-function syncReplyDisplay(session, replyId, replyBlocks) {
+function syncReplyDisplay(session, replyId, replyBlocks, { includeInternal = false } = {}) {
   const msg = assistantMsgShell(replyId);
   msg.content = replyBlocks;
   msg.finished_at = null;
+  journal(session, 'reply-progress', {
+    reply: msg,
+    ...(includeInternal ? { internal: session.internal } : {})
+  });
   const idx = session.display.findIndex((m) => m.id === replyId);
   if (idx >= 0) session.display[idx] = msg;
   else session.display.push(msg);
   try { saveSessionRecord(session); } catch { /* ignore */ }
 }
 
-async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks, credits) {
+async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks) {
   push(bus, E.replyStart(sessionId, replyId, 'assistant'));
   const ac = new AbortController();
   bus.ac = ac;
@@ -338,6 +449,7 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks, cred
   let modelOpen = false;    // 本轮模型调用是否已发 MODEL_CALL_START
   let doneReason = null, doneError = null;
   let inputTokens = 0, outputTokens = 0;
+  let lastPartialSave = Date.now();
 
   const ts = () => new Date().toISOString();
   // 关闭当前 text block：把它固化进 replyBlocks（供持久化 display 用），
@@ -380,6 +492,7 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks, cred
       const finish = (answer) => {
         if (!bus.pending.has(id)) return;
         bus.pending.delete(id);
+        ac.signal.removeEventListener('abort', onAbort);
         resolve(answer);
       };
       bus.pending.set(id, finish);
@@ -423,12 +536,16 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks, cred
   };
 
   try {
+    if (cfg.provider === CODEX_PROVIDER) {
+      await refreshCodexCatalog({ signal: ac.signal });
+      assertCodexConnection(cfg.codexConnectionId);
+      Object.assign(cfg, resolveCodexModel(cfg.model));
+    }
     // 工作目录从 session.config.cwd 取；为 null 也启动 runAgent（让对话正常进行），
     // 工具执行处会自行检查 cwd==null 并返回提示——避免 process.cwd() 兜底成
-    // CoCode 包根目录。Electron 进程的 cwd 永远不是合法会话工作目录。
-    const sessionCwd = session.config?.cwd || null;
-    const extraTools = await loadExtraTools(sessionCwd);
-
+    // Tora 包根目录。Electron 进程的 cwd 永远不是合法会话工作目录。
+    const sessionCwd = cfg.appMode==='tochat'&&cfg.tochatMode==='chat' ? null : session.config?.cwd || null;
+    const extraTools = cfg.appMode==='tochat'&&cfg.tochatMode==='chat' ? [] : await loadExtraTools(sessionCwd);
     for await (const e of runAgent({
       cfg,
       cwd: sessionCwd,
@@ -443,12 +560,17 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks, cred
       // 会话状态通道：任务工具族（TaskCreate/Update/Get/List）经它读写
       // state.tasks_context。写 = 落盘 + state_updated SSE，计划面板实时刷新。
       sessionState: {
-        read: () => loadSessionRecord(sessionId)?.state ?? {},
+        read: () => {
+          const record = loadSessionRecord(sessionId);
+          if (!record) throw new Error('会话已不存在，无法读取状态');
+          return record.state ?? {};
+        },
         write: (patch) => {
           const s = loadSessionRecord(sessionId);
-          if (!s) return;
+          if (!s) throw new Error('会话已不存在，无法保存状态');
           s.state = { ...(s.state ?? {}), ...patch };
           saveSessionRecord(s);
+          session.state = s.state;
           push(bus, E.custom('state_updated', patch));
         }
       },
@@ -461,7 +583,13 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks, cred
       // 是为了旧会话（mode 平铺在 permission_context.mode 而不是 state）兼容。
       permissionMode: session.state?.permission_mode
         ?? session.state?.permission_context?.mode
-        ?? 'bypass',
+        // 旧会话、损坏状态或第三方写入遗漏权限字段时，不得意外扩大为完全访问。
+        // 用户显式选中的 bypass 仍原样保留；缺失值一律回到可确认的 default。
+        ?? 'default',
+      readPermissionMode: () => {
+        const state = loadSessionRecord(sessionId)?.state;
+        return state?.permission_mode ?? state?.permission_context?.mode ?? 'default';
+      },
       // 电脑控制（Computer）会话级同意：agent.gate 对 Computer 特判 ——
       // 未确认时强制弹一次确认卡（不受权限模式影响），确认后写入
       // session.state.computer_confirmed 落盘持久；本会话后续 Computer
@@ -472,6 +600,7 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks, cred
           const s = loadSessionRecord(sessionId);
           if (!s) return;
           s.state = { ...(s.state ?? {}), computer_confirmed: true };
+          session.state = s.state;
           saveSessionRecord(s);
         }
       },
@@ -540,6 +669,8 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks, cred
             push(bus, E.toolResultTextDelta(replyId, e.id, text.slice(i, i + CHUNK)));
           }
           push(bus, E.toolResultEnd(replyId, e.id, e.ok ? 'success' : 'error', { duration_ms: e.durationMs }));
+          syncReplyDisplay(session, replyId, replyBlocks, { includeInternal: true });
+          lastPartialSave = Date.now();
           break;
         }
         case 'ask-user': {
@@ -576,6 +707,10 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks, cred
           // 不翻的话落盘 display 里该块永远是 asking —— 刷新/重启后"已答复"
           // 的卡片会复活成可点状态，再作答就撞 409。
           const blk = replyBlocks.find((b) => b.type === 'tool_call' && b.id === e.id);
+          if (e.policyChanged && blk) push(bus, {
+            type: 'USER_CONFIRM_RESULT', id: randomUUID(), created_at: ts(), reply_id: replyId,
+            confirm_results: [{ confirmed: e.confirmed, tool_call: { ...blk }, rules: [] }],
+          });
           if (blk && blk.state === 'asking') blk.state = e.confirmed ? 'allowed' : 'finished';
           // 更新快照，让刷新后的状态与实时一致
           if (bus.parked) syncReplyDisplay(session, replyId, replyBlocks);
@@ -608,20 +743,6 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks, cred
           closeText();
           closeThinking();
           if (e.usage) { inputTokens += e.usage.prompt_tokens || 0; outputTokens += e.usage.completion_tokens || 0; }
-          // 官方模型网关在流结束时按 usage 扣积分——此刻扣费刚落账，按同口径
-          // 累计本条回复的消耗并广播（携带累计值，前端实时展示在气泡上）；
-          // 自定义模型不扣积分，跳过。模式口径与 model.js 的 X-CoCode-Mode 一致。
-          if (cfg.isOfficial && e.usage) {
-            const mode = String(cfg.mode || '').toLowerCase() === 'ask' ? 'ask' : 'craft';
-            const creditDelta = calcCredits(cfg.model, e.usage, mode);
-            credits.used += creditDelta;
-            // 累计值用于回复气泡；本轮增量用于前端立刻扣减侧栏余额，
-            // 避免等待下一次 /auth/me 请求才看到数值变化。
-            push(bus, E.custom('credits_changed', {
-              credits: credits.used,
-              credit_delta: creditDelta,
-            }));
-          }
           openModel(); // 纯工具轮兜底：补发 START 再 END，保证 usage 归属
           closeModel();
           break;
@@ -633,28 +754,62 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks, cred
             compacted: !!e.compacted,
             tokensBefore: e.tokensBefore,
             tokensAfter: e.tokensAfter,
-            budget: e.budget
+            budget: e.budget,
+            overBudget: !!e.overBudget
+          }));
+          journal(session, 'internal-snapshot', { internal: session.internal });
+          break;
+        case 'context-budget':
+          push(bus, E.custom('context_budget_exceeded', { tokens: e.tokens, budget: e.budget }));
+          break;
+        case 'review-start':
+          push(bus, E.custom('review_progress', {
+            phase: 'started', round: e.round, skipped: !!e.skipped, reason: e.reason || ''
+          }));
+          break;
+        case 'review-result':
+          push(bus, E.custom('review_progress', {
+            phase: 'result', round: e.round, passed: !!e.passed,
+            issues: e.issues || [], reason: e.reason || ''
+          }));
+          break;
+        case 'review-redo':
+          push(bus, E.custom('review_progress', {
+            phase: 'redo', round: e.round, issues: e.issues || []
           }));
           break;
         case 'done':
           doneReason = e.reason;
+          if (e.metrics?.usageReportedCalls > 0) {
+            inputTokens = e.totalUsage.prompt_tokens || 0;
+            outputTokens = e.totalUsage.completion_tokens || 0;
+          }
+          push(bus, E.custom('harness_run_finished', { reason: e.reason, metrics: e.metrics ?? null,
+            totalUsage: e.metrics?.usageReportedCalls > 0 ? e.totalUsage : null }));
+          if (e.reason === 'error' && e.error) doneError = { type: 'internal', message: e.error };
           if (e.reason === 'blocked') {
-            // 钩子在 UserPromptSubmit 拦下了整轮：模型一个字都没输出，
-            // 但用户必须知道发生了什么，否则界面看起来像"卡住了"。
+            doneError = { type: 'blocked', message: e.error || e.message || '本轮被钩子拦下' };
+            // 开始或结束钩子的拒绝都必须可见，不能误标为正常完成。
             closeText();
   closeThinking();
             const bid = blkId();
-            const text = `⛔ 本轮被钩子拦下：${e.message || '（钩子未说明原因）'}`;
+            const text = `⛔ 本轮被钩子拦下：${e.error || e.message || '（钩子未说明原因）'}`;
             replyBlocks.push({ type: 'text', id: bid, text, created_at: ts(), finished_at: ts() });
             push(bus, E.textBlockStart(replyId, bid));
             push(bus, E.textBlockDelta(replyId, bid, text));
             push(bus, E.textBlockEnd(replyId, bid));
           }
+          journal(session, 'internal-snapshot', { internal: session.internal });
           break;
         case 'error':
-          doneReason = 'error';
           doneError = { type: 'internal', message: e.error };
           break;
+      }
+      // SSE 断线或后端进程退出时，历史接口仍能还原最近的正文；限频落盘，
+      // 避免逐 token 重写整份会话 JSON。
+      if (replyBlocks.length && Date.now() - lastPartialSave >= 1500) {
+        syncReplyDisplay(session, replyId, replyBlocks);
+        lastPartialSave = Date.now();
       }
       if (doneReason) break;
     }
@@ -688,6 +843,12 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks, cred
   closeText();
   closeThinking();
   closeModel();
+  if(doneReason==='completed'&&!(cfg.appMode==='tochat'&&cfg.tochatMode==='chat')){
+    try {
+      bus.webPreview=await prepareReplyPreview(replyBlocks,{cwd:loadSessionRecord(sessionId)?.config.cwd??session.config.cwd,allowedRoots:cfg.allowedRoots});
+      if(bus.webPreview)push(bus,E.custom('web_preview_ready',{reply_id:replyId,preview:bus.webPreview}));
+    }catch {/* Preview failures never turn a completed reply into an error. */}
+  }
   // 用量持久化（使用统计的权威数据源，见 usage-store.js）
   if (inputTokens || outputTokens) {
     try { recordUsage({ tokens: inputTokens + outputTokens, runs: 1, model: cfg.model }); } catch { /* ignore */ }
@@ -695,7 +856,7 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks, cred
 
   // Memory 可选提炼（fire-and-forget）：只认"正常完成"的收尾，开关关闭时不发请求。
   // distillAfterRun 内部全静默（见 memory-distill.js），这里再兜一层 .catch。
-  if (doneReason === 'completed') {
+  if (doneReason === 'completed' && cfg.appMode !== 'tochat') {
     const lastText = [...replyBlocks].reverse().find((b) => b.type === 'text')?.text || '';
     void distillAfterRun(cfg, {
       userText: bus.userText,
@@ -704,38 +865,50 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks, cred
     }).catch(() => {});
   }
 
-  const reason = doneReason === 'completed' || doneReason === 'blocked' ? 'completed'
+  const reason = doneReason === 'completed' ? 'completed'
     : doneReason === 'aborted' ? 'interrupted'
     : doneReason === 'max-turns' ? 'exceed_max_iters'
     : 'error';
   push(bus, E.replyEnd(sessionId, replyId, reason, doneError));
 }
 
-function _finishRun(session, bus, sessionId, replyId, replyBlocks, cfg, credits) {
+function _finishRun(session, bus, sessionId, replyId, replyBlocks, cfg) {
+  const latest = loadSessionRecord(sessionId);
+  if (latest) {
+    session.config = { ...session.config, ...latest.config };
+    session.state = { ...session.state, ...latest.state };
+  }
   // display 的 assistant Msg 直接用事件流增量构建好的块（与前端从同一
   // 事件流还原出来的视图同源）。不从 session.internal 反推，因为上下文
   // 自动压缩会在运行中 splice 掉中段历史，事后按索引或标记筛选都会错。
-  if (replyBlocks.length) {
-    const msg = assistantMsgShell(replyId);
-    msg.content = replyBlocks;
-    // 本条回复的积分消耗写进 metadata：刷新/重进会话后气泡底部仍能展示
-    if (credits?.used > 0) msg.metadata.credits = credits.used;
-    msg.finished_at = new Date().toISOString();
-    delete msg.run_state;
-    // 等待确认期间可能已经写过同 id 的快照 → upsert 而不是 push，否则会出现两条
-    const idx = session.display.findIndex((m) => m.id === replyId);
-    if (idx >= 0) session.display[idx] = msg;
-    else session.display.push(msg);
-  }
+  const msg = assistantMsgShell(replyId);
+  if(bus.webPreview)msg.metadata.web_preview=bus.webPreview;
+  msg.content = replyBlocks;
+  msg.finished_at = new Date().toISOString();
+  const end = bus.lastReplyEnd?.reply_id === replyId ? bus.lastReplyEnd : null;
+  if (end?.finished_reason) msg.finished_reason = end.finished_reason;
+  if (end?.error) msg.error = end.error;
+  delete msg.run_state;
+  // Waiting approval may have saved an earlier version of the same reply.
+  const idx = session.display.findIndex((m) => m.id === replyId);
+  if (idx >= 0) session.display[idx] = msg;
+  else session.display.push(msg);
+  try { journal(session, 'reply-finished', { reply: msg, internal: session.internal }); }
+  catch (e) { console.error('[bridge] 回复事件日志落盘失败:', e?.message || e); }
   // 落盘失败（磁盘满 / 权限 / 序列化）不能崩 finally 链、更不能卡住会话。
   // 记录错误继续走完清理，下次运行不受影响。
+  if (replyBlocks.length) {
+    try { saveForkSnapshot(session, replyId); }
+    catch (e) { console.error('[bridge] 分支快照落盘失败:', e?.message || e); }
+  }
   try { saveSessionRecord(session); } catch (e) { console.error('[bridge] _finishRun 落盘失败:', e?.message || e); }
 
   // 通知前端会话有更新（侧栏自动命名等）
-  for (const send of bus.subs) { try { send(E.custom('session_updated', {})); } catch { /* ignore */ } }
+  push(bus, E.custom('session_updated', {}));
 
   // 结束：清理运行状态；保留订阅者供下次运行复用
   bus.running = false;
+  bus.activeSession = null;
   bus.ac = null;
   bus.parked = false;
   for (const [, finish] of bus.pending) finish({ confirmed: false, error: 'run-ended' });
@@ -751,17 +924,32 @@ function _finishRun(session, bus, sessionId, replyId, replyBlocks, cfg, credits)
     for (const ask_id of askIds) push(bus, E.custom('user_question_cancelled', { ask_id }));
   }
   bus.events = []; // 清空缓冲：历史接口已含该回复，重放会翻倍
+  bus.lastReplyEnd = null;
   bus.replyId = null;
+  bus.webPreview = null;
   // 若已无订阅者，稍后回收 bus
   setTimeout(() => {
     if (bus.subs.size === 0 && !bus.running && buses.get(sessionId) === bus) buses.delete(sessionId);
   }, 30000);
 }
 
-/** SSE 订阅：运行中则重放缓冲事件，再实时推送。返回取消订阅函数。 */
-export function subscribe(sessionId, send) {
+/** SSE 订阅：用 streamId:sequence 游标补发；缓冲缺口或服务重启要求客户端重读历史。 */
+export function subscribe(sessionId, send, afterCursor = null, onStatus = () => {}) {
   const bus = getBus(sessionId);
-  for (const e of bus.events) send(e);
+  const parts = typeof afterCursor === 'string' ? /^([\w-]+):(\d+)$/.exec(afterCursor) : null;
+  const after = parts ? Number(parts[2]) : null;
+  const gap = after !== null && after < bus.sequence &&
+    (!bus.events.length || bus.events[0].sequence > after + 1);
+  // A fast reply may finish between the history request and this subscription.
+  // Its events have already been cleared, so ask the client to reload history.
+  const completedHistory = !bus.running && !bus.events.length &&
+    (bus.sequence > 0 || loadSessionRecord(sessionId)?.display?.some(message => message.role === 'assistant'));
+  const mode = !afterCursor ? (completedHistory ? 'reset' : 'initial')
+    : parts?.[1] === bus.streamId && after <= bus.sequence && !gap ? 'resume' : 'reset';
+  onStatus({ mode, streamId: bus.streamId });
+  for (const frame of bus.events) {
+    if (mode !== 'resume' || frame.sequence > after) send(frame);
+  }
   bus.subs.add(send);
   return () => bus.subs.delete(send);
 }

@@ -33,20 +33,7 @@ export interface CheckpointView {
 	current?: boolean;
 }
 
-/** One recorded agent run. */
-export interface TraceView {
-	id: string;
-	sessionId: string;
-	runId: string;
-	startedAt: number;
-	durationMs: number | null;
-	turns: number;
-	tools: number;
-	reason: string;
-	model?: string | null;
-}
-
-/** One user-authored slash command (`~/.vega/commands/*.md`). */
+/** One user-authored slash command (`~/.tora/commands/*.md`). */
 export interface UserCommand {
 	name: string;
 	description: string;
@@ -180,10 +167,10 @@ export const workspaceApi = {
 	 * being unavailable is an ordinary answer, not something to raise a
 	 * toast over.
 	 */
-	status: (agentId: string, sessionId: string) =>
+	status: (agentId: string, sessionId: string | null, cwd: string | null = null) =>
 		client.get<WorkspaceStatus>(
 			'/workspace/status',
-			{ agent_id: agentId, session_id: sessionId },
+			{ agent_id: agentId, ...(sessionId ? { session_id: sessionId } : cwd ? { cwd } : {}) },
 			{ silent: true },
 		),
 
@@ -250,14 +237,14 @@ export const workspaceApi = {
 	},
 
 	/**
-	 * CoCode extensions that the agent's own runtime backs: checkpoints,
-	 * change preview, run traces, hooks and slash commands.
+	 * Tora extensions that the agent's own runtime backs: checkpoints,
+	 * change preview, hooks and slash commands.
 	 *
 	 * Everything here is `silent` — these are panels and menus, and a
 	 * backend that predates them (or a session with no workspace yet)
 	 * answering 4xx is an ordinary state, not a toast.
 	 */
-	cocode: {
+	tora: {
 		checkpoints: (sessionId: string) =>
 			client.get<{ checkpoints: CheckpointView[] }>(
 				`/sessions/${sessionId}/checkpoints`,
@@ -273,7 +260,7 @@ export const workspaceApi = {
 			),
 
 		diff: (agentId: string, sessionId: string, opts: { staged?: boolean; path?: string } = {}) =>
-			client.get<{ diff: string; root?: string; error?: string }>(
+			client.get<{ diff: string; root?: string; error?: string; error_code?: 'not_git_repository' | 'git_unavailable' | 'git_diff_failed' }>(
 				'/workspace/diff',
 				{
 					agent_id: agentId,
@@ -284,24 +271,10 @@ export const workspaceApi = {
 				{ silent: true },
 			),
 
-		traces: (sessionId: string, limit = 50) =>
-			client.get<{ traces: TraceView[] }>(
-				'/traces',
-				{ session_id: sessionId, limit: String(limit) },
-				{ silent: true },
-			),
-
-		traceMarkdown: (id: string) =>
-			client.get<{ markdown: string }>(
-				`/traces/${encodeURIComponent(id)}/markdown`,
-				{},
-				{ silent: true },
-			),
-
 		hooks: (sessionId: string) =>
 			client.get<HooksView>('/hooks', { session_id: sessionId }, { silent: true }),
 
-		/** Grants or revokes trust for the workspace's own `.cocode/hooks.json`. */
+		/** Grants or revokes trust for the workspace's own `.tora/hooks.json`. */
 		trustProjectHooks: (cwd: string, trust: boolean) =>
 			client.post<{ status: string; trusted: boolean; trustProjectHooksFor: string[] }>(
 				'/hooks/trust',

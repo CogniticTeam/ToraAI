@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import { ChatViewport } from './ChatViewport';
+import {sessionHistoryKind} from '../../../../../core/src/session-mode.js';
 import { hasFreshlyCreated } from '@/api/session';
 import { AudioProvider } from '@/context/AudioContext';
 import { useAgents } from '@/hooks/useAgents';
 import { useSessions } from '@/hooks/useSessions';
 
 /**
- * The chat page's outer shell (CoCode 定制版):
+ * The chat page's outer shell (Tora 定制版):
  *
  * 历史会话列表已迁入全局侧栏（AppSidebar 的 SessionListSection），
  * 智能体选择器与其设置已迁入设置窗口——本页不再渲染自己的侧栏，
@@ -21,6 +22,8 @@ const LAST_SESSION_KEY = 'chat_last_session';
 
 const ChatPageInner = () => {
 	const navigate = useNavigate();
+	const [searchParams] = useSearchParams();
+	const newTask = searchParams.get('new') === '1';
 	const {
 		agentId: urlAgentId,
 		sessionId: urlSessionId,
@@ -34,6 +37,7 @@ const ChatPageInner = () => {
 	const { sessions, refetch: refetchSessions } = useSessions(urlAgentId ?? null);
 
 	const currentView = sessions.find((v) => v.session.id === urlSessionId) ?? null;
+	useEffect(()=>{if(currentView&&sessionHistoryKind(currentView.session.config)==='chat')navigate(`/tochat/${urlAgentId}/${urlSessionId}?task=chat`,{replace:true});},[currentView,urlAgentId,urlSessionId,navigate]);
 
 	// "Inner focus" — when the URL carries a third `:memberId` segment
 	// the user is drilling into a team member's chat. When `urlMemberId`
@@ -85,13 +89,13 @@ const ChatPageInner = () => {
 	useEffect(() => {
 		if (urlAgentId || agents.length === 0) return;
 		const rememberedAgent = localStorage.getItem(LAST_AGENT_KEY);
-		const rememberedSession = localStorage.getItem(LAST_SESSION_KEY);
+		const rememberedSession = newTask ? null : localStorage.getItem(LAST_SESSION_KEY);
 		const agent = agents.find((a) => a.id === rememberedAgent) ?? agents[0];
 		navigate(
 			rememberedSession ? `/chat/${agent.id}/${rememberedSession}` : `/chat/${agent.id}`,
 			{ replace: true },
 		);
-	}, [agents, urlAgentId, navigate]);
+	}, [agents, urlAgentId, newTask, navigate]);
 
 	// URL 里的 agentId 已不存在（agent 被删/数据被清后本地缓存残留）→
 	// 落回第一个可用 agent。否则发消息时后端 404 "agent 不存在"，
@@ -137,7 +141,7 @@ const ChatPageInner = () => {
 	}, [urlAgentId]);
 
 	return (
-		<div className="flex h-full w-full bg-background">
+		<div className="flex h-full w-full bg-transparent">
 			<div className="flex flex-1 min-w-0">
 				<ChatViewport
 					agentId={effectiveAgentId}

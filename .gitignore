@@ -15,6 +15,10 @@ Afadian-QRCode.jpg
 minimind/
 minimind_cloud.zip
 *.zip
+/ToraVideo.wav
+
+# 独立的开源代码副本，避免被主仓库重复提交
+Github/
 
 # Cloudflare / D1 本地状态（含用户数据与会话）
 .wrangler/
@@ -40,9 +44,34 @@ packages/desktop/release/
 .DS_Store
 Thumbs.db
 
+# Xcode / Swift 个人状态与本机编译缓存
+xcuserdata/
+*.xcuserstate
+*.xcresult
+DerivedData/
+.build/
+.swiftpm/
+
 # 临时
 *.log
 .tmp/
 
 # 生成产物（截图等）
 output/
+
+# 官网为独立维护内容，不纳入应用开源仓库
+/website/
+/merge-pages.js
+/docs/website-i18n.md
+/docs/research/
+/scripts/generate-website*
+/scripts/test-website*
+# 以下集成测试依赖非开源的官网管理页面
+/scripts/test-account-ui.mjs
+/scripts/test-admin-ban-ui.mjs
+/scripts/test-message-recall.mjs
+/scripts/test-new-user-messages.mjs
+/scripts/test-polls-admin-ui.mjs
+
+# Folia 构建脚本从固定上游版本生成，不提交重复的编译后接口文件。
+/packages/desktop/folia/upstream-api/

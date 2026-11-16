@@ -1,4 +1,4 @@
-// CoCode 交互式 REPL：流式输出、工具调用展示、权限确认、会话管理、中止
+// Tora 交互式 REPL：流式输出、工具调用展示、权限确认、会话管理、中止
 import readline from 'node:readline';
 import { join } from 'node:path';
 import { runAgent } from '../../core/src/agent.js';
@@ -42,7 +42,7 @@ export async function runRepl(cfg) {
       awaitingConfirm = true;
       console.log(`\n${C.yellow}⚠ 权限确认${C.reset}  ${C.bold}${name}${C.reset}  ${C.dim}${preview.length > 200 ? preview.slice(0, 200) + '…' : preview}${C.reset}`);
       const hint = rule
-        ? `  ${C.dim}[a] 以后都允许「${rule.rule_content}」（写入 ~/.vega/config.json）${C.reset}`
+        ? `  ${C.dim}[a] 以后都允许「${rule.rule_content}」（写入 ~/.tora/config.json）${C.reset}`
         : '';
       rl.question(`${C.cyan}允许执行？ [y] 允许 / [n] 拒绝${rule ? ' / [a] 以后都允许' : ''}: ${C.reset}`, (ans) => {
         awaitingConfirm = false;
@@ -128,19 +128,24 @@ export async function runRepl(cfg) {
   async function handleInput(input) {
     if (!input) return;
     if (input.startsWith('/')) return handleCommand(input.slice(1));
-    // 自定义斜杠命令（~/.vega/commands/*.md 或 <cwd>/.cocode/commands/*.md）
+    // 自定义斜杠命令（~/.tora/commands/*.md 或 <cwd>/.tora/commands/*.md）
     const hit = matchCommand(input, cwd);
     await doRun(hit ? hit.prompt : input);
   }
 
   async function doRun(content) {
+    if (String(cfg.baseURL || '').includes('/official/v1')) {
+      console.log(C.yellow + '当前配置为桌面会话的官方模型网关；CLI 请先运行 `tora config` 配置自接入模型。' + C.reset);
+      return;
+    }
     if (!cfg.apiKey && !/localhost|127\.0\.0\.1/.test(cfg.baseURL)) {
-      console.log(C.yellow + '未配置 apiKey：运行 `cocode config` 或设置环境变量 COCODE_API_KEY' + C.reset);
+      console.log(C.yellow + '未配置 apiKey：运行 `tora config` 或设置环境变量 TORA_API_KEY' + C.reset);
       return;
     }
     const renderer = createAgentRenderer();
     const ac = new AbortController();
     running = { ac };
+    session.messages.push({ role: 'user', content });
     try {
       for await (const ev of runAgent({
         cfg,
@@ -162,7 +167,11 @@ export async function runRepl(cfg) {
         disposeShellOnEnd: false // REPL 里保留 shell 会话，跨轮次 cd 依然有效
       })) {
         renderer.feed(ev);
-        if (ev.type === 'done') break;
+        if (ev.type === 'done') {
+          session.lastRun = { reason: ev.reason, metrics: ev.metrics ?? null,
+            totalUsage: ev.metrics?.usageReportedCalls > 0 ? ev.totalUsage : null };
+          break;
+        }
       }
     } catch (e) {
       renderer.feed({ type: 'error', error: e.message });
@@ -189,7 +198,6 @@ export async function runRepl(cfg) {
   /repomap [子目录]      打印仓库符号骨架（省 token 的入口，先看它再动手）
   /index [关键词]        重建符号/语义索引；带关键词则直接检索（按词匹配，支持中文）
   /lsp                   检测本机装了哪些 language server（配 lspServers 后 Lsp 工具走真 LSP）
-  /trace [id]            列出本会话的运行记录；带 id 则打印完整时间线（排障用）
   /hooks                 列出当前生效的钩子（含项目钩子是否被信任）
   /checkpoints           列出本会话的检查点
   /restore <轮号>        回滚工作目录到第 N 轮之前（会先让你确认）
@@ -200,7 +208,7 @@ export async function runRepl(cfg) {
   /stats                 当前会话统计（token 估算）
   /exit                  退出
 
-${C.dim}另外：~/.vega/commands/*.md 或 <工作目录>/.cocode/commands/*.md 里的
+${C.dim}另外：~/.tora/commands/*.md 或 <工作目录>/.tora/commands/*.md 里的
 markdown 会变成 /<文件名> 提示词模板，例如 /review、/commit-msg。${C.reset}`);
         break;
       case 'mode':
@@ -308,28 +316,16 @@ markdown 会变成 /<文件名> 提示词模板，例如 /review、/commit-msg�
           : `${C.dim}（还没配置 lspServers；Lsp 工具目前用本地符号索引，够用但没有类型信息）${C.reset}`);
         break;
       }
-      case 'trace': {
-        const { listTraces, renderTrace } = await import('../../core/src/trace.js');
-        if (arg) {
-          console.log(renderTrace(arg));
-          break;
-        }
-        const list = listTraces({ sessionId: session.id, limit: 10 });
-        console.log(list.length
-          ? list.map((t) => `${C.cyan}${t.id}${C.reset}  ${C.dim}${new Date(t.startedAt).toLocaleString('zh-CN')} · ${t.turns} 轮 · ${t.tools} 次工具 · ${t.reason}${C.reset}`).join('\n')
-          : C.dim + '（本会话还没有运行记录；traceEnabled=false 时不会记录）' + C.reset);
-        break;
-      }
       case 'hooks': {
         const { describeHooks } = await import('../../core/src/hooks.js');
         const info = describeHooks(cwd, cfg);
         if (!info.rows.length) {
-          console.log(C.dim + '（没配置钩子。在 ~/.vega/hooks.json 或 <工作目录>/.cocode/hooks.json 里写即可）' + C.reset);
+          console.log(C.dim + '（没配置钩子。在 ~/.tora/hooks.json 或 <工作目录>/.tora/hooks.json 里写即可）' + C.reset);
         } else {
           console.log(info.rows.map((r) => `${C.cyan}${r.event}${C.reset} ${C.dim}[${r.matcher}]${C.reset} ${r.command} ${C.dim}(${r.source}, ${r.timeout}s)${C.reset}`).join('\n'));
         }
         if (info.projectHooksPresent && !info.projectHooksTrusted) {
-          console.log(C.yellow + '⚠ 工作目录里有 .cocode/hooks.json，但未信任项目钩子，已跳过执行。' + C.reset);
+          console.log(C.yellow + '⚠ 工作目录里有 .tora/hooks.json，但未信任项目钩子，已跳过执行。' + C.reset);
         }
         for (const e of info.errors) console.log(C.red + `✗ ${e}` + C.reset);
         break;
@@ -363,7 +359,7 @@ markdown 会变成 /<文件名> 提示词模板，例如 /review、/commit-msg�
         const list = loadCommands(cwd);
         console.log(list.length
           ? list.map((c) => `/${c.name}  ${C.dim}${c.description} [${c.source}]${C.reset}`).join('\n')
-          : '（还没有自定义命令；在 ~/.vega/commands/ 或 .cocode/commands/ 放 .md 文件即可）');
+          : '（还没有自定义命令；在 ~/.tora/commands/ 或 .tora/commands/ 放 .md 文件即可）');
         break;
       }
       case 'export': {
@@ -371,7 +367,7 @@ markdown 会变成 /<文件名> 提示词模板，例如 /review、/commit-msg�
         const fmt = arg === 'json' ? 'json' : 'md';
         const r = exportSession(session.id, fmt);
         if (!r) { console.log(C.red + '导出失败' + C.reset); break; }
-        const out = `cocode-session-${session.id}.${fmt}`;
+        const out = `tora-session-${session.id}.${fmt}`;
         const { writeFileSync } = await import('node:fs');
         writeFileSync(out, r.body);
         console.log(C.green + `✓ 已导出到 ${out}` + C.reset);
@@ -449,15 +445,20 @@ markdown 会变成 /<文件名> 提示词模板，例如 /review、/commit-msg�
   }
 }
 
-/** 一次性任务模式：cocode "做某事" */
+/** 一次性任务模式：tora "做某事" */
 export async function runOneShot(cfg, content) {
+  if (String(cfg.baseURL || '').includes('/official/v1')) {
+    throw new Error('当前配置为桌面会话的官方模型网关；CLI 请先运行 `tora config` 配置自接入模型');
+  }
   if (!cfg.apiKey && !/localhost|127\.0\.0\.1/.test(cfg.baseURL)) {
-    throw new Error('未配置 apiKey：运行 `cocode config` 或设置环境变量 COCODE_API_KEY');
+    throw new Error('未配置 apiKey：运行 `tora config` 或设置环境变量 TORA_API_KEY');
   }
   const session = createSession('oneshot');
+  session.messages.push({ role: 'user', content: String(content) });
   const renderer = createAgentRenderer();
   const ac = new AbortController();
-  process.on('SIGINT', () => { ac.abort(); });
+  const onInterrupt = () => ac.abort();
+  process.on('SIGINT', onInterrupt);
   let last = null;
   try {
     for await (const ev of runAgent({
@@ -473,12 +474,17 @@ export async function runOneShot(cfg, content) {
       checkpoint: { enabled: cfg.checkpointEnabled !== false, sessionId: session.id }
     })) {
       renderer.feed(ev);
+      if (ev.type === 'error') process.exitCode = 1;
       if (ev.type === 'done') { last = ev; break; }
     }
   } catch (e) {
     renderer.feed({ type: 'error', error: e.message });
     process.exitCode = 1;
+  } finally {
+    process.removeListener('SIGINT', onInterrupt);
   }
+  session.lastRun = { reason: last?.reason ?? 'error', metrics: last?.metrics ?? null,
+    totalUsage: last?.metrics?.usageReportedCalls > 0 ? last.totalUsage : null };
   saveSession(session);
-  if (last && last.reason === 'error') process.exitCode = 1;
+  if (last && last.reason !== 'completed') process.exitCode = last.reason === 'aborted' ? 130 : 1;
 }

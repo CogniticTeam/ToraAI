@@ -4,9 +4,10 @@ import type { ReactNode } from 'react';
 
 import { getResultText, toolArgClass, toolLabelClass } from './_shared';
 import type { TFunction, ToolCallWithResult } from './types';
+import { getToolDisplayName } from '@/lib/toolDisplayName';
 
-export function defaultGetDisplayName(call: ToolCallBlock): string {
-	return call.name;
+export function defaultGetDisplayName(call: ToolCallBlock, t: TFunction): string {
+	return getToolDisplayName(call.name, t);
 }
 
 export function defaultRenderConfirmBody(call: ToolCallBlock): ReactNode {
@@ -26,7 +27,7 @@ export function defaultRenderHeader(pair: ToolCallWithResult, t: TFunction): Rea
 	return (
 		<>
 			<span className={toolLabelClass}>{t('tool.callGeneric')}</span>
-			<span className={toolArgClass}>{defaultGetDisplayName(pair.call)}</span>
+			<span className={toolArgClass}>{defaultGetDisplayName(pair.call, t)}</span>
 		</>
 	);
 }
@@ -41,7 +42,7 @@ export function defaultRenderBody(pair: ToolCallWithResult, t: TFunction): React
 	if (!result) return null;
 	if (call.state === 'asking' || result.state === 'running') {
 		return (
-			<div className="flex flex-col border rounded-sm bg-background">
+			<div className="flex flex-col rounded-sm bg-muted/40">
 				<div className="px-2 py-1 whitespace-nowrap overflow-x-auto">
 					{t('common.running')}
 				</div>
@@ -51,7 +52,7 @@ export function defaultRenderBody(pair: ToolCallWithResult, t: TFunction): React
 	if (result.state === 'interrupted') {
 		const result = getResultText(pair.result);
 		return (
-			<div className="flex flex-col border rounded-sm bg-background">
+			<div className="flex flex-col rounded-sm bg-muted/40">
 				<div className="px-2 py-1 whitespace-nowrap overflow-x-auto">{result}</div>
 			</div>
 		);
@@ -73,7 +74,7 @@ export function defaultRenderBody(pair: ToolCallWithResult, t: TFunction): React
 	}
 
 	return (
-		<pre className="border rounded-sm bg-background p-2 text-xs overflow-auto max-h-[200px] whitespace-pre-wrap">
+		<pre className="rounded-sm bg-muted/40 p-2 text-xs overflow-auto max-h-[200px] whitespace-pre-wrap">
 			{text}
 		</pre>
 	);

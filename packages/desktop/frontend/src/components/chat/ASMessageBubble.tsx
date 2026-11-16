@@ -14,15 +14,13 @@ import {
 	ChevronRight,
 	CirclePlay,
 	Copy,
-	Diamond,
 	FileText,
 	FileVideo2,
-	Info,
 	TriangleAlert,
 } from 'lucide-react';
 import { Sparkles } from 'lucide-react';
 import * as mime from 'mime-types';
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 
 import { renderToolCall } from './tool-renderers';
 import {
@@ -35,7 +33,8 @@ import {
 } from './tool-renderers/_shared';
 import { ChangedFilesCard } from './tool-renderers/ChangedFilesCard';
 import type { TFunction, ToolCallWithResult } from './tool-renderers/types';
-import { Markdown } from '@/components/markdown';
+import type { SkillView } from '@/api';
+import {WebPreviewCard} from '@/components/chat/WebPreviewCard';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
 	Attachment,
@@ -56,13 +55,36 @@ import {
 } from '@/components/ui/collapsible.tsx';
 import { Marker, MarkerContent } from '@/components/ui/marker';
 import { Message, MessageFooter, MessageContent } from '@/components/ui/message';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useAudioBlock, useReplayController } from '@/context/AudioContext';
-import { useSkills } from '@/hooks/useSkills';
 import { useTranslation } from '@/i18n/useI18n';
 import { cn } from '@/lib/utils';
 import { copyToClipboard, formatTime } from '@/utils/common';
 import 'streamdown/styles.css';
+
+// Streamdown 连同代码高亮、数学与 Mermaid 插件体积很大。空会话没有任何
+// Markdown 要渲染，不该因此延后首个输入框；真正收到文本/思考块时再下载。
+const Markdown = lazy(async () => ({
+	default: (await import('@/components/markdown')).Markdown,
+}));
+
+function MarkdownFallback({ children, className }: { children: string; className?: string }) {
+	return <div className={cn('whitespace-pre-wrap break-words', className)}>{children}</div>;
+}
+
+function LazyMarkdown({ children, ...props }: React.ComponentProps<typeof Markdown>) {
+	const text = typeof children === 'string' ? children : '';
+	return (
+		<Suspense fallback={<MarkdownFallback className={props.className}>{text}</MarkdownFallback>}>
+			<Markdown {...props}>{children}</Markdown>
+		</Suspense>
+	);
+}
+
+function sendMotionEnabled(): boolean {
+	if (typeof window === 'undefined' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+	try { return window.localStorage.getItem('tora.motion.mode') !== 'off'; }
+	catch { return true; }
+}
 
 /**
  * A run of *consecutive* tool calls (of any name) collapsed into a single
@@ -307,8 +329,7 @@ function AudioInlineControl({ block }: { block: DataBlock }) {
 
 /**
  * Copies the message's text to the clipboard, flipping to a check mark
- * for a moment so the click has visible feedback. It remains visible so
- * the action is always discoverable.
+ * for a moment so the click has visible feedback. The surrounding action bar reveals it on hover or keyboard focus.
  */
 function CopyButton({ text }: { text: string }) {
 	const { t } = useTranslation();
@@ -334,7 +355,7 @@ function CopyButton({ text }: { text: string }) {
 	);
 }
 
-/** 对话完成后，在悬停消息时显示本地发送时间。 */
+/** 消息的本地发送时间；可见方式由调用方决定。 */
 function MessageTimestamp({ value }: { value: string }) {
 	const timestamp = new Date(value);
 	if (Number.isNaN(timestamp.getTime())) return null;
@@ -343,11 +364,11 @@ function MessageTimestamp({ value }: { value: string }) {
 	return <time dateTime={value} className="tabular-nums text-[11px] font-normal">{hour}:{minute}</time>;
 }
 
-/** 首个回复事件抵达前的紧凑状态提示，放在用户消息的时间之前。 */
+/** 首个回复内容抵达前，在 AI 正文位置展示等待状态。 */
 function ThinkingStatus() {
 	const { t } = useTranslation();
 	return (
-		<span className="inline-flex items-center gap-1.5 text-[11px] leading-none text-muted-foreground" role="status" aria-live="polite">
+		<span className="inline-flex items-center gap-1.5 self-start py-2 text-sm text-muted-foreground" role="status" aria-live="polite">
 			<span className="flex gap-0.5" aria-hidden>
 				<span className="size-1 animate-pulse rounded-full bg-current [animation-delay:-300ms]" />
 				<span className="size-1 animate-pulse rounded-full bg-current [animation-delay:-150ms]" />
@@ -356,6 +377,11 @@ function ThinkingStatus() {
 			{t('chat.thinking')}
 		</span>
 	);
+}
+
+/** REPLY_START 尚未创建 assistant 消息时，先占据同样的回复位置。 */
+export function AssistantThinkingMessage() {
+	return <Message align="start" data-role="assistant"><MessageContent><ThinkingStatus /></MessageContent></Message>;
 }
 
 const MCP_TOOL_PREFIX = 'mcp__';
@@ -424,11 +450,97 @@ function summarizeToolGroup(calls: ToolCallWithResult[], t: TFunction) {
 	return { title, insertions, deletions };
 }
 
+/** 最后一段工具/思考之后的正文是结语；此前的正文属于任务过程。 */
+function splitAssistantContent(blocks: ExtendedContentBlock[]) {
+	const visible = blocks.filter((block) => block.type !== 'data');
+	let lastProcessIndex = -1;
+	for (let index = visible.length - 1; index >= 0; index -= 1) {
+		if (visible[index].type !== 'text') {
+			lastProcessIndex = index;
+			break;
+		}
+	}
+	// 进度文字会把连续工具分组拆开；同一轮的工具在过程末尾汇总，
+	// 保留每次调用及结果的顺序，正文和结语仍使用原来的分界。
+	const process = visible.slice(0, lastProcessIndex + 1);
+	const calls = process.flatMap((block) => block.type === 'tool_call_group' ? block.calls : []);
+	return {
+		processBlocks: calls.length
+			? [...process.filter((block) => block.type !== 'tool_call_group'), { type: 'tool_call_group' as const, calls }]
+			: process,
+		finalBlocks: visible.slice(lastProcessIndex + 1),
+	};
+}
+
+function formatProcessDuration(seconds: number, t: TFunction) {
+	const whole = Math.max(0, Math.floor(seconds));
+	const hours = Math.floor(whole / 3600);
+	const minutes = Math.floor((whole % 3600) / 60);
+	const rest = whole % 60;
+	if (hours) return `${hours}${t('messageBubble.taskProcess.hour')}${minutes}${t('messageBubble.taskProcess.minute')}`.trim();
+	if (minutes) return `${minutes}${t('messageBubble.taskProcess.minute')}${rest}${t('messageBubble.taskProcess.second')}`.trim();
+	return `${rest}${t('messageBubble.taskProcess.second')}`.trim();
+}
+
+/** 秒表单独更新，避免长任务每秒重新渲染整段过程与 Markdown。 */
+function ProcessDurationLabel({ message, finished }: { message: Msg; finished: boolean }) {
+	const { t } = useTranslation();
+	const [now, setNow] = useState(() => Date.now());
+	useEffect(() => {
+		if (finished) return;
+		const timer = setInterval(() => setNow(Date.now()), 1000);
+		return () => clearInterval(timer);
+	}, [finished]);
+
+	const start = Date.parse(message.created_at);
+	const end = finished ? Date.parse(message.finished_at ?? '') : now;
+	const duration = Number.isFinite(start) && Number.isFinite(end)
+		? formatProcessDuration((end - start) / 1000, t)
+		: null;
+	const title = duration
+		? t(finished ? 'messageBubble.taskProcess.finished' : 'messageBubble.taskProcess.running', { duration })
+		: t('messageBubble.taskProcess.title');
+	return <span>{title}</span>;
+}
+
+/** 一轮任务的轨迹只折叠一次，结语与改动摘要始终留在外面。 */
+function AssistantTaskProcess({ message, blocks, finished }: {
+	message: Msg;
+	blocks: ExtendedContentBlock[];
+	finished: boolean;
+}) {
+	const [open, setOpen] = useState(() => !finished);
+	const wasFinished = useRef(finished);
+	useEffect(() => {
+		if (!wasFinished.current && finished) setOpen(false);
+		wasFinished.current = finished;
+	}, [finished]);
+
+	return <Collapsible open={open} onOpenChange={setOpen} className="mb-2 w-full" data-task-process>
+		<CollapsibleTrigger asChild>
+			<button type="button" className="group/process flex min-h-8 w-full items-center gap-2 text-left text-sm font-normal text-muted-foreground transition-colors hover:text-foreground focus-visible:rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+				<ProcessDurationLabel message={message} finished={finished} />
+				<ChevronRight className="size-4 shrink-0 transition-transform group-data-[state=open]/process:rotate-90" />
+			</button>
+		</CollapsibleTrigger>
+		<CollapsibleContent className="flex flex-col gap-1.5 pt-3" data-task-process-content>
+			{blocks.map((block, index) => <Bubble key={index} variant="ghost">
+				<BubbleContent><ASBlock block={block} /></BubbleContent>
+			</Bubble>)}
+		</CollapsibleContent>
+	</Collapsible>;
+}
+
 interface MessageBubbleProps {
 	message: Msg;
-	/** 首个 assistant 内容块到达前，紧贴用户消息展示的等待状态。 */
+	deleteAction?: React.ReactNode;
+	/** 当前这条回复仍在生成；防止历史完成标记提前放行操作。 */
+	isGenerating?: boolean;
+	/** 由消息列表统一读取，避免长对话中每个气泡各自订阅技能查询。 */
+	skillLibrary: SkillView[];
+	/** 首个 assistant 内容块到达前，在 AI 回复区域展示等待状态。 */
 	showThinking?: boolean;
-	/** 仅在本轮完成后允许显示时间；实际显示仍由消息悬停触发。 */
+	/** 是否渲染发送时间；与操作栏一起悬停／聚焦显示。 */
 	showTimestamp?: boolean;
 	onUserConfirm: (
 		toolCallBlock: ToolCallBlock,
@@ -444,7 +556,8 @@ interface MessageBubbleProps {
  * The assistant footer shows a 「已处理 x天x时x分xx秒」 elapsed-time label
  * (ticking once per second while the reply streams, frozen once
  * REPLY_END lands) plus the copy button — but the copy button only
- * appears *after* the reply finished (`finished_reason` set), so a
+ * appears *after* the reply finished (`finished_reason` or persisted
+ * `finished_at` set), so a
  * half-streamed answer can't be copied in its incomplete state.
  * Audio-playback controls still render there when the message carries
  * audio blocks, and only then.
@@ -454,14 +567,19 @@ interface MessageBubbleProps {
  */
 function ASMessageBubbleComponent({
 	message,
+	deleteAction,
+	isGenerating = false,
+	skillLibrary,
 	showThinking = false,
 	showTimestamp = false,
 }: MessageBubbleProps) {
 	const isUser = message.role === 'user';
 	const { t } = useTranslation();
-	const { skills: library } = useSkills();
+	const animateSend = isUser &&
+		(message as Msg & { __sendEntrance?: boolean }).__sendEntrance === true &&
+		sendMotionEnabled();
 
-	// 系统提示条（role=system，如「模型已从 X 更改为 Y」）：居中分隔线样式，
+	// 系统提示条（role=system）：居中分隔线样式，
 	// 不渲染成气泡。放在 hooks 之后、其余渲染之前，保证不破坏条件一致性。
 	const systemText = message.role === 'system'
 		? message.content
@@ -478,17 +596,16 @@ function ASMessageBubbleComponent({
 		const m = (message as Msg & { metadata?: Record<string, unknown> }).metadata;
 		const ids = Array.isArray(m?.selected_skill_ids) ? (m.selected_skill_ids as string[]) : null;
 		if (!ids || ids.length === 0) return [];
-		const byId = new Map(library.map((s) => [s.id, s]));
+		const byId = new Map(skillLibrary.map((s) => [s.id, s]));
 		return ids
 			.map((id) => byId.get(id))
 			.filter((s): s is NonNullable<typeof s> => Boolean(s));
-	}, [isUser, library, message]);
+	}, [isUser, skillLibrary, message]);
 
 	// hooks 规则：system 分支提前 return，因此上方所有 hooks（含
-	// useTranslation/useSkills/useMemo）必须无条件先执行完，此处返回
+	// useTranslation/useMemo）必须无条件先执行完，此处返回
 	// 才不会造成渲染间 hooks 数量不稳定。
 	if (message.role === 'system') {
-		const meta = (message as Msg & { metadata?: Record<string, unknown> }).metadata;
 		return (
 			<motion.div
 				initial={{ opacity: 0, y: 4 }}
@@ -498,16 +615,6 @@ function ASMessageBubbleComponent({
 				<Marker variant="separator" className="my-4 text-xs font-normal text-muted-foreground">
 					<MarkerContent className="inline-flex items-center gap-1.5">
 						<span>{systemText}</span>
-						{meta?.kind === 'model_switch' && (
-							<Tooltip>
-								<TooltipTrigger asChild>
-									<Info className="size-3 opacity-60 hover:opacity-100" />
-								</TooltipTrigger>
-								<TooltipContent side="top" className="max-w-xs font-normal">
-									{t('common.model-switch-warning')}
-								</TooltipContent>
-							</Tooltip>
-						)}
 					</MarkerContent>
 				</Marker>
 			</motion.div>
@@ -523,44 +630,54 @@ function ASMessageBubbleComponent({
 	);
 
 	const blocks = groupToolCalls(message.content);
+	const { processBlocks, finalBlocks } = isUser
+		? { processBlocks: [], finalBlocks: blocks.filter((block) => block.type !== 'data') }
+		: splitAssistantContent(blocks);
 
-	// 回合结束后的文件改动汇总（仅成功的 Write/Edit）。流式中 finished_reason
-	// 尚未写入，与复制按钮同一判据；无改动则得到空数组、卡片不渲染。
+	// 历史 Msg 的 finished_reason 可能为空，但 finished_at 已写入。
+	// 流式消息两者都为空；统一判据同时用于改动汇总与复制按钮。
+	const replyFinished = !isGenerating && Boolean(message.finished_reason || message.finished_at);
+	// 回合结束后的文件改动汇总（仅成功的 Write/Edit）。
 	const changedFiles =
-		!isUser && message.finished_reason
+		!isUser && replyFinished
 			? collectChangedFiles(
 					blocks.flatMap((b) => (b.type === 'tool_call_group' ? b.calls : [])),
 				)
 			: [];
+	const webPreview = message.metadata?.web_preview as {entry?:unknown} | undefined;
+	const htmlFile = changedFiles.find(file=>/\.html?$/i.test(file.path));
 
 	// What the copy button hands over — the prose of the message, without
 	// the tool calls and attachments around it.
-	const plainText = message.content
+	const plainText = (isUser ? message.content : finalBlocks)
 		.filter((b): b is TextBlock => b.type === 'text')
 		.map((b) => b.text)
 		.join('\n\n');
 
-	// 本条回复累计消耗的积分：官方模型由 core 写入 metadata.credits
-	// （流式中经 credits_changed 事件实时同步）。自定义模型无此字段，不展示。
-	const bubbleMeta = (message as Msg & { metadata?: Record<string, unknown> }).metadata;
-	const creditsUsed =
-		typeof bubbleMeta?.credits === 'number' && bubbleMeta.credits > 0
-			? bubbleMeta.credits
-			: null;
-	const timestamp = showTimestamp ? (
-		<span className="pointer-events-none opacity-0 transition-opacity duration-150 group-hover/message:opacity-100">
+	const timestamp = showTimestamp && (isUser || replyFinished) ? (
+		<span className="message-timestamp pointer-events-none" data-visibility="hover">
 			<MessageTimestamp value={message.created_at} />
 		</span>
 	) : null;
 
 	return (
 		<motion.div
-			initial={{ opacity: 0, y: 8 }}
+			data-send-entrance={animateSend ? 'true' : undefined}
+			className={animateSend ? 'message-send-entrance' : undefined}
+			initial={isUser ? false : { opacity: 0, y: 8 }}
 			animate={{ opacity: 1, y: 0 }}
 			transition={{ duration: 0.3, ease: [0.25, 1, 0.5, 1] }}
 		>
-			<Message align={isUser ? 'end' : 'start'} data-role={message.role}>
+			<Message align={isUser ? 'end' : 'start'} data-role={message.role} className="outline-none"
+				onPointerDown={event => {
+					// Touch has no persistent hover: tapping the message reveals its metadata.
+					if (event.pointerType === 'mouse' || (event.target as Element).closest('button,a,input,textarea,[role="button"]')) return;
+					event.currentTarget.tabIndex = -1;
+					event.currentTarget.focus({preventScroll:true});
+				}}
+				onBlur={event => {if (!event.currentTarget.contains(event.relatedTarget as Node | null)) event.currentTarget.removeAttribute('tabindex');}}>
 			<MessageContent>
+				{!isUser && showThinking && <ThinkingStatus />}
 				{/* Selected-skill chip row — mirrors what the user attached before
 				    sending. Reads `metadata.selected_skill_ids` set by useMessages.send. */}
 				{selectedSkills.length > 0 && (
@@ -584,23 +701,31 @@ function ASMessageBubbleComponent({
 						))}
 					</div>
 				)}
-				{blocks
-					.filter((block) => block.type !== 'data')
-					.map((block, index) => (
-						<Bubble key={index} variant={isUser ? 'tinted' : 'ghost'}>
-							<BubbleContent>
-								<ASBlock block={block} />
-							</BubbleContent>
-						</Bubble>
-					))}
+				{!isUser && processBlocks.length > 0 && (
+					<AssistantTaskProcess message={message} blocks={processBlocks} finished={replyFinished} />
+				)}
+				{finalBlocks.map((block, index) => (
+					<Bubble key={index} variant={isUser ? 'tinted' : 'ghost'}>
+						<BubbleContent>
+							<ASBlock block={block} />
+						</BubbleContent>
+					</Bubble>
+				))}
+				{!isUser && processBlocks.length > 0 && finalBlocks.length === 0 && replyFinished &&
+					message.finished_reason !== ReplyFinishedReason.ERROR && (
+					<p className="py-2 text-sm text-muted-foreground" data-task-conclusion-missing>
+						{t('messageBubble.taskProcess.noConclusion')}
+					</p>
+				)}
 				{changedFiles.length > 0 && <ChangedFilesCard files={changedFiles} />}
+				{!isUser && replyFinished && (webPreview || htmlFile) && <WebPreviewCard replyId={message.id} entry={typeof webPreview?.entry === 'string' ? webPreview.entry : htmlFile?.path} />}
 				{message.finished_reason === ReplyFinishedReason.ERROR && (
 					<Alert
 						variant="destructive"
 						className="m-2 w-[calc(100%-1rem)] border-red-200 bg-red-50 text-destructive dark:border-red-900 dark:bg-red-950 dark:text-red-50"
 					>
 						<TriangleAlert />
-						<AlertTitle>{t('messageBubble.error.title')}</AlertTitle>
+						<AlertTitle>{t(String(message.error?.type) === 'blocked' ? 'messageBubble.error.blockedTitle' : 'messageBubble.error.title')}</AlertTitle>
 						<AlertDescription>
 							{(() => {
 								const raw = message.error?.message?.trim();
@@ -620,14 +745,13 @@ function ASMessageBubbleComponent({
 						))}
 				</AttachmentGroup>
 				{message.role === 'user' ? (
-					// 让状态、时间与复制紧贴用户气泡底边；时间和复制均按悬停
-					// 出现，避免静态界面在每条用户消息下堆积操作控件。
+					// 时间和操作紧贴用户气泡，统一悬停显示。
 					<MessageFooter className="-mt-2 gap-1.5 py-0">
-						{showThinking && <ThinkingStatus />}
 						{timestamp}
-						{plainText && (
-							<span className="opacity-0 transition-opacity duration-150 group-hover/message:opacity-100">
-								<CopyButton text={plainText} />
+						{(plainText || deleteAction) && (
+							<span className="message-actions" data-visibility="hover" dir="ltr" onPointerDown={event=>event.stopPropagation()}>
+								{deleteAction}
+								{plainText && <CopyButton text={plainText} />}
 							</span>
 						)}
 					</MessageFooter>
@@ -642,19 +766,11 @@ function ASMessageBubbleComponent({
 								))}
 							</div>
 						)}
-						{/* 复制按钮只在回复结束后出现 —— 流式输出中的半截
-						    文本没有复制价值，反而会引导用户复制到残缺内容。 */}
-						{plainText && message.finished_reason && (
-							<span className="opacity-0 transition-opacity duration-150 group-hover/message:opacity-100">
-								<CopyButton text={plainText} />
-							</span>
-						)}
-						{/* 官方模型本条回复累计消耗的积分（复制按钮右侧） */}
-						{creditsUsed !== null && (
-							<span className="pointer-events-none inline-flex items-center gap-0.5 text-xs text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/message:opacity-100">
-								{t('common.creditsUsed')}
-								<Diamond className="size-3" />
-								{creditsUsed}
+						{/* 流式中的半截回复不可复制；旧会话只存 finished_at 时仍要显示。 */}
+						{replyFinished && (plainText || deleteAction) && (
+							<span className="message-actions" data-visibility="hover" dir="ltr" onPointerDown={event=>event.stopPropagation()}>
+								{deleteAction}
+								{plainText && <CopyButton text={plainText} />}
 							</span>
 						)}
 					</MessageFooter>
@@ -714,13 +830,13 @@ function ThinkingBlockView({ block }: { block: ThinkingBlock }) {
 				</div>
 			</CollapsibleTrigger>
 			<CollapsibleContent asChild>
-				<Markdown
+				<LazyMarkdown
 					animated
 					isAnimating={isRunning}
 					className="text-muted-foreground bg-muted p-2 rounded text-sm"
 				>
 					{block.thinking}
-				</Markdown>
+				</LazyMarkdown>
 			</CollapsibleContent>
 		</Collapsible>
 	);
@@ -736,9 +852,9 @@ export function ASBlock({ block, ...props }: ASBlockProps) {
 	switch (block.type) {
 		case 'text':
 			return (
-				<Markdown animated isAnimating={!block.finished_at} {...props}>
+				<LazyMarkdown animated isAnimating={!block.finished_at} {...props}>
 					{block.text}
-				</Markdown>
+				</LazyMarkdown>
 			);
 		case 'data': {
 			const dataType = block.source.media_type.split('/')[0];
@@ -864,20 +980,20 @@ export function ASBlock({ block, ...props }: ASBlockProps) {
 		case 'tool_call_group': {
 			const { title, insertions, deletions } = summarizeToolGroup(block.calls, t);
 			return (
-				<Collapsible defaultOpen={false}>
+				<Collapsible defaultOpen={false} data-tool-call-group data-tool-count={block.calls.length}>
 					<CollapsibleTrigger asChild>
 						{/* 折叠行是运行中唯一可见的东西，所以它必须自己说明状态：
 						    有工具在跑就转圈（ToolStateIcon 收到 undefined 时就是 spinner），
 						    跑完再换成对勾/叉。此前这里挂的是容器级 shimmer —— 那既没有
 						    转圈，又把整行文字刷成透明，只剩一个箭头，看起来就是个空位。 */}
-						<div className="group w-full flex gap-2 items-center text-sm text-muted-foreground cursor-pointer hover:text-primary">
+						<button type="button" className="group flex min-h-8 w-full items-center gap-2 text-left text-sm text-muted-foreground hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
 							<span>{title}</span>
 							<ToolStateIcon state={groupToolState(block.calls)} />
 							<ChevronRight className="size-3 shrink-0 transition-transform group-data-[state=open]:rotate-90" />
 							<DiffStats insertions={insertions} deletions={deletions} />
-						</div>
+						</button>
 					</CollapsibleTrigger>
-					<CollapsibleContent className="flex flex-col w-full gap-y-1 bg-muted p-2 rounded text-sm text-muted-foreground">
+					<CollapsibleContent className="flex w-full min-w-0 flex-col gap-y-1 ps-3 pt-1 text-sm text-muted-foreground" data-tool-call-details>
 						{block.calls.map((pair) => renderToolCall(pair, t))}
 					</CollapsibleContent>
 				</Collapsible>

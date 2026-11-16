@@ -7,22 +7,24 @@ import {
 	type ToolCallBlock,
 } from '@agentscope-ai/agentscope/message';
 import {
-	GitBranch,
 	TriangleAlert,
 } from 'lucide-react';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { toast } from 'sonner';
 
+
+import {DeletableMessage, type DeleteMessage} from './DeletableMessage';
 import {
 	type SlashItem,
 	commandsToSlashItems,
 	fromLibrary as libraryToSlashItems,
 } from './SlashCommandMenu';
+import { useChatAutoScroll } from './useChatAutoScroll';
 import { Button } from '../ui/button';
-import { DiffStats } from './tool-renderers/_shared';
 import { skillApi, type SkillView, type SkillRecord } from '@/api';
 import type { GitStatus } from '@/api';
 import type { KnowledgeBaseView, Skill, UserCommand } from '@/api';
-import { ASMessageBubble } from '@/components/chat/ASMessageBubble.tsx';
+import { ASMessageBubble, AssistantThinkingMessage } from '@/components/chat/ASMessageBubble.tsx';
 import { ConfirmCard } from '@/components/chat/ConfirmCard.tsx';
 import { FlipCard } from '@/components/chat/FlipCard.tsx';
 import { TextInput } from '@/components/chat/TextInput.tsx';
@@ -41,6 +43,7 @@ import { Spinner } from '@/components/ui/spinner';
 import type { ReplyPhase } from '@/hooks/useMessages';
 import { useSkills } from '@/hooks/useSkills';
 import { useTranslation } from '@/i18n/useI18n';
+import {restoreUIScroll} from '@/lib/uiCheckpoint';
 import { cn } from '@/lib/utils';
 
 /** How long a load may run before it is worth showing a spinner. */
@@ -70,7 +73,31 @@ function markerStamp(at: Date, previous: Date, language: string): string {
 	}).format(at);
 }
 
+/** 空会话标题按字依次显现；文字始终保留完整的无障碍名称。 */
+function TypewriterGreeting({ text }: { text: string }) {
+	const characters = Array.from(text);
+	const interval = Math.max(18, Math.min(58, 1200 / Math.max(1, characters.length)));
+	return <h1
+		data-chat-greeting
+		className="relative mx-auto max-w-full font-sans text-[clamp(1.875rem,3vw,2.5rem)] font-normal leading-[1.18] tracking-[-0.035em] text-balance text-foreground [overflow-wrap:anywhere]"
+		aria-label={text}
+	>
+		{characters.map((character, index) => <span
+			key={index}
+			className="chat-greeting-character"
+			style={{ animationDelay: `${Math.round(index * interval)}ms` }}
+			aria-hidden="true"
+		>{character}</span>)}
+	</h1>;
+}
+
 interface ChatContentProps {
+	onDeleteMessage?: DeleteMessage;
+	/** Mode-specific content; the default work composer layout stays unchanged. */
+	greetingOverride?: string;
+	showWorkspace?: boolean;
+	composerVariant?: 'default' | 'capsule';
+	autoFocusInput?: boolean;
 	msgs: Msg[];
 	/**
 	 * Whether the history for the currently selected session is still on
@@ -85,7 +112,8 @@ interface ChatContentProps {
 	 */
 	phase: ReplyPhase;
 	disabled: boolean;
-	onSend: (content: ContentBlock[], autoContext?: ContentBlock[], selectedSkills?: SlashItem[]) => void;
+	sendDisabled?: boolean;
+	onSend: (content: ContentBlock[], autoContext?: ContentBlock[], selectedSkills?: SlashItem[]) => void | Promise<void>;
 	onUserConfirm: (
 		toolCall: ToolCallBlock,
 		confirm: boolean,
@@ -104,6 +132,7 @@ interface ChatContentProps {
 	 * looking, rather than scrolled off the top.
 	 */
 	footerSlot?: React.ReactNode;
+	composerNotice?: string;
 	/** @see TextInputProps.allowedInputTypes */
 	allowedInputTypes: string[];
 	/** @see TextInputProps.fileProcessor */
@@ -114,52 +143,63 @@ interface ChatContentProps {
 	projectName?: string | null;
 	/** Persists a new working directory. */
 	onCwdChange: (cwd: string | null) => void | Promise<void>;
-	/** Git state of {@link cwd}; `null` hides the branch badge entirely. */
+	/** Git state still feeds the agent's silent project context. */
 	git?: GitStatus | null;
-	/** Re-reads the git state, since nothing polls for it. */
-	onRefreshGit?: () => void | Promise<void>;
 	/** Skills currently attached to this session's workspace, used by the "tools" context source. */
 	workspaceSkills?: Skill[];
 	/** Knowledge bases visible to the user; used by the "tools" context source. */
 	workspaceKnowledgeBases?: KnowledgeBaseView[];
 	/**
-	 * The user's own slash commands (`~/.vega/commands/*.md` and
-	 * `<cwd>/.cocode/commands/*.md`). They appear above the skills in the
+	 * The user's own slash commands (`~/.tora/commands/*.md` and
+	 * `<cwd>/.tora/commands/*.md`). They appear above the skills in the
 	 * `/` menu; picking one fills the composer with its body.
 	 */
 	userCommands?: UserCommand[];
 	/**
-	 * Controls rendered on the right side of the input header row —
-	 * to the right of the workspace picker (model selector, permission
-	 * mode, …). Owned by the viewport, which holds their state.
+	 * Live controls rendered in the composer footer. Owned by ChatViewport,
+	 * which holds model and permission state.
 	 */
-	inputControls?: React.ReactNode;
+	modelControl?: React.ReactNode;
+	permissionControl?: React.ReactNode;
 }
 
 const ChatContentComponent: React.FC<ChatContentProps> = ({
-	msgs,
+	greetingOverride,
+	showWorkspace = true,
+	composerVariant = 'default',
+	autoFocusInput = true,
+	msgs: allMessages,
+	onDeleteMessage,
 	loading = false,
 	phase,
 	disabled,
+	sendDisabled,
 	onSend,
 	onUserConfirm,
 	autoComplete,
 	className,
 	onInterrupt,
 	footerSlot,
+	composerNotice,
 	allowedInputTypes,
 	fileProcessor,
 	cwd,
 	projectName = null,
 	onCwdChange,
 	git,
-	onRefreshGit,
-	inputControls,
+	modelControl,
+	permissionControl,
 	workspaceSkills,
 	workspaceKnowledgeBases,
 	userCommands,
 }) => {
+	useEffect(()=>restoreUIScroll(),[]);
 	const { t, i18n } = useTranslation();
+	// Hide retired model-switch notices without modifying saved conversation history.
+	const msgs = useMemo(() => allMessages.filter(message => !(message.role === 'system' && message.metadata?.kind === 'model_switch')), [allMessages]);
+	// 空态没有消息视口；进入会话后跟随新消息，手动上滑时暂停。
+	const isEmpty = !loading && msgs.length === 0;
+	const { viewportRef, contentRef, onScroll, onWheel, onKeyDown, pause, resume: resumeAutoScroll } = useChatAutoScroll(!loading && !isEmpty);
 
 	// ─────── silent auto-context ───────
 	// Each send attaches an "auto_context" block alongside the user's
@@ -330,33 +370,36 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 		[getSkillRecord],
 	);
 
+	// 请求触发与 SSE 首个可见块之间存在短暂空窗。用 state 而非 ref 记录流已
+	// 开始，既让 React 生命周期可追踪，也避免异步 render 中修改 ref 的竞态。
+	const [waitingForFirstResponse, setWaitingForFirstResponse] = useState(false);
+
 	// Wrap onSend so the silent context block (cwd/git/turns/tools) plus the
 	// picked-skill specs travel together as ``auto_context`` — appended to the
 	// user-visible bubble only on the model side, never in the local Msg[] that
 	// drives ASMessageBubble.
 	const handleSend = useCallback(
 		async (blocks: ContentBlock[], pickedSkills?: SlashItem[]) => {
+			resumeAutoScroll();
 			// 本地状态先于 SSE 生命周期：技能上下文构建、创建首个会话以及
 			// 服务端接受 trigger 都可能造成短暂空窗，不能让“思考中”漏掉。
 			setWaitingForFirstResponse(true);
-			observedStreamingRef.current = false;
 			try {
 				const skillCtx = await buildSkillContext(pickedSkills);
 				const fullContext = [...contextBlocks, ...skillCtx];
-				onSend(blocks, fullContext.length > 0 ? fullContext : undefined, pickedSkills);
+				await onSend(blocks, fullContext.length > 0 ? fullContext : undefined, pickedSkills);
 			} catch (error) {
+				toast.error(error instanceof Error ? error.message : t('common.error'));
+			} finally {
+				// Trigger failures can return to idle before React ever observes streaming.
 				setWaitingForFirstResponse(false);
-				throw error;
 			}
 		},
-		[onSend, contextBlocks, buildSkillContext],
+		[onSend, contextBlocks, buildSkillContext, resumeAutoScroll, t],
 	);
 	// Only a session that finished loading with nothing in it is empty.
 	// Treating "no messages yet" as empty would flash the greeting over
 	// every session that does have history.
-	const isEmpty = !loading && msgs.length === 0;
-	const [waitingForFirstResponse, setWaitingForFirstResponse] = useState(false);
-	const observedStreamingRef = useRef(false);
 	// 从用户消息发出到第一个文本块或工具调用抵达 SSE 之间，模型已有任务
 	// 但还没有可渲染内容。仅看最后一条消息，避免历史里旧的 assistant 回复
 	// 错误地遮住当前轮的占位提示。
@@ -364,31 +407,14 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 	const hasFirstAssistantContent =
 		tailMessage?.role === 'assistant' && tailMessage.content.length > 0;
 	const isWaitingForFirstResponse =
-		waitingForFirstResponse ||
+		!hasFirstAssistantContent && (waitingForFirstResponse ||
 		phase === 'streaming' &&
 		(!tailMessage ||
 			tailMessage.role !== 'assistant' ||
-			tailMessage.content.length === 0);
-	// REPLY_START 会先插入一个 content 为空的 assistant 消息。占位仍应
-	// 挂在本轮用户气泡下方，而不是挂到这个尚无可见内容的 assistant 上。
-	const waitingUserMessage = isWaitingForFirstResponse
-		? [...msgs].reverse().find((message) => message.role === 'user')
-		: undefined;
-	const canShowMessageTimestamps = phase === 'idle';
-
-	// 首个内容块（文本或工具调用）到达后立即撤掉占位。请求失败不会产生
-	// 内容，因此只在已经确实进入 streaming 后再由 idle 清理本地状态。
-	useEffect(() => {
-		if (!waitingForFirstResponse) return;
-		if (phase === 'streaming') observedStreamingRef.current = true;
-		if (
-			hasFirstAssistantContent ||
-			(observedStreamingRef.current && phase === 'idle')
-		) {
-			setWaitingForFirstResponse(false);
-			observedStreamingRef.current = false;
-		}
-	}, [hasFirstAssistantContent, phase, waitingForFirstResponse]);
+			tailMessage.content.length === 0));
+	// REPLY_START 之前使用独立 AI 占位；之后交由本轮 assistant 气泡承接。
+	const waitingAssistantMessage = isWaitingForFirstResponse && tailMessage?.role === 'assistant'
+		? tailMessage : undefined;
 
 	// A spinner that appears and vanishes inside a couple of frames reads
 	// as a flicker, not as feedback — so hold it back until the load has
@@ -412,13 +438,17 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 			.filter((tc) => tc.state === 'asking')
 			.map((tc) => ({ replyId: lastMsg.id, toolCall: tc }));
 	}, [msgs]);
+	const greeting = greetingOverride ?? (projectName
+		? t('chat.greetingProject', { project: projectName })
+		: t('chat.greeting'));
 
 	// On an empty session the prompt and the input centre together, so every box
 	// down to the message list shrinks to its content instead of filling.
 	return (
 		<div
+			data-chat-empty={isEmpty}
 			className={cn(
-				'flex flex-col h-full w-full items-center gap-4',
+				'flex flex-col h-full w-full items-center gap-4 [container-type:inline-size] [--chat-gutter:clamp(1rem,3cqw,2rem)]',
 				isEmpty && 'justify-center',
 				className,
 			)}
@@ -430,18 +460,20 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 			) : isEmpty ? (
 				// 空态标题保持纯文字。Electron 对文字背景裁剪的兼容渲染曾将
 				// 渐变标题错误绘制成整块白色矩形，因此不再依赖 background-clip。
-				<div className="relative flex flex-col items-center gap-3 px-8 text-center">
-              <h1 className="relative animate-fade-up font-sans text-5xl font-normal leading-tight tracking-[-0.045em] text-foreground">
-						{projectName
-							? t('chat.greetingProject', { project: projectName })
-							: t('chat.greeting')}
-					</h1>
+				<div className="relative flex w-full max-w-[46rem] flex-col items-center gap-3 px-4 text-center">
+					<TypewriterGreeting key={greeting} text={greeting} />
 				</div>
 			) : (
-				<MessageScrollerProvider autoScroll={true} defaultScrollPosition={'end'}>
+				<MessageScrollerProvider autoScroll={false} defaultScrollPosition={'end'}>
 					<MessageScroller>
-						<MessageScrollerViewport>
-							<MessageScrollerContent className="pt-6 pb-2">
+						<MessageScrollerViewport
+							ref={viewportRef}
+							onScroll={onScroll}
+							onWheel={onWheel}
+							onTouchMove={pause}
+							onKeyDown={onKeyDown}
+						>
+							<MessageScrollerContent ref={contentRef} className="pt-6 pb-2 px-[var(--chat-gutter)]">
 								{msgs.map((message, index) => {
 									const previous = msgs[index - 1];
 									const at = new Date(message.created_at);
@@ -453,6 +485,8 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 											key={message.id}
 											messageId={message.id}
 										>
+											<DeletableMessage id={message.id} onDelete={onDeleteMessage} enabled={phase === 'idle' && !loading && message.role !== 'system'} hasNext={index < msgs.length - 1}>
+											{deleteAction => <>
 											{at.getTime() - previousAt.getTime() >
 												TIME_MARKER_GAP_MS && (
 												<Marker
@@ -466,13 +500,23 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 											)}
 										<ASMessageBubble
 											message={message}
+												deleteAction={deleteAction}
+												isGenerating={phase !== 'idle' && message.role === 'assistant' && index === msgs.length - 1}
+											skillLibrary={library.skills}
 											onUserConfirm={onUserConfirm}
-											showThinking={message === waitingUserMessage}
-											showTimestamp={canShowMessageTimestamps}
+											showThinking={message === waitingAssistantMessage}
+											showTimestamp
 										/>
-									</MessageScrollerItem>
+									</>}
+										</DeletableMessage>
+										</MessageScrollerItem>
 									);
 								})}
+								{isWaitingForFirstResponse && !waitingAssistantMessage && (
+									<MessageScrollerItem messageId="pending-assistant">
+										<AssistantThinkingMessage />
+									</MessageScrollerItem>
+								)}
 								{msgs.length > 0 &&
 									msgs[msgs.length - 1].finished_reason ===
 										ReplyFinishedReason.EXCEED_MAX_ITERS &&
@@ -524,7 +568,7 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 			    点击全部落空，用户视角就是"选不了文件夹、选不了模型、点不动"。
 			    loading 只影响上方消息区（spinner 有 SPINNER_DELAY_MS 延迟，
 			    短窗几乎无感），输入区始终可用。 */}
-			<div className="relative min-w-full max-w-full w-full pb-4">
+			<div className="relative mx-auto w-[calc(100%-var(--chat-gutter)*2)] max-w-[46rem] pb-4">
 					<FlipCard
 						visible={toConfirmedToolCalls.length > 0 || footerSlot !== null}
 						className="absolute bottom-full left-0 right-0 mb-2 z-50"
@@ -546,66 +590,33 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 							footerSlot
 						)}
 					</FlipCard>
-					{/* 输入区直接坐在画布上：WorkspacePicker 行无底无框，
-				    白色胶囊是唯一的表面。曾经包在外面的 bg-muted 圆角壳
-				    会形成「框中框」（深色下是亮框，浅色下也有包裹感），
-				    已拆除。 */}
+					{/* 新聊天保留项目入口；已创建的会话直接显示输入卡片。 */}
 					<TextInput
-						className="min-w-full max-w-full w-full"
+						autoFocus={autoFocusInput}
+						notice={composerNotice}
+						variant={composerVariant}
+						className="w-full"
 						onSend={handleSend}
 						commandItems={slashItems}
 						disabled={disabled}
+						sendDisabled={sendDisabled}
 						autoComplete={autoComplete}
 						allowedInputTypes={allowedInputTypes}
 						fileProcessor={fileProcessor}
 						phase={phase}
 						onInterrupt={onInterrupt}
-						headerSlot={
-							<div className="flex w-full flex-col gap-1">
-								<div className="flex w-full items-center justify-between gap-2 px-2 py-1 text-sm text-muted-foreground">
-									<WorkspacePicker
-										value={cwd}
-										onChange={onCwdChange}
-									/>
-								<div className="flex min-w-0 items-center gap-x-2">
-									{inputControls}
-								{git && (
-									<Button
-										className="font-mono"
-										variant="secondary"
-										size="sm"
-										onClick={() => void onRefreshGit?.()}
-										title={t('workdir.gitTooltip', {
-											staged: git.staged,
-											unstaged: git.unstaged,
-											untracked: git.untracked,
-										})}
-									>
-										<GitBranch />
-										{/* A detached HEAD has no branch to name, so
-										    fall back to the commit it sits on. The
-										    server sends no git at all when it has
-										    neither. */}
-										{git.branch ?? git.head?.slice(0, 7)}
-										{git.ahead !== null && git.ahead > 0 && (
-											<span className="text-xs">↑{git.ahead}</span>
-										)}
-										{git.behind !== null && git.behind > 0 && (
-											<span className="text-xs">↓{git.behind}</span>
-										)}
-										{/* Renders nothing when both are zero, so a
-										    clean tree shows just the branch. */}
-										<DiffStats
-											className="text-xs font-mono"
-											insertions={git.insertions}
-											deletions={git.deletions}
-										/>
-									</Button>
-								)}
-								</div>
-								</div>
+						footerLeft={permissionControl}
+						footerRight={modelControl}
+						headerSlot={isEmpty && showWorkspace ? (
+							<div className="composer-context mx-4 flex min-w-0 items-center rounded-t-[24px] bg-muted px-5 pb-6 pt-2">
+								<WorkspacePicker
+									value={cwd}
+									onChange={onCwdChange}
+									composer
+									className="max-w-full shrink-0 bg-transparent px-1 text-sm font-normal hover:bg-transparent"
+								/>
 							</div>
-						}
+						) : undefined}
 					/>
 				</div>
 		</div>

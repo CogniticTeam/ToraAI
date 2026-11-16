@@ -1,0 +1,4 @@
+/* Static app localization; edit via the localization manifest and translation data. */
+"NSCameraUsageDescription" = "用于拍照并将照片作为聊天附件发送给你选择的模型。";
+"NSMicrophoneUsageDescription" = "用于按住说话，录音会直接发送到 DeepSeek 转写；松手后发送，上滑取消。";
+"NSPhotoLibraryAddUsageDescription" = "用于将你选择的图片保存到相册。";

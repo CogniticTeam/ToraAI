@@ -1,3 +1,4 @@
+import {TITLE_PROMPT} from '../src/title-rules.js';
 // ASAPI 协议适配层集成测试（mock 模型 SSE，验证 agentscope 前端所需全链路）
 // 运行：node packages/core/test/asapi.js
 import { strict as assert } from 'node:assert';
@@ -6,10 +7,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 // 独立测试环境：把数据根整体重定向到临时目录。
-// 早期版本直接 rmSync(~/.vega/asapi) —— 那会删掉用户真实的
+// 早期版本直接 rmSync(~/.tora/asapi) —— 那会删掉用户真实的
 // agents/会话/凭证/技能库，跑一次测试毁一次数据。
-const TEST_HOME = join(tmpdir(), `cocode-asapi-test-${Date.now()}`);
-process.env.COCODE_HOME = TEST_HOME;
+const TEST_HOME = join(tmpdir(), `tora-asapi-test-${Date.now()}`);
+process.env.TORA_HOME = TEST_HOME;
 const ASAPI_DIR = join(TEST_HOME, 'asapi');
 
 const { startASAPIServer } = await import('../src/asapi/server.js');
@@ -21,11 +22,31 @@ async function test(name, fn) {
   catch (e) { failed++; console.error(`  ✗ ${name}\n    ${e.message}`); }
 }
 
+/**
+ * 后台 Agent 运行不是同步 HTTP 请求的一部分。测试不能用固定 sleep 猜它何时
+ * 开始/结束，否则 finally 提前还原 global fetch 后，正在启动的 run 会误打到真
+ * 网络，后续用例也会被串扰。所有 mock 模型断言统一等可观测条件成立。
+ */
+async function waitFor(condition, timeout = 5000, interval = 25) {
+  const deadline = Date.now() + timeout;
+  let lastError = null;
+  while (Date.now() < deadline) {
+    try {
+      if (await condition()) return true;
+    } catch (e) {
+      lastError = e;
+    }
+    await new Promise((resolve) => setTimeout(resolve, interval));
+  }
+  if (lastError) throw lastError;
+  return false;
+}
+
 // mock SSE 模型：第1轮调工具，第2轮总结
 function sse(chunks) {
   const events = chunks.map((c) => ({ choices: [{ delta: c }], usage: { prompt_tokens: 10, completion_tokens: 5 } }));
   events.push({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 5 } });
-  const payload = 'data: ' + events.map((e) => JSON.stringify(e)).join('\ndata: ') + '\ndata: [DONE]\n\n';
+  const payload = events.map(e => `data: ${JSON.stringify(e)}\n\n`).join('') + 'data: [DONE]\n\n';
   return new Response(payload, { status: 200, headers: { 'content-type': 'text/event-stream' } });
 }
 
@@ -38,7 +59,7 @@ const isTitleCall = (init) => {
   try {
     const body = JSON.parse(init?.body || '{}');
     return (body.messages || []).some(
-      (m) => typeof m.content === 'string' && m.content.includes('起一个简短标题')
+      (m) => typeof m.content === 'string' && m.content.includes(TITLE_PROMPT)
     );
   } catch { return false; }
 };
@@ -47,7 +68,7 @@ const realFetch = globalThis.fetch;
 let fetchCalls = [];
 
 async function main() {
-  process.env.VEGA_API_KEY = 'test-key';
+  process.env.TORA_API_KEY = 'test-key';
   const srv = await startASAPIServer({ port: 0 });
   const base = `http://127.0.0.1:${srv.address().port}`;
 
@@ -55,12 +76,46 @@ async function main() {
   let r = await realFetch(base + '/health');
   assert.equal((await r.json()).status, 'ok');
 
+  await test('人机校验使用本地代理固定端点，透传状态并拒绝账号切换后的迟到结果', async () => {
+    const { builtinAuth, setBuiltinAuth } = await import('../src/builtin-models.js');
+    const { loadConfig } = await import('../src/config.js');
+    const prior=builtinAuth(loadConfig());
+    setBuiltinAuth({baseURL:'https://verification.fixture.invalid',authToken:'fixture-account-A'});
+    try {
+      globalThis.fetch=async(url,options)=>{
+        assert.equal(url,'https://verification.fixture.invalid/auth/human-verification');
+        assert.equal(options.method,'POST');assert.equal(options.headers.authorization,'Bearer fixture-account-A');
+        assert.deepEqual(JSON.parse(options.body),{'cf-turnstile-response':'fixture-proof'});
+        return Response.json({ok:true,verified:true});
+      };
+      const invoke=()=>realFetch(base+'/admin/tochat-human-verification',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({'cf-turnstile-response':'fixture-proof'})});
+      let response=await invoke();assert.equal(response.status,200);assert.equal((await response.json()).verified,true);
+      globalThis.fetch=async()=>{setBuiltinAuth({baseURL:'https://verification.fixture.invalid',authToken:'fixture-account-B'});return Response.json({verified:true});};
+      response=await invoke();assert.equal(response.status,409);
+      const invalid=await realFetch(base+'/admin/tochat-human-verification',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({'cf-turnstile-response':'x'.repeat(2049)})});assert.equal(invalid.status,400);
+    } finally {globalThis.fetch=realFetch;setBuiltinAuth(prior);}
+  });
+
+  await test('累计 Token 里程碑端点：到档待展示，确认后不再弹出', async () => {
+    const { recordUsage } = await import('../src/asapi/usage-store.js');
+    const initial = await (await realFetch(base + '/admin/usage-milestones')).json();
+    assert.deepEqual(initial.pending, []);
+    recordUsage({ tokens: 100_000 });
+    const reached = await (await realFetch(base + '/admin/usage-milestones')).json();
+    assert.deepEqual(reached.pending, [100_000]);
+    const ack = await realFetch(base + '/admin/usage-milestones/100000/ack', { method: 'POST' });
+    assert.equal(ack.status, 200);
+    assert.deepEqual((await ack.json()).pending, []);
+    assert.equal((await realFetch(base + '/admin/usage-milestones/123/ack', { method: 'POST' })).status, 404);
+    assert.deepEqual((await (await realFetch(base + '/admin/usage-milestones')).json()).pending, []);
+  });
+
   let agentId;
-  await test('agent 列表（自动创建默认 Corey）', async () => {
+  await test('agent 列表（自动创建默认 Covey）', async () => {
     const r = await realFetch(base + '/agent/');
     const data = await r.json();
     assert.equal(data.total, 1);
-    assert.equal(data.agents[0].data.name, 'Corey');
+    assert.equal(data.agents[0].data.name, 'Covey');
     assert.ok(data.agents[0].data.context_config.tool_result_limit > 0);
     agentId = data.agents[0].id;
   });
@@ -75,20 +130,28 @@ async function main() {
   });
 
   await test('agent 创建/更新/删除', async () => {
-    let r = await realFetch(base + '/agent/', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: '测试Agent', system_prompt: '你是测试' })
+    const { setModelFetcher } = await import('../src/model-transport.js');
+    setModelFetcher(async (_url, init) => {
+      assert.match(JSON.parse(init.body).messages[0].content, /Agent Role content safety reviewer/);
+      return Response.json({ choices: [{ message: { content: '{"blocked_categories":[],"companion":false}' } }] });
     });
-    const { agent_id } = await r.json();
-    r = await realFetch(base + `/agent/${agent_id}`, {
-      method: 'PATCH', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: '改名' })
-    });
-    assert.equal((await r.json()).data.name, '改名');
-    r = await realFetch(base + `/agent/${agent_id}`, { method: 'DELETE' });
-    assert.equal(r.status, 200);
-    r = await realFetch(base + '/agent/');
-    assert.equal((await r.json()).total, 1); // 默认 Corey 还在
+    try {
+      let r = await realFetch(base + '/agent/', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: '测试Agent', system_prompt: '你是测试' })
+      });
+      assert.equal(r.status, 200);
+      const { agent_id } = await r.json();
+      r = await realFetch(base + `/agent/${agent_id}`, {
+        method: 'PATCH', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: '改名' })
+      });
+      assert.equal((await r.json()).data.name, '改名');
+      r = await realFetch(base + `/agent/${agent_id}`, { method: 'DELETE' });
+      assert.equal(r.status, 200);
+      r = await realFetch(base + '/agent/');
+      assert.equal((await r.json()).total, 1); // 默认 Covey 还在
+    } finally { setModelFetcher(null); }
   });
 
   console.log('--- 凭证与模型（自接入）---');
@@ -110,12 +173,61 @@ async function main() {
     assert.ok(models.every((mm) => mm.type === 'chat_model'));
   });
 
+  await test('deepseek-flash 自动公布图像输入能力，并将图片送入用户消息', async () => {
+    const { loadConfig, saveConfig } = await import('../src/config.js');
+    const previousModels = loadConfig().modelList;
+    const previousVision = loadConfig().vision;
+    const previousFetch = globalThis.fetch;
+    let captured = null;
+    let sub = null;
+    let sid = null;
+    try {
+      saveConfig({ vision: false, modelList: [{ id: 'deepseek-vision-test', provider: 'deepseek', label: 'DeepSeek', model: 'deepseek-flash', baseURL: 'https://api.deepseek.com/v1', apiKey: 'test-key', enabled: true, vision: true }] });
+      const card = (await (await realFetch(base + '/model/')).json()).models.find((item) => item.name === 'deepseek-flash');
+      assert.ok(card);
+      assert.ok(card.input_types.includes('image/png'));
+      assert.ok(card.input_types.includes('image/webp'));
+
+      const created = await (await realFetch(base + '/sessions/', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ agent_id: agentId, chat_model_config: { type: 'openai_compatible', credential_id: '', model: 'deepseek-flash', parameters: {} } })
+      })).json();
+      sid = created.session_id;
+      const { resolveRunCfg } = await import('../src/asapi/bridge.js');
+      const { loadSessionRecord } = await import('../src/asapi/store.js');
+      assert.equal(resolveRunCfg(loadSessionRecord(sid), null).vision, true, '空 credential_id 仍须应用模型列表的视觉开关');
+      sub = await listen(sid);
+      globalThis.fetch = async (_url, init) => {
+        if (isTitleCall(init)) return sse([{ content: '' }]);
+        const body = JSON.parse(init.body);
+        if (body.messages?.some((message) => Array.isArray(message.content) && message.content.some((part) => part.type === 'image_url'))) captured = body;
+        return sse([{ content: '图片已收到' }]);
+      };
+      const response = await realFetch(base + '/chat/', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ agent_id: agentId, session_id: sid, input: { content: [
+          { type: 'text', text: '描述图片' },
+          { type: 'image', name: 'sample.png', source: { type: 'base64', media_type: 'image/png', data: 'cG5n' } }
+        ] } })
+      });
+      assert.equal(response.status, 200);
+      assert.ok(await sub.waitFor((events) => events.some((event) => event.type === 'REPLY_END'), 6000));
+      const user = captured?.messages.find((message) => Array.isArray(message.content) && message.content.some((part) => part.type === 'image_url'));
+      assert.equal(user?.content.find((part) => part.type === 'image_url')?.image_url?.url, 'data:image/png;base64,cG5n');
+    } finally {
+      sub?.stop();
+      globalThis.fetch = previousFetch;
+      if (sid) await realFetch(base + `/sessions/${sid}`, { method: 'DELETE' });
+      saveConfig({ modelList: previousModels, vision: previousVision });
+    }
+  });
+
   console.log('--- 会话与聊天（SSE 全链路）---');
   let sessionId;
   await test('会话创建 + 列表（SessionView 形状）', async () => {
     const r = await realFetch(base + '/sessions/', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ agent_id: agentId })
+      body: JSON.stringify({ agent_id: agentId, title_language: 'fr-FR' })
     });
     const { session_id } = await r.json();
     sessionId = session_id;
@@ -124,6 +236,7 @@ async function main() {
     assert.equal(total, 1);
     const sv = sessions[0];
     assert.equal(sv.session.id, session_id);
+    assert.equal(sv.session.config.title_language, 'fr');
     assert.equal(sv.status, 'idle');
     assert.equal(sv.session.origin.type, 'user');
     assert.ok(sv.session.config.chat_model_config.model);
@@ -131,8 +244,8 @@ async function main() {
     // internal/display 不外泄
     assert.equal(sv.session.internal, undefined);
     assert.equal(sv.session.display, undefined);
-    // 准备一个临时 cwd；agent.js 现在拒绝 cwd 为空的会话（避免回退到 CoCode 根）
-    const chatTmpDir = join(tmpdir(), `vega-asapi-chat-${sessionId}`);
+    // 准备一个临时 cwd；agent.js 现在拒绝 cwd 为空的会话（避免回退到 Tora 根）
+    const chatTmpDir = join(tmpdir(), `tora-asapi-chat-${sessionId}`);
     mkdirSync(chatTmpDir, { recursive: true });
     await realFetch(base + `/sessions/${sessionId}`, {
       method: 'PATCH', headers: { 'content-type': 'application/json' },
@@ -253,7 +366,7 @@ async function main() {
     const trb = a.content.find((b) => b.type === 'tool_result');
     assert.match(trb.output[0].text, /hello-asapi/);
     assert.equal(trb.state, 'success');
-    assert.equal(a.finished_reason, undefined);
+    assert.equal(a.finished_reason, 'completed', '结束原因应落盘；刷新后复制等操作依赖它');
     // 会话自动命名
     const r2 = await realFetch(base + `/sessions/?agent_id=${agentId}`);
     const sv = (await r2.json()).sessions[0];
@@ -267,7 +380,7 @@ async function main() {
       body: JSON.stringify({ agent_id: agentId })
     });
     const { session_id: sid } = await mk.json();
-    const tmpCwd = join(tmpdir(), `vega-asapi-autocontext-${sid}`);
+    const tmpCwd = join(tmpdir(), `tora-asapi-autocontext-${sid}`);
     mkdirSync(tmpCwd, { recursive: true });
     await realFetch(base + `/sessions/${sid}`, {
       method: 'PATCH', headers: { 'content-type': 'application/json' },
@@ -282,32 +395,7 @@ async function main() {
       return sse([{ content: 'OK' }]);
     };
 
-    // 仅记录真正的反压错误：SSE 流被 ac.abort() 时 in-flight 的 reader.read()
-    // 可能抛 AbortError。这个 promise 已经不会被 await，跳掉即可，不要让它挂在
-    // 全局 unhandledRejection 上炸掉整个测试进程。
-    const swallowAbort = (p) => p.catch((e) => {
-      if (e?.name !== 'AbortError' && e?.code !== 'ABORT_ERR') throw e;
-    });
-
     try {
-      const ac = new AbortController();
-      const sseRes = await realFetch(base + `/sessions/${sid}/stream?agent_id=${agentId}`, { signal: ac.signal });
-      const reader = sseRes.body.getReader();
-      const dec = new TextDecoder();
-      let buf = '';
-      const drain = async (ms) => {
-        const deadline = Date.now() + ms;
-        while (Date.now() < deadline) {
-          const left = Math.max(1, deadline - Date.now());
-          const { done, value } = await Promise.race([
-            swallowAbort(reader.read()),
-            new Promise((r2) => setTimeout(() => r2({ value: undefined, done: false }), left)),
-          ]);
-          if (done) return;
-          if (value) buf += dec.decode(value, { stream: true });
-        }
-      };
-
       const userText = '请用一句话总结';
       const ctxText = '[Loaded context]\n- CWD: ' + tmpCwd + '\n- Skills: 无\n';
       const ctxBlock = { type: 'text', id: 'ctx-1', text: ctxText, created_at: new Date().toISOString() };
@@ -325,8 +413,11 @@ async function main() {
         })
       });
       assert.equal((await resp.json()).status, 'ok');
-      await drain(2000);
-      ac.abort();
+      assert.ok(await waitFor(() => seenBodies.length > 0), 'LLM call 未被录制');
+      assert.ok(await waitFor(async () => {
+        const status = await (await realFetch(base + `/sessions/${sid}/messages?agent_id=${agentId}`)).json();
+        return status.is_running === false && status.messages.length === 2;
+      }), 'Agent 未在期限内收尾');
 
       // 3) LLM 看到了合成文本：context 段在前、用户文本在后。
       const firstCall = seenBodies[0];
@@ -384,61 +475,11 @@ async function main() {
       });
       assert.equal((await resp.json()).status, 'ok');
 
-      // 给后台 run 一点时间把 assistant 那条也写进 display。
-      await new Promise((r2) => setTimeout(r2, 600));
-
-      const hist = await realFetch(base + `/sessions/${sid}/messages?agent_id=${agentId}`);
-      const { messages } = await hist.json();
-      const u = messages.find((m) => m.role === 'user');
-      assert.ok(u, '应有一条 user 消息');
-      assert.deepEqual(u.metadata?.selected_skill_ids, ['sk-a', 'sk-b'],
-        '技能 id 必须落盘到 metadata，否则刷新后气泡 chips 消失');
-      // display 依然干净：技能正文只在 internal
-      assert.equal(u.content[0].text, '帮我审一下');
-      assert.ok(!JSON.stringify(u.content).includes('审查 diff'));
-
-      // 但 id 本身不该出现在 LLM 看到的 prompt 里（技能正文才是给模型的）
-      const prompt = JSON.stringify(seenBodies[0]?.messages ?? []);
-      assert.ok(!prompt.includes('sk-a'), 'selected_skill_ids 不应作为裸 id 泄漏进 prompt');
-      assert.ok(prompt.includes('审查 diff'), '技能正文应通过 auto_context 进 prompt');
-
-      await realFetch(base + `/sessions/${sid}`, { method: 'DELETE' });
-    } finally {
-      globalThis.fetch = realFetch;
-    }
-  });
-
-
-  await test('selected_skill_ids 落进 display metadata，且不泄漏进 LLM prompt', async () => {
-    // 技能 chip 的还原完全依赖这条 metadata —— 不落盘的话刷新页面 chips 就没了。
-    const mk = await realFetch(base + '/sessions/', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ agent_id: agentId })
-    });
-    const { session_id: sid } = await mk.json();
-
-    const seenBodies = [];
-    globalThis.fetch = async (_u, init) => {
-      if (isTitleCall(init)) return sse([{ content: '' }]); // 取名调用旁路，不进 seenBodies
-      try { seenBodies.push(JSON.parse(init?.body || '{}')); } catch { /* ignore */ }
-      return sse([{ content: 'done' }]);
-    };
-
-    try {
-      const resp = await realFetch(base + '/chat/', {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          agent_id: agentId,
-          session_id: sid,
-          input: { content: [{ type: 'text', text: '帮我审一下' }] },
-          auto_context: [{ type: 'text', text: '[Loaded context]\n\n### code-review\n\n审查 diff' }],
-          selected_skill_ids: ['sk-a', 'sk-b'],
-        })
-      });
-      assert.equal((await resp.json()).status, 'ok');
-
-      // 给后台 run 一点时间把 assistant 那条也写进 display。
-      await new Promise((r2) => setTimeout(r2, 600));
+      assert.ok(await waitFor(() => seenBodies.length > 0), 'LLM call 未被录制');
+      assert.ok(await waitFor(async () => {
+        const status = await (await realFetch(base + `/sessions/${sid}/messages?agent_id=${agentId}`)).json();
+        return status.is_running === false && status.messages.length === 2;
+      }), 'Agent 未在期限内收尾');
 
       const hist = await realFetch(base + `/sessions/${sid}/messages?agent_id=${agentId}`);
       const { messages } = await hist.json();
@@ -496,6 +537,48 @@ async function main() {
     assert.equal((await r.json()).total, 0);
   });
 
+  await test('进程重启后的未完成回复在历史中标记为已中断', async () => {
+    const created = await (await realFetch(base + '/sessions/', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent_id: agentId })
+    })).json();
+    const { loadSessionRecord, saveSessionRecord, deleteSession } = await import('../src/asapi/store.js');
+    const { assistantMsgShell } = await import('../src/asapi/protocol.js');
+    const record = loadSessionRecord(created.session_id);
+    const partial = assistantMsgShell('reply-crashed');
+    partial.content.push({ id: 'pending-tool', type: 'tool_call', name: 'Bash', input: '{}', state: 'asking' });
+    record.display.push(partial);
+    saveSessionRecord(record);
+    const history = await (await realFetch(base + `/sessions/${created.session_id}/messages?agent_id=${agentId}`)).json();
+    assert.equal(history.messages.at(-1).finished_reason, 'interrupted');
+    assert.equal(history.messages.at(-1).content[0].state, 'finished');
+    assert.equal(history.is_running, false);
+    deleteSession(created.session_id);
+  });
+
+  await test('进程退出后从追加日志恢复未落盘的用户消息与回复进度', async () => {
+    const created = await (await realFetch(base + '/sessions/', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent_id: agentId })
+    })).json();
+    const { deleteSession } = await import('../src/asapi/store.js');
+    const { appendSessionEvent } = await import('../src/asapi/session-events.js');
+    const { userMsg, assistantMsgShell } = await import('../src/asapi/protocol.js');
+    const user = userMsg('从日志恢复');
+    const reply = assistantMsgShell('reply-journal-crashed');
+    reply.content.push({ id: 'journal-tool', type: 'tool_call', name: 'Bash', input: '{}', state: 'asking' });
+    appendSessionEvent(created.session_id, 'run-started', {
+      replyId: reply.id, user, internal: [{ role: 'user', content: '从日志恢复' }]
+    });
+    appendSessionEvent(created.session_id, 'reply-progress', { reply });
+    try {
+      const history = await (await realFetch(base + `/sessions/${created.session_id}/messages?agent_id=${agentId}`)).json();
+      assert.equal(history.messages[0].content[0].text, '从日志恢复');
+      assert.equal(history.messages[1].finished_reason, 'interrupted');
+      assert.equal(history.messages[1].content[0].state, 'finished');
+    } finally {
+      deleteSession(created.session_id);
+    }
+  });
+
   await test('上下文自动压缩：压缩后 display 记录仍完整（tool_call/tool_result 不丢）', async () => {
     // 1) 建会话 + 设 cwd
     const mk = await realFetch(base + '/sessions/', {
@@ -503,7 +586,7 @@ async function main() {
       body: JSON.stringify({ agent_id: agentId })
     });
     const { session_id: sid } = await mk.json();
-    const cwdDir = join(tmpdir(), `vega-asapi-compact-${sid}`);
+    const cwdDir = join(tmpdir(), `tora-asapi-compact-${sid}`);
     mkdirSync(cwdDir, { recursive: true });
     // 该用例测上下文压缩，不测权限：命令里带管道（复合命令），default 会弹确认
     await realFetch(base + `/sessions/${sid}`, {
@@ -605,7 +688,7 @@ async function main() {
   });
 
   await test('Agent 运行行为（/admin/runtime）：压缩预算 + 工具输出 + 迭代轮数', async () => {
-    // config.json 是用户真实配置（~/.vega/config.json），测试只做往返断言，
+    // config.json 是用户真实配置（~/.tora/config.json），测试只做往返断言，
     // 结束后还原原值 —— 不能假设初始值，否则会被上一次运行或用户改动影响。
     const r0 = await realFetch(base + '/admin/runtime');
     const original = await r0.json();
@@ -613,23 +696,27 @@ async function main() {
     assert.equal(typeof original.maxTokensBudget, 'number');
     assert.equal(typeof original.toolOutputLimit, 'number');
     assert.equal(typeof original.maxTurns, 'number');
+    assert.equal(original.shellSandbox, true);
+    assert.equal(original.shellNetworkAccess, false);
 
     try {
       // 合法 PATCH 往返
       const patch = await realFetch(base + '/admin/runtime', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ maxTokensBudget: 8000, toolOutputLimit: 4000, maxTurns: 20 })
+        body: JSON.stringify({ maxTokensBudget: 8000, toolOutputLimit: 4000, maxTurns: 20, shellNetworkAccess: true })
       });
       const after = await patch.json();
       assert.equal(patch.status, 200);
       assert.equal(after.maxTokensBudget, 8000);
       assert.equal(after.toolOutputLimit, 4000);
       assert.equal(after.maxTurns, 20);
+      assert.equal(after.shellNetworkAccess, true);
       // GET 落地一致
       const re = await (await realFetch(base + '/admin/runtime')).json();
       assert.equal(re.maxTokensBudget, 8000);
       assert.equal(re.toolOutputLimit, 4000);
       assert.equal(re.maxTurns, 20);
+      assert.equal(re.shellNetworkAccess, true);
 
       // 越界值被夹回合法区间（2000..200000 / 200..50000 / 1..200）
       const clamp = await realFetch(base + '/admin/runtime', {
@@ -675,9 +762,9 @@ async function main() {
     }
   });
 
-  await test('workspace 目录列表（未选工作目录时不回退 CoCode 根）', async () => {
+  await test('workspace 目录列表（未选工作目录时不回退 Tora 根）', async () => {
     // 新建一个 session 但不 PATCH cwd —— 老逻辑会回退 process.cwd()，
-    // 暴露 CoCode 包根的文件树。新逻辑在 cwd 为空时直接返回 null+空列表。
+    // 暴露 Tora 包根的文件树。新逻辑在 cwd 为空时直接返回 null+空列表。
     const mk = await realFetch(base + '/sessions/', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ agent_id: agentId })
@@ -685,10 +772,10 @@ async function main() {
     const { session_id: noCwdSid } = await mk.json();
 
     // 1) 工作目录为空时：status 与 directories 都必须诚实返回 null，
-    //    而不是回退 process.cwd()（那会把 CoCode 包根的文件树暴露成默认工作区）
+    //    而不是回退 process.cwd()（那会把 Tora 包根的文件树暴露成默认工作区）
     const r3a = await realFetch(base + `/workspace/status?agent_id=x&session_id=${noCwdSid}`);
     const stA = await r3a.json();
-    assert.equal(stA.workdir, null, '未选工作目录时不应回退 CoCode 包根');
+    assert.equal(stA.workdir, null, '未选工作目录时不应回退 Tora 包根');
     assert.equal(stA.cwd, null);
     assert.equal(stA.git, null);
 
@@ -699,11 +786,14 @@ async function main() {
     assert.deepEqual(d.entries, []);
     assert.equal(d.needsCwd, true);
 
-    // 2) PATCH 一个临时 cwd 后，列表不再"空"也不暴露 CoCode 根，而是落回
+    // 2) PATCH 一个临时 cwd 后，列表不再"空"也不暴露 Tora 根，而是落回
     //    用户选的目录（这里用 tmp 内置子目录的绝对路径）。
-    const tmpDir = join(tmpdir(), `vega-asapi-ws-${Date.now()}`);
+    const tmpDir = join(tmpdir(), `tora-asapi-ws-${Date.now()}`);
     mkdirSync(tmpDir, { recursive: true });
     writeFileSync(join(tmpDir, 'in-workspace.txt'), 'hi');
+    const beforeSession = await (await realFetch(base + `/workspace/status?cwd=${encodeURIComponent(tmpDir)}`)).json();
+    assert.equal(realpathAllowMissing(beforeSession.cwd), realpathAllowMissing(tmpDir), '新任务选定 cwd 后应能在建会话前显示状态');
+    assert.equal(beforeSession.git?.is_repo, false);
     await realFetch(base + `/sessions/${noCwdSid}`, {
       method: 'PATCH', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ cwd: tmpDir })
@@ -712,7 +802,7 @@ async function main() {
     const d2 = await r2.json();
     assert.equal(d2.path, tmpDir);
     assert.ok(d2.entries.some((e) => e.name === 'in-workspace.txt'),
-      '应能看到刚写入的文件，证明工作目录就是 session.cwd，不是 CoCode 根');
+      '应能看到刚写入的文件，证明工作目录就是 session.cwd，不是 Tora 根');
 
     // status 里的路径是 realpath 归一化过的（macOS 上 /var → /private/var），
     // 所以比对前也要归一化，否则会被符号链接差异误伤
@@ -1617,7 +1707,7 @@ async function main() {
   upstreamCalls.length = 0;
 
   // ─────────────────────────────────────────────────────────────
-  // CoCode 新增：权限 HITL / 允许清单 / 检查点 / 会话检索 / git 状态
+  // Tora 新增：权限 HITL / 允许清单 / 检查点 / 会话检索 / git 状态
   // ─────────────────────────────────────────────────────────────
   console.log('--- 权限 HITL（真 ASK 流程）---');
 
@@ -1665,7 +1755,7 @@ async function main() {
       body: JSON.stringify({ agent_id: agentId })
     });
     const { session_id: sid } = await mk.json();
-    const hitlDir = join(tmpdir(), `vega-asapi-hitl-${sid}`);
+    const hitlDir = join(tmpdir(), `tora-asapi-hitl-${sid}`);
     mkdirSync(hitlDir, { recursive: true });
     await realFetch(base + `/sessions/${sid}`, {
       method: 'PATCH', headers: { 'content-type': 'application/json' },
@@ -1752,7 +1842,7 @@ async function main() {
       body: JSON.stringify({ agent_id: agentId })
     });
     const { session_id: sid } = await mk.json();
-    const dir = join(tmpdir(), `vega-asapi-hitl-deny-${sid}`);
+    const dir = join(tmpdir(), `tora-asapi-hitl-deny-${sid}`);
     mkdirSync(dir, { recursive: true });
     await realFetch(base + `/sessions/${sid}`, {
       method: 'PATCH', headers: { 'content-type': 'application/json' },
@@ -1849,7 +1939,9 @@ async function main() {
         return sse([{ tool_calls: [{ index: 0, id: 'lt1', function: { name: 'TeamCreate', arguments: JSON.stringify({ name: '测试小队' }) } }] }]);
       }
       if (leaderRound === 2) {
-        return sse([{ tool_calls: [{ index: 0, id: 'lt2', function: { name: 'AgentCreate', arguments: JSON.stringify({ role: '研究员', goal: '执行命令', agentCreatePermissions: 'accept_edits' }) } }] }]);
+        // 这里专测共享目录下的 HITL；生产默认 auto 会给可写 worker 建 worktree，
+        // 因而测试必须显式声明 shared，不能依赖隐式不隔离的旧行为。
+        return sse([{ tool_calls: [{ index: 0, id: 'lt2', function: { name: 'AgentCreate', arguments: JSON.stringify({ role: '研究员', goal: '执行命令', agentCreatePermissions: 'accept_edits', isolation: 'shared' }) } }] }]);
       }
       if (leaderRound === 3) {
         const src = msgs.find((m) => m.role === 'tool' && typeof m.content === 'string' && m.content.includes('agent_id:'));
@@ -1867,7 +1959,7 @@ async function main() {
       body: JSON.stringify({ agent_id: agentId })
     });
     const { session_id: sid } = await mk.json();
-    const dir = join(tmpdir(), `vega-asapi-${tag}-${sid}`);
+    const dir = join(tmpdir(), `tora-asapi-${tag}-${sid}`);
     mkdirSync(dir, { recursive: true });
     // 队长 bypass：team 工具全部直通；worker 权限由 AgentCreate 请求决定
     await realFetch(base + `/sessions/${sid}`, {
@@ -2040,7 +2132,7 @@ async function main() {
       body: JSON.stringify({ agent_id: agentId })
     });
     const { session_id: sid } = await mk.json();
-    const dir = join(tmpdir(), `vega-asapi-ckpt-${sid}`);
+    const dir = join(tmpdir(), `tora-asapi-ckpt-${sid}`);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'keep.txt'), 'v1');
     await realFetch(base + `/sessions/${sid}`, {
@@ -2084,7 +2176,7 @@ async function main() {
       body: JSON.stringify({ agent_id: agentId })
     });
     const { session_id: sid } = await mk.json();
-    const dir = join(tmpdir(), `vega-asapi-search-${sid}`);
+    const dir = join(tmpdir(), `tora-asapi-search-${sid}`);
     mkdirSync(dir, { recursive: true });
     await realFetch(base + `/sessions/${sid}`, {
       method: 'PATCH', headers: { 'content-type': 'application/json' },
@@ -2116,6 +2208,27 @@ async function main() {
       const forked = await (await realFetch(base + `/sessions/${fk.session_id}/messages?agent_id=${agentId}`)).json();
       assert.ok(forked.messages.length >= 1, '分支应继承历史');
 
+      await realFetch(base + '/chat/', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ agent_id: agentId, session_id: sid, input: { content: [{ type: 'text', text: '第二轮不同的问题' }] } })
+      });
+      for (let i = 0; i < 60; i++) {
+        const h = await (await realFetch(base + `/sessions/${sid}/messages?agent_id=${agentId}`)).json();
+        if (h.messages.length >= 4 && !h.is_running) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      const partialResponse = await realFetch(base + `/sessions/${sid}/fork`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ upto: 2 })
+      });
+      assert.equal(partialResponse.status, 200, '已完成轮次应有可用的精确快照');
+      const partial = await partialResponse.json();
+      const { loadSessionRecord } = await import('../src/asapi/store.js');
+      const branch = loadSessionRecord(partial.session_id);
+      assert.equal(branch.display.length, 2);
+      assert.ok(branch.internal.some((message) => String(message.content).includes('独角兽搜索用例')));
+      assert.ok(branch.internal.every((message) => !String(message.content).includes('第二轮不同的问题')),
+        '相同的助手回复文本不能把第二轮上下文带入第一轮分支');
+
       const md = await (await realFetch(base + `/sessions/${sid}/export?format=md`)).json();
       assert.equal(md.format, 'md');
       assert.ok(md.body.includes('独角兽'), '导出内容应含会话正文');
@@ -2134,13 +2247,18 @@ async function main() {
       body: JSON.stringify({ agent_id: agentId })
     });
     const { session_id: sid } = await mk.json();
-    const dir = join(tmpdir(), `vega-asapi-git-${sid}`);
+    const dir = join(tmpdir(), `tora-asapi-git-${sid}`);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'a.txt'), 'hello\n');
     await realFetch(base + `/sessions/${sid}`, {
       method: 'PATCH', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ cwd: dir, permission_mode: 'bypass' })
     });
+
+    const noRepo = await (await realFetch(base + `/workspace/diff?session_id=${sid}`)).json();
+    assert.equal(noRepo.error_code, 'not_git_repository', '非 Git 文件夹应返回明确的空状态');
+    assert.equal(noRepo.diff, '');
+    assert.ok(!/usage: git diff/i.test(noRepo.error || ''), '不能把 Git 帮助输出展示给用户');
 
     const init = await (await realFetch(base + '/admin/git-init', {
       method: 'POST', headers: { 'content-type': 'application/json' },
@@ -2163,7 +2281,7 @@ async function main() {
   });
 
   await test('终端：create → write 回显 → SSE 流 + 重连回放 → kill → 已退出 404', async () => {
-    const dir = join(tmpdir(), `vega-asapi-term-${Date.now()}`);
+    const dir = join(tmpdir(), `tora-asapi-term-${Date.now()}`);
     mkdirSync(dir, { recursive: true });
     const cr = await (await realFetch(base + '/terminal/create', {
       method: 'POST', headers: { 'content-type': 'application/json' },
@@ -2203,10 +2321,10 @@ async function main() {
 
     await realFetch(base + `/terminal/${cr.id}/write`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ data: 'echo hi-terminal-$((40+2))\n' })
+      body: JSON.stringify({ data: 'echo hi-terminal-$((40+2))\r' })
     });
     assert.ok(await waitFor(() => events.some((e) => e.type === 'data' && e.data.includes('hi-terminal-42')), 8000),
-      'SSE 应收到 echo 回显');
+      'xterm 回车 CR 应触发执行，SSE 收到 echo 输出');
 
     // 面板重开回放：新连接应先收到 replay 帧（历史输出）
     const ac2 = new AbortController();
@@ -2249,11 +2367,11 @@ async function main() {
       body: JSON.stringify({ agent_id: agentId })
     });
     const { session_id: sid } = await mk.json();
-    const dir = join(tmpdir(), `vega-asapi-cmd-${sid}`);
-    mkdirSync(join(dir, '.cocode', 'commands'), { recursive: true });
-    mkdirSync(join(dir, '.cocode', 'tools'), { recursive: true });
-    writeFileSync(join(dir, '.cocode', 'commands', 'review.md'), '---\ndescription: 审查改动\n---\n请审查这些改动：$ARGUMENTS');
-    writeFileSync(join(dir, '.cocode', 'tools', 'hello.js'), 'export default { name: "HelloTool", description: "示例", parameters: { type: "object", properties: {} }, async execute() { return "hi"; } };');
+    const dir = join(tmpdir(), `tora-asapi-cmd-${sid}`);
+    mkdirSync(join(dir, '.tora', 'commands'), { recursive: true });
+    mkdirSync(join(dir, '.tora', 'tools'), { recursive: true });
+    writeFileSync(join(dir, '.tora', 'commands', 'review.md'), '---\ndescription: 审查改动\n---\n请审查这些改动：$ARGUMENTS');
+    writeFileSync(join(dir, '.tora', 'tools', 'hello.js'), 'export default { name: "HelloTool", description: "示例", parameters: { type: "object", properties: {} }, async execute() { return "hi"; } };');
     await realFetch(base + `/sessions/${sid}`, {
       method: 'PATCH', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ cwd: dir })
@@ -2262,8 +2380,15 @@ async function main() {
     const cmds = await (await realFetch(base + `/commands?session_id=${sid}`)).json();
     assert.ok(cmds.some((c) => c.name === 'review' && c.description === '审查改动'), '项目级命令应被发现');
 
-    const tools = await (await realFetch(base + `/tools/extra?session_id=${sid}`)).json();
-    assert.ok(tools.some((t) => t.name === 'HelloTool'), '项目级额外工具应被加载（extraTools 不再是空转）');
+    const untrusted = await (await realFetch(base + `/tools/extra?session_id=${sid}`)).json();
+    assert.ok(!untrusted.some((t) => t.name === 'HelloTool'), '未信任的项目工具不得导入执行');
+    const { loadConfig, saveConfig } = await import('../src/config.js');
+    const previousTrust = loadConfig().trustProjectToolsFor;
+    try {
+      saveConfig({ trustProjectToolsFor: [dir] });
+      const tools = await (await realFetch(base + `/tools/extra?session_id=${sid}`)).json();
+      assert.ok(tools.some((t) => t.name === 'HelloTool'), '显式信任后项目工具应可加载');
+    } finally { saveConfig({ trustProjectToolsFor: previousTrust }); }
 
     // 本地模型探测：本地没起服务时应返回空数组而不是 5xx
     const lm = await realFetch(base + '/admin/local-models');
@@ -2273,9 +2398,9 @@ async function main() {
   });
 
 
-  // ---------- 代码索引 / LSP / 钩子 / 运行记录（HTTP 层）----------
+  // ---------- 代码索引 / LSP / 钩子（HTTP 层）----------
   await test('索引端点：能重建索引并回报规模', async () => {
-    const dir = join(tmpdir(), `cocode-idx-http-${Date.now()}`);
+    const dir = join(tmpdir(), `tora-idx-http-${Date.now()}`);
     mkdirSync(join(dir, 'src'), { recursive: true });
     writeFileSync(join(dir, 'src', 'a.js'), 'export function indexedThing() {}\nexport const other = 1;\n');
     const { session_id } = await (await realFetch(base + '/sessions/', {
@@ -2317,9 +2442,9 @@ async function main() {
   });
 
   await test('钩子：/hooks 报告生效清单，/hooks/trust 写入信任列表', async () => {
-    const dir = join(tmpdir(), `cocode-hooks-http-${Date.now()}`);
-    mkdirSync(join(dir, '.cocode'), { recursive: true });
-    writeFileSync(join(dir, '.cocode', 'hooks.json'), JSON.stringify({
+    const dir = join(tmpdir(), `tora-hooks-http-${Date.now()}`);
+    mkdirSync(join(dir, '.tora'), { recursive: true });
+    writeFileSync(join(dir, '.tora', 'hooks.json'), JSON.stringify({
       PreToolUse: [{ matcher: 'Bash', command: 'echo hi' }]
     }));
     const { session_id } = await (await realFetch(base + '/sessions/', {
@@ -2359,76 +2484,33 @@ async function main() {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  await test('运行记录：聊天后能列出 trace、拿到详情与 markdown 时间线', async () => {
-    const dir = join(tmpdir(), `cocode-trace-http-${Date.now()}`);
-    mkdirSync(dir, { recursive: true });
-    const { session_id: sid } = await (await realFetch(base + '/sessions/', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ agent_id: agentId })
-    })).json();
-    await realFetch(base + `/sessions/${sid}`, {
-      method: 'PATCH', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ cwd: dir, permission_mode: 'bypass' })
-    });
-    // 上游必须打桩，否则这轮会真的去连配置里的 baseURL（本地测试环境没有 key）
-    const prevFetch = globalThis.fetch;
-    globalThis.fetch = async (_u, init) => {
-      if (isTitleCall(init)) return sse([{ content: '' }]); // 取名调用旁路
-      return sse([{ content: '好，我来写' }]);
-    };
-    const sub = await listen(sid);
-    try {
-      await realFetch(base + '/chat/', {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ agent_id: agentId, session_id: sid, input: { content: [{ type: 'text', text: '写个文件' }] } })
-      });
-      const ended = await sub.waitFor((ev) => ev.some((e) => e.type === 'REPLY_END'), 6000);
-      assert.ok(ended, '本轮应正常结束（收到 REPLY_END），否则 trace 无从产生');
-    } finally {
-      sub.stop();
-      globalThis.fetch = prevFetch;
-    }
-
-    const list = await (await realFetch(base + `/traces?session_id=${sid}`)).json();
-    assert.ok(list.traces.length >= 1, '应有运行记录: ' + JSON.stringify(list.traces));
-    const t = list.traces[0];
-    assert.equal(t.reason, 'completed');
-
-    const detail = await (await realFetch(base + `/traces/${encodeURIComponent(t.id)}`)).json();
-    assert.equal(detail.id, t.id);
-    assert.ok(detail.turns.length >= 1, '应至少一轮响应');
-    assert.ok(detail.start?.meta?.model, '应记录用了哪个模型');
-
-    const md = await (await realFetch(base + `/traces/${encodeURIComponent(t.id)}/markdown`)).json();
-    assert.match(md.markdown, /# Trace /);
-    assert.match(md.markdown, /时间线/);
-
-    const ev = await (await realFetch(base + `/traces/${encodeURIComponent(t.id)}/events`)).json();
-    assert.ok(Array.isArray(ev.lines) && ev.lines.length > 0, '回放需要原始事件流');
-
-    const missing = await realFetch(base + '/traces/no-such-session/no-such-run');
-    assert.equal(missing.status, 404);
-    rmSync(dir, { recursive: true, force: true });
-  });
-
-  await test('/admin/runtime 覆盖新开关（钩子/追踪/变更感知）', async () => {
+  await test('/admin/runtime 覆盖新开关（钩子/变更感知）', async () => {
     const r = await realFetch(base + '/admin/runtime', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ traceEnabled: false, hooksEnabled: false, changesAware: false, changesLimit: 5 })
+      body: JSON.stringify({ hooksEnabled: false, changesAware: false, changesLimit: 5 })
     });
     assert.equal(r.status, 200);
     const body = await r.json();
-    assert.equal(body.traceEnabled, false);
     assert.equal(body.hooksEnabled, false);
     assert.equal(body.changesAware, false);
     assert.equal(body.changesLimit, 5);
 
     const back = await (await realFetch(base + '/admin/runtime', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ traceEnabled: true, hooksEnabled: true, changesAware: true, changesLimit: 12 })
+      body: JSON.stringify({ hooksEnabled: true, changesAware: true, changesLimit: 12 })
     })).json();
-    assert.equal(back.traceEnabled, true);
+    assert.equal(back.hooksEnabled, true);
     assert.equal(back.changesLimit, 12);
+  });
+
+  await test('已移除功能的 HTTP 入口不再可用', async () => {
+    for (const path of ['/traces', '/workspace/impact?session_id=removed', '/sessions/removed/deliveries']) {
+      const response = await realFetch(base + path);
+      assert.equal(response.status, 404, `${path} 不应继续开放`);
+    }
+    const runtime = await (await realFetch(base + '/admin/runtime')).json();
+    assert.equal('traceEnabled' in runtime, false);
+    assert.equal('traceFullBody' in runtime, false);
   });
 
   await test('HITL 顺序：TOOL_CALL_START 必须先于 REQUIRE_USER_CONFIRM（否则卡片不弹、工具调用空转）', async () => {
@@ -2437,7 +2519,7 @@ async function main() {
       body: JSON.stringify({ agent_id: agentId })
     });
     const { session_id: sid } = await mk.json();
-    const dir = join(tmpdir(), `vega-asapi-order-${Date.now()}`);
+    const dir = join(tmpdir(), `tora-asapi-order-${Date.now()}`);
     mkdirSync(dir, { recursive: true });
     await realFetch(base + `/sessions/${sid}`, {
       method: 'PATCH', headers: { 'content-type': 'application/json' },
@@ -2534,7 +2616,7 @@ async function main() {
       body: JSON.stringify({ agent_id: agentId })
     });
     const { session_id: sid } = await mk.json();
-    const dir = join(tmpdir(), `vega-asapi-git2-${sid}`);
+    const dir = join(tmpdir(), `tora-asapi-git2-${sid}`);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'f.txt'), '1\n');
     await realFetch(base + `/sessions/${sid}`, {
@@ -2554,6 +2636,7 @@ async function main() {
     // 1) 分支列表
     let br = await (await realFetch(base + `/git/branches?session_id=${sid}`)).json();
     assert.ok(br.branches.some((b) => b.name && b.current), '应有当前分支');
+    const initialBranch = br.branches.find(b => b.current).name;
 
     // 2) 建分支 + 切换 + 切回 + 删除
     await realFetch(base + '/git/branches', {
@@ -2568,15 +2651,16 @@ async function main() {
     })).json();
     assert.equal(sw.status, 'ok');
     assert.equal(sw.git.branch, 'feat-x');
-    await realFetch(base + '/git/branches/main/switch', {
+    const switchedBack = await realFetch(base + '/git/branches/' + encodeURIComponent(initialBranch) + '/switch', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ session_id: sid })
     });
+    assert.equal(switchedBack.status, 200, '切回仓库实际默认分支应成功');
     const del = await realFetch(base + '/git/branches/feat-x?session_id=' + sid, { method: 'DELETE' });
     assert.equal(del.status, 200, '删除分支应 200');
 
     // 3) 工作树：建 + 列 + 删
-    const wtPath = join(dir, '..', `cocode-wt-${sid}`);
+    const wtPath = join(dir, '..', `tora-wt-${sid}`);
     rmSync(wtPath, { recursive: true, force: true });
     const cwt = await realFetch(base + '/git/worktrees', {
       method: 'POST', headers: { 'content-type': 'application/json' },
@@ -2606,6 +2690,175 @@ async function main() {
     assert.equal(cm.status, 'ok');
     const lg = await (await realFetch(base + `/git/log?session_id=${sid}&limit=5`)).json();
     assert.ok(lg.commits.some((c) => c.subject === 'add g'), '日志应有 add g');
+  });
+
+  await test('Task 工具经真实聊天链路落盘并广播状态，独立进程可恢复', async () => {
+    const { listAgents, loadSessionRecord, saveSessionRecord, deleteSession } = await import('../src/asapi/store.js');
+    const { subscribe: subscribeRunEvents } = await import('../src/asapi/bridge.js');
+    const { CONFIG_PATH, saveConfig } = await import('../src/config.js');
+    const { spawnSync } = await import('node:child_process');
+    const configBefore = existsSync(CONFIG_PATH) ? readFileSync(CONFIG_PATH) : null;
+    const previousFetch = globalThis.fetch;
+    const owner = listAgents().find(agent => agent.builtin === 'covey').id;
+    const agentsBefore = readFileSync(join(ASAPI_DIR, 'agents.json'), 'utf8');
+    let sid, unsubscribe = () => {}, calls = 0;
+    const states = [];
+    try {
+      saveConfig({ provider: 'openai_compatible', baseURL: 'https://harness-api.invalid/v1', apiKey: 'fixture', thinking: false, hooksEnabled: false, injectProjectContext: false, forceReact: false, maxTokensBudget: 24000 });
+      const created = await (await realFetch(base + '/sessions/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent_id: owner, application_mode: 'tocode', permission_mode: 'accept_edits', chat_model_config: { type: 'openai_compatible', credential_id: '', model: 'harness-task-integration', parameters: { thinking: false } } }) })).json();
+      sid = created.session_id;
+      const record = loadSessionRecord(sid);record.config.naming = { auto: false };saveSessionRecord(record);
+      unsubscribe = subscribeRunEvents(sid, frame => {
+        const event = frame.event ?? frame;
+        if (event.name === 'state_updated' && event.value?.tasks_context) states.push(structuredClone(event.value.tasks_context));
+      });
+      const actions = [ ['TaskCreate', { subject: '验证任务持久化' }], ['TaskUpdate', { taskId: 'T1', state: 'in_progress' }], ['TaskList', {}], ['TaskUpdate', { taskId: 'T1', state: 'completed' }] ];
+      globalThis.fetch = async (_url, init) => {
+        if (isTitleCall(init)) return sse([{ content: '' }]);
+        const body = JSON.parse(init.body);calls++;
+        assert.ok(body.tools.some(tool => tool.function.name === 'TaskCreate'));
+        if (calls <= actions.length) {
+          const [name, args] = actions[calls - 1];
+          return sse([{ tool_calls: [{ index: 0, id: `task-${calls}`, function: { name, arguments: JSON.stringify(args) } }] }]);
+        }
+        return sse([{ content: '计划中的任务已完成。' }]);
+      };
+      const response = await realFetch(base + '/chat/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent_id: owner, session_id: sid, input: { id: 'task-user', role: 'user', name: 'user', content: [{ type: 'text', id: 'task-text', text: '验证 Harness 任务状态', created_at: new Date().toISOString() }], metadata: {}, created_at: new Date().toISOString(), finished_at: new Date().toISOString() } }) });
+      assert.equal(response.status, 200);
+      assert.ok(await waitFor(() => loadSessionRecord(sid)?.display?.at(-1)?.finished_reason === 'completed'));
+      const saved = loadSessionRecord(sid);
+      assert.equal(saved.config.cwd, null);
+      assert.equal(saved.state.permission_mode, 'accept_edits');
+      assert.equal(saved.state.tasks_context.tasks[0].state, 'completed');
+      assert.deepEqual(states.map(state => state.tasks[0].state), ['pending', 'in_progress', 'completed']);
+      assert.equal(calls, 5);
+      const fresh = spawnSync(process.execPath, ['--input-type=module', '-e', `const {loadSessionRecord}=await import(${JSON.stringify(new URL('../src/asapi/store.js', import.meta.url).href)});process.stdout.write(JSON.stringify(loadSessionRecord(${JSON.stringify(sid)}).state.tasks_context));`], { encoding: 'utf8', env: { ...process.env, TORA_HOME: TEST_HOME } });
+      assert.equal(fresh.status, 0, fresh.stderr);
+      assert.deepEqual(JSON.parse(fresh.stdout), saved.state.tasks_context);
+      assert.equal(readFileSync(join(ASAPI_DIR, 'agents.json'), 'utf8'), agentsBefore);
+    } finally {
+      unsubscribe();globalThis.fetch = previousFetch;
+      if (configBefore) writeFileSync(CONFIG_PATH, configBefore);else rmSync(CONFIG_PATH, { force: true });
+      if (sid) deleteSession(sid);
+    }
+  });
+
+  await test('Task 持久化失败不发布成功事件，也不由结束快照偷偷提交', async () => {
+    const { listAgents, loadSessionRecord, saveSessionRecord, deleteSession } = await import('../src/asapi/store.js');
+    const { subscribe: subscribeRunEvents } = await import('../src/asapi/bridge.js');
+    const { CONFIG_PATH, saveConfig } = await import('../src/config.js');
+    const fs = (await import('node:fs')).default;
+    const { syncBuiltinESMExports } = await import('node:module');
+    const configBefore = existsSync(CONFIG_PATH) ? readFileSync(CONFIG_PATH) : null;
+    const previousFetch = globalThis.fetch, rename = fs.renameSync;
+    const owner = listAgents().find(agent => agent.builtin === 'covey').id;
+    let sid, unsubscribe = () => {}, injected = false, calls = 0;
+    const updates = [];
+    try {
+      saveConfig({ provider: 'openai_compatible', baseURL: 'https://harness-api.invalid/v1', apiKey: 'fixture', thinking: false, hooksEnabled: false, injectProjectContext: false, forceReact: false });
+      sid = (await (await realFetch(base + '/sessions/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent_id: owner, permission_mode: 'accept_edits', chat_model_config: { type: 'openai_compatible', credential_id: '', model: 'harness-storage-failure', parameters: { thinking: false } } }) })).json()).session_id;
+      const record = loadSessionRecord(sid);record.config.naming = { auto: false };saveSessionRecord(record);
+      unsubscribe = subscribeRunEvents(sid, frame => { const event = frame.event ?? frame;if (event.name === 'state_updated' && event.value?.tasks_context) updates.push(event.value); });
+      fs.renameSync = (from, to) => {
+        if (!injected && String(to) === join(ASAPI_DIR, 'sessions', `${sid}.json`) && JSON.parse(readFileSync(from, 'utf8')).state?.tasks_context?.tasks?.length) {
+          injected = true;throw Object.assign(Error('fixture task persistence failure'), { code: 'ENOSPC' });
+        }
+        return rename(from, to);
+      };
+      syncBuiltinESMExports();
+      globalThis.fetch = async (_url, init) => {
+        if (isTitleCall(init)) return sse([{ content: '' }]);
+        calls++;
+        return calls === 1 ? sse([{ tool_calls: [{ index: 0, id: 'failed-create', function: { name: 'TaskCreate', arguments: '{"subject":"不应提交"}' } }] }]) : sse([{ content: '状态保存失败，任务没有创建。' }]);
+      };
+      const response = await realFetch(base + '/chat/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent_id: owner, session_id: sid, input: { id: 'storage-user', role: 'user', name: 'user', content: [{ type: 'text', id: 'storage-text', text: '验证写入失败', created_at: new Date().toISOString() }], metadata: {}, created_at: new Date().toISOString(), finished_at: new Date().toISOString() } }) });
+      assert.equal(response.status, 200);
+      assert.ok(await waitFor(() => loadSessionRecord(sid)?.display?.at(-1)?.finished_reason === 'completed'));
+      assert.equal(injected, true);
+      assert.equal(loadSessionRecord(sid).state.tasks_context?.tasks?.length ?? 0, 0);
+      assert.equal(updates.length, 0);assert.equal(calls, 2);
+      const results = loadSessionRecord(sid).display.at(-1).content.filter(block => block.type === 'tool_result');
+      assert.equal(results[0].state, 'error');
+    } finally {
+      fs.renameSync = rename;syncBuiltinESMExports();unsubscribe();globalThis.fetch = previousFetch;
+      if (configBefore) writeFileSync(CONFIG_PATH, configBefore);else rmSync(CONFIG_PATH, { force: true });
+      if (sid) deleteSession(sid);
+    }
+  });
+
+  await test('Stop 拒绝完成在聊天事件和历史中保持 blocked，并且不重复请求模型', async () => {
+    const { listAgents, loadSessionRecord, saveSessionRecord, deleteSession } = await import('../src/asapi/store.js');
+    const { subscribe: subscribeRunEvents } = await import('../src/asapi/bridge.js');
+    const { CONFIG_PATH, saveConfig } = await import('../src/config.js');
+    const configBefore = existsSync(CONFIG_PATH) ? readFileSync(CONFIG_PATH) : null;
+    const hookPath = join(TEST_HOME, 'hooks.json'), hooksBefore = existsSync(hookPath) ? readFileSync(hookPath) : null;
+    const previousFetch = globalThis.fetch;
+    const owner = listAgents().find(agent => agent.builtin === 'covey').id;
+    let sid, unsubscribe = () => {}, calls = 0;
+    const reasons = [];
+    try {
+      const code = 'process.stdout.write(JSON.stringify({decision:"deny",reason:"API Stop verification veto"}))';
+      writeFileSync(hookPath, JSON.stringify({ Stop: [{ command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(code)}` }] }));
+      saveConfig({ provider: 'openai_compatible', baseURL: 'https://harness-api.invalid/v1', apiKey: 'fixture', thinking: false, hooksEnabled: true, injectProjectContext: false, forceReact: false });
+      sid = (await (await realFetch(base + '/sessions/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent_id: owner, chat_model_config: { type: 'openai_compatible', credential_id: '', model: 'harness-stop-denial', parameters: { thinking: false } } }) })).json()).session_id;
+      const record = loadSessionRecord(sid);record.config.naming = { auto: false };saveSessionRecord(record);
+      unsubscribe = subscribeRunEvents(sid, frame => { const event = frame.event ?? frame;if (event.name === 'harness_run_finished') reasons.push(event.value.reason); });
+      globalThis.fetch = async (_url, init) => { if (isTitleCall(init)) return sse([{ content: '' }]);calls++;return sse([{ content: '模型尝试声明已完成。' }]); };
+      const response = await realFetch(base + '/chat/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent_id: owner, session_id: sid, input: { id: 'stop-user', role: 'user', name: 'user', content: [{ type: 'text', id: 'stop-text', text: '验证结束校验', created_at: new Date().toISOString() }], metadata: {}, created_at: new Date().toISOString(), finished_at: new Date().toISOString() } }) });
+      assert.equal(response.status, 200);
+      assert.ok(await waitFor(() => loadSessionRecord(sid)?.display?.at(-1)?.finished_reason === 'error'));
+      const reply = loadSessionRecord(sid).display.at(-1);
+      assert.equal(reply.error.type, 'blocked');assert.match(reply.error.message, /API Stop verification veto/);
+      assert.deepEqual(reasons, ['blocked']);assert.equal(calls, 1);
+    } finally {
+      unsubscribe();globalThis.fetch = previousFetch;
+      if (hooksBefore) writeFileSync(hookPath, hooksBefore);else rmSync(hookPath, { force: true });
+      if (configBefore) writeFileSync(CONFIG_PATH, configBefore);else rmSync(CONFIG_PATH, { force: true });
+      if (sid) deleteSession(sid);
+    }
+  });
+
+  await test('UserPromptSubmit 拒绝在 SSE 和历史中保留 blocked 错误，而非 completed', async () => {
+    const { loadSessionRecord, saveSessionRecord, deleteSession } = await import('../src/asapi/store.js');
+    const { readSessionEvents } = await import('../src/asapi/session-events.js');
+    const { loadConfig, saveConfig } = await import('../src/config.js');
+    const previousHooksEnabled = loadConfig().hooksEnabled;
+    const hookScript = join(TEST_HOME, 'deny-prompt.cjs');
+    const hookPath = join(TEST_HOME, 'hooks.json');
+    const created = await (await realFetch(base + '/sessions/', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ agent_id: agentId })
+    })).json();
+    const sid = created.session_id;
+    const record = loadSessionRecord(sid);
+    record.config.naming = { auto: false };
+    saveSessionRecord(record);
+    writeFileSync(hookScript, 'process.stdout.write(JSON.stringify({ decision: "deny", reason: "测试规则阻止" }));');
+    writeFileSync(hookPath, JSON.stringify({ UserPromptSubmit: [{ command: `"${process.execPath}" "${hookScript}"` }] }));
+    saveConfig({ hooksEnabled: true });
+    try {
+      const response = await realFetch(base + '/chat/', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ agent_id: agentId, session_id: sid,
+          input: { id: 'blocked-user', name: 'user', role: 'user',
+            content: [{ type: 'text', id: 'blocked-text', text: '请执行', created_at: new Date().toISOString() }],
+            metadata: {}, created_at: new Date().toISOString(), finished_at: new Date().toISOString() }
+        })
+      });
+      assert.equal(response.status, 200);
+      assert.ok(await waitFor(() => loadSessionRecord(sid)?.display?.at(-1)?.finished_reason === 'error'));
+      const history = await (await realFetch(base + `/sessions/${sid}/messages?agent_id=${agentId}`)).json();
+      const reply = history.messages.at(-1);
+      assert.equal(reply.finished_reason, 'error');
+      assert.equal(reply.error?.type, 'blocked');
+      assert.match(reply.error?.message, /测试规则阻止/);
+      assert.equal(readSessionEvents(sid).events.at(-1)?.type, 'reply-finished');
+    } finally {
+      saveConfig({ hooksEnabled: previousHooksEnabled });
+      rmSync(hookPath, { force: true });
+      rmSync(hookScript, { force: true });
+      deleteSession(sid);
+    }
   });
 
   srv.close();

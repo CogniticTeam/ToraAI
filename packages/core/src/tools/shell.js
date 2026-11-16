@@ -4,7 +4,7 @@
 // `source venv/bin/activate` 一律不保留，跨多步的构建流程根本走不通。
 //
 // 实现：长驻一条 `$SHELL -i`（加载用户 rc，所以 PATH/nvm/conda 都在），
-// 每次执行把命令写进 stdin，再写一行哨兵 `printf '__VEGA_DONE_<nonce>__%s|%s\n' "$?" "$PWD"`。
+// 每次执行把命令写进 stdin，再写一行哨兵 `printf '__TORA_DONE_<nonce>__%s|%s\n' "$?" "$PWD"`。
 // 读到哨兵行即认为本次命令结束，同时拿到退出码与命令后的 $PWD
 // （所以 `cd` 会真实影响后续所有工具的工作目录）。
 //
@@ -12,7 +12,10 @@
 // 保证 Bash 工具在任何环境下都可用。
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { win32 } from 'node:path';
 import { buildChildEnv } from '../security.js';
+import { prepareShellSandbox, shellSandboxKey } from './shell-sandbox.js';
 
 const DEFAULT_TIMEOUT = 120000;
 const MAX_BUFFER = 200000; // 单次命令的缓冲上限（与旧实现保持一致）
@@ -20,18 +23,39 @@ const MAX_BUFFER = 200000; // 单次命令的缓冲上限（与旧实现保持�
 /** 常驻 shell 实例（按 cwd 维度复用） */
 const shells = new Map();
 
-function shellPath() {
-  return process.env.SHELL || (process.platform === 'win32' ? 'cmd.exe' : '/bin/zsh');
+export function shellPath(platform = process.platform, env = process.env, exists = existsSync) {
+  if (platform !== 'win32') return env.SHELL || (platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
+  // Bash 的持久会话协议不能发给 cmd.exe。Windows 使用 Git for Windows 的
+  // Bash；找不到时明确报错，原生 cmd 仍可在内置终端使用。
+  const candidates = [env.SHELL, ...[env.ProgramW6432, env.ProgramFiles, env['ProgramFiles(x86)'], 'C:\\Program Files'].filter(Boolean).map(root => win32.join(root, 'Git', 'bin', 'bash.exe')),
+    env.LOCALAPPDATA && win32.join(env.LOCALAPPDATA, 'Programs', 'Git', 'bin', 'bash.exe')];
+  const executable = candidates.find(path => path && /[\\/]bash\.exe$/i.test(path) && exists(path));
+  if (!executable) throw new Error('Windows 的 Bash 工具需要 Git for Windows（包含 Bash）；请安装 Git，或通过 SHELL 配置 bash.exe 的完整路径。内置终端仍可运行 cmd.exe。');
+  return executable;
 }
 
-function spawnOptions(cwd) {
+export function normalizeShellCwd(cwd, platform = process.platform) {
+  if (platform === 'win32' && /^\/[a-z](?:\/|$)/i.test(cwd)) return win32.normalize(`${cwd[1].toUpperCase()}:/${cwd.slice(3)}`);
+  return cwd;
+}
+
+export function shellCwdExpression(platform, executable, exists = existsSync) {
+  if (platform !== 'win32') return '$PWD';
+  const directory = win32.dirname(executable);
+  const converter = [win32.join(directory, 'cygpath.exe'), win32.join(directory, '..', 'usr', 'bin', 'cygpath.exe')].find(exists);
+  if (!converter) throw new Error('Git for Windows 缺少 cygpath.exe，无法安全识别 Bash 工作目录');
+  // /tmp 和 /usr 等 MSYS 挂载点不能仅靠 /c -> C: 字符串替换。
+  return `$(${JSON.stringify(converter.replaceAll('\\', '/'))} -m "$PWD")`;
+}
+
+function spawnOptions(cwd, extraEnv = {}) {
   return {
     cwd,
     env: buildChildEnv(process.env, {
       // 让交互式 shell 别打提示符、别写历史、别用花哨的 zle 渲染，
       // 否则输出里会混进一堆控制字符。
       PS1: '', PS2: '', PROMPT: '', PROMPT2: '', RPROMPT: '',
-      TERM: 'dumb', PROMPT_EOL_MARK: '', VEGA_SHELL: '1'
+      TERM: 'dumb', PROMPT_EOL_MARK: '', TORA_SHELL: '1', ...extraEnv
     }),
     stdio: ['pipe', 'pipe', 'pipe']
   };
@@ -58,17 +82,29 @@ const QUIET_PREAMBLE =
   'unsetopt PROMPT_SP PROMPT_CR PROMPT_SUBST 2>/dev/null; unset HISTFILE\n';
 
 class PersistentShell {
-  constructor(cwd) {
+  constructor(cwd, sandbox = {}) {
     this.cwd = cwd;
     this.buf = '';
     this.pending = null; // { marker, resolve, timer, chunks, truncated }
     this.dead = false;
     this.cold = true;    // 首条命令用短超时探测：起不来就立刻回退一次性执行
-    this.proc = spawn(shellPath(), ['-i'], spawnOptions(cwd));
+    this.queue = Promise.resolve();
+    const launch = prepareShellSandbox(cwd, sandbox);
+    this.cleanupSandbox = launch.cleanup;
+    try {
+      const executable = shellPath();
+      this.cwdExpression = shellCwdExpression(process.platform, executable);
+      this.proc = spawn(
+        launch.executable || executable,
+        launch.executable ? [...launch.args, executable, '-i'] : ['-i'],
+        spawnOptions(cwd, launch.env)
+      );
+    } catch (error) { launch.cleanup(); throw error; }
     this.proc.stdout.setEncoding('utf8');
     this.proc.stderr.setEncoding('utf8');
     this.proc.stdout.on('data', (d) => this._onData(d));
     this.proc.stderr.on('data', (d) => this._onData(d));
+    this.proc.stdin.on('error', () => this._die());
     this.proc.on('error', () => this._die());
     this.proc.on('exit', () => this._die());
     // 静音 rc 输出（含主题的 precmd 钩子）+ 固定提示符；同时把 cwd 拉到期望值
@@ -82,8 +118,10 @@ class PersistentShell {
 
   _die() {
     this.dead = true;
+    this.cleanupSandbox?.();
     if (this.pending) {
       clearTimeout(this.pending.timer);
+      this.pending.cleanup?.();
       this.pending.resolve({
         exitCode: -1,
         output: cleanShellOutput(this.buf) + '\n[shell 会话已断开，已回退到一次性执行模式]',
@@ -104,11 +142,13 @@ class PersistentShell {
     if (signal?.aborted) {
       return Promise.resolve({ exitCode: -1, output: '[命令已被用户中止]', aborted: true });
     }
-    const marker = `__VEGA_DONE_${randomBytes(8).toString('hex')}__`;
+    const marker = `__TORA_DONE_${randomBytes(8).toString('hex')}__`;
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
-        if (!this.pending) return;
+        if (this.pending?.marker !== marker) return;
         this.pending = null;
+        this.dead = true;
+        cleanup();
         // 命令可能挂住了（等 stdin / 死循环）：杀掉整条 shell，下次重建。
         try { this.proc.kill('SIGKILL'); } catch { /* ignore */ }
         resolve({
@@ -123,9 +163,11 @@ class PersistentShell {
       // 用户点停止：立即杀掉整条 shell 并收尾。不带 broken —— broken 会让
       // 上层用一次性执行把同一条命令重跑一遍，等于中止失效。
       const onAbort = () => {
-        if (!this.pending) return;
+        if (this.pending?.marker !== marker) return;
         clearTimeout(timer);
         this.pending = null;
+        this.dead = true;
+        cleanup();
         try { this.proc.kill('SIGKILL'); } catch { /* ignore */ }
         resolve({
           exitCode: -1,
@@ -133,11 +175,11 @@ class PersistentShell {
           aborted: true
         });
       };
-      if (signal) {
-        if (signal.aborted) onAbort(); else signal.addEventListener('abort', onAbort, { once: true });
-      }
-      this.pending = { marker, resolve, timer };
-      this._write(`${command}\nprintf '${marker}%s|%s\\n' "$?" "$PWD"\n`);
+      const cleanup = () => signal?.removeEventListener('abort', onAbort);
+      this.pending = { marker, resolve, timer, cleanup };
+      if (signal?.aborted) { onAbort(); return; }
+      signal?.addEventListener('abort', onAbort, { once: true });
+      this._write(`${command}\nprintf '${marker}%s|%s\\n' "$?" "${this.cwdExpression}"\n`);
     });
   }
 
@@ -147,10 +189,17 @@ class PersistentShell {
    * 连同握手输出一起丢掉 —— 否则第一次调用的输出里会混进
    * `user@host dir %` 这类提示符。
    */
-  async run(command, timeoutMs, signal) {
+  run(command, timeoutMs, signal) {
+    const result = this.queue.then(() => this._run(command, timeoutMs, signal));
+    this.queue = result.catch(() => {});
+    return result;
+  }
+
+  async _run(command, timeoutMs, signal) {
+    if (signal?.aborted) return { exitCode: -1, output: '[命令已被用户中止]', aborted: true };
     if (this.dead) return { broken: true, exitCode: -1, output: '' };
     if (this.cold) {
-      const warm = await this._runRaw(':', Math.min(timeoutMs, 8000));
+      const warm = await this._runRaw(':', Math.min(timeoutMs, 8000), signal);
       if (warm.aborted) return warm;
       if (warm.timedOut || warm.broken) return warm; // 上层回退一次性执行
       this.cold = false;
@@ -169,23 +218,23 @@ class PersistentShell {
       if (this.buf.length > 8192) this.buf = this.buf.slice(-4096);
       return;
     }
-    const idx = this.buf.indexOf(this.pending.marker);
-    if (idx < 0) return;
-    const after = this.buf.slice(idx + this.pending.marker.length);
-    const nl = after.indexOf('\n');
-    if (nl < 0) return; // 哨兵行还没收全
-
-    const meta = after.slice(0, nl);          // "<exit>|<pwd>"
+    // 交互式 Bash 可能在 stderr 回显 printf 命令本身。只有实际输出的
+    // 数字退出码 + 分隔符 + 完整行才是结束标记，不能解析 "%s|%s"。
+    const completion = new RegExp(this.pending.marker + '(-?\\d+)\\|([^\\n]*)\\n').exec(this.buf);
+    if (!completion) return;
+    const idx = completion.index;
+    const meta = completion[1] + '|' + completion[2];
     const output = cleanShellOutput(this.buf.slice(0, idx));
-    this.buf = after.slice(nl + 1);
+    this.buf = this.buf.slice(idx + completion[0].length);
 
-    const { resolve, timer, marker, truncated } = this.pending;
+    const { resolve, timer, marker, truncated, cleanup } = this.pending;
     this.pending = null;
     clearTimeout(timer);
+    cleanup?.();
 
     const sep = meta.indexOf('|');
     const exitCode = Number(sep >= 0 ? meta.slice(0, sep) : meta);
-    const pwd = sep >= 0 ? meta.slice(sep + 1).trim() : this.cwd;
+    const pwd = normalizeShellCwd(sep >= 0 ? meta.slice(sep + 1).trim() : this.cwd);
     if (pwd) this.cwd = pwd;
     this.cold = false; // 握手成功：后续命令用完整超时
     resolve({
@@ -197,32 +246,38 @@ class PersistentShell {
   }
 
   dispose() {
-    this.dead = true;
+    this._die();
     try { this.proc.stdin.end(); } catch { /* ignore */ }
     try { this.proc.kill('SIGTERM'); } catch { /* ignore */ }
+    this.cleanupSandbox?.();
   }
 }
 
 /** 拿到（或创建）cwd 对应的常驻 shell */
-export function acquireShell(cwd) {
-  let sh = shells.get(cwd);
+export function acquireShell(cwd, sandbox = {}, owner = '') {
+  const key = JSON.stringify([owner, shellSandboxKey(cwd, sandbox)]);
+  let sh = shells.get(key);
   if (sh && !sh.dead) return sh;
-  if (sh) shells.delete(cwd);
+  if (sh) shells.delete(key);
   try {
-    sh = new PersistentShell(cwd);
+    sh = new PersistentShell(cwd, sandbox);
+    sh.owner = owner;
+    sh.initialCwd = cwd;
   } catch {
     return null;
   }
-  shells.set(cwd, sh);
+  shells.set(key, sh);
   return sh;
 }
 
 /** 用后即弃的 shell（持久模式不可用时回退） */
-export function runOnce(command, cwd, timeoutMs, signal) {
+export function runOnce(command, cwd, timeoutMs, signal, sandbox = {}) {
+  const launch = prepareShellSandbox(cwd, sandbox);
   return new Promise((resolve) => {
-    const proc = spawn(shellPath(), ['-c', command], {
+    const proc = spawn(launch.executable || shellPath(), launch.executable
+      ? [...launch.args, shellPath(), '-c', command] : ['-c', command], {
       cwd,
-      env: buildChildEnv(process.env),
+      env: buildChildEnv(process.env, launch.env),
       timeout: timeoutMs
     });
     let out = '';
@@ -238,8 +293,9 @@ export function runOnce(command, cwd, timeoutMs, signal) {
     }
     proc.stdout.on('data', onData);
     proc.stderr.on('data', onData);
-    proc.on('error', (e) => resolve({ exitCode: -1, output: `执行失败: ${e.message}` }));
+    proc.on('error', (e) => { launch.cleanup(); resolve({ exitCode: -1, output: `执行失败: ${e.message}` }); });
     proc.on('close', (code, csig) => {
+      launch.cleanup();
       // spawn 的 timeout 选项到点会 SIGTERM，退出码是 null —— 说清楚原因，
       // 否则模型看到 `exit_code: null` 会以为命令"成功但没有输出"。
       const timedOut = !aborted && code === null && (csig === 'SIGTERM' || csig === 'SIGKILL');
@@ -255,9 +311,16 @@ export function runOnce(command, cwd, timeoutMs, signal) {
 }
 
 /** 关掉某目录的常驻 shell（工作目录变更 / 运行结束时调用） */
-export function releaseShell(cwd) {
-  const sh = shells.get(cwd);
-  if (sh) { sh.dispose(); shells.delete(cwd); }
+export function releaseShell(cwd, owner = '') {
+  for (const [key, sh] of shells) {
+    if (sh.owner === owner && (sh.initialCwd === cwd || sh.cwd === cwd)) { sh.dispose(); shells.delete(key); }
+  }
+}
+
+export function disposeOwnerShells(owner) {
+  for (const [key, sh] of shells) {
+    if (sh.owner === owner) { sh.dispose(); shells.delete(key); }
+  }
 }
 
 /** 关掉所有常驻 shell（进程退出保护） */

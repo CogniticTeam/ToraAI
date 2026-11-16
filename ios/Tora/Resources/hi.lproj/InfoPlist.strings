@@ -1,0 +1,4 @@
+/* Static app localization; edit via the localization manifest and translation data. */
+"NSCameraUsageDescription" = "फ़ोटो लेने और उसे चैट अटैचमेंट के रूप में आपके चुने हुए मॉडल को भेजने के लिए उपयोग किया जाता है।";
+"NSMicrophoneUsageDescription" = "दबाकर बोलने के लिए उपयोग किया जाता है; रिकॉर्डिंग सीधे DeepSeek को ट्रांसक्रिप्शन के लिए भेजी जाती है। छोड़ने पर भेजें, ऊपर स्वाइप करके रद्द करें।";
+"NSPhotoLibraryAddUsageDescription" = "आपकी चुनी हुई तस्वीरें आपकी फ़ोटो लाइब्रेरी में सहेजने के लिए।";

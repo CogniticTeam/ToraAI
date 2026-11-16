@@ -2,95 +2,125 @@
 
 <div align="center">
 
-<img src="logo.PNG" width="120" alt="CoCode logo" />
+<img src="logo.PNG" width="120" alt="Tora logo" />
 
-# CoCode — 全面 Agent 工具
+# Tora — 全面 Agent 工具
 
-**自接入模型 · 低 token 高效率 · Electron + CLI 双版本**
+**自接入模型 · 低 token 高效率 · CLI / Electron / iOS 三端**
 
 </div>
 
-一款自托管友好的编程 Agent 工具。前端采用 [agentscope](https://github.com/agentscope-ai/agentscope) 风格 UI（侧栏会话列表 + 工具调用卡片 + 流式聊天 + 权限确认卡），核心引擎**零依赖**、协议自洽、可接入任何 OpenAI 兼容模型。
+一款自托管友好的编程 Agent 工具，提供 **CLI、Electron 桌面端与原生 iOS 客户端**。桌面端采用 [agentscope](https://github.com/agentscope-ai/agentscope) 风格 UI（侧栏会话列表 + 工具调用卡片 + 流式聊天 + 权限确认卡），核心引擎**零依赖**、协议自洽，可接入 OpenAI 兼容接口、原生 Anthropic Messages 与 ChatGPT/Codex 订阅。
 
 ## ✨ 特点
 
-- **自接入模型**：任何 OpenAI 兼容接口（OpenAI / DeepSeek / 智谱 / Moonshot / Ollama / vLLM…）；模型不支持 `tool_calls` 时自动降级为文本 ReAct，不会整个失效
+开源范围为 Tora 应用代码及本仓库内的相关工具（CLI、Electron 桌面端、iOS 客户端与可选账号 Worker）。官网源码、官网素材和运营内容独立维护，不包含在此开源仓库中。
+
+2026-10-01 已清理公开分支与标签中的官网历史。使用此前克隆的开发者请重新克隆本仓库，不要合并或推送旧历史。发布前执行 `npm run verify:public-source` 和 `node scripts/test-public-source-boundary.mjs --history`。
+
+- **自接入模型**：任何 OpenAI 兼容接口（OpenAI / DeepSeek / 智谱 / Moonshot / Ollama / vLLM…），并支持原生 Anthropic Messages 与 ChatGPT/Codex 订阅（设备码授权、Responses 流式）；模型不支持 `tool_calls` 时自动降级为文本 ReAct，不会整个失效
 - **低 token 多干活**：repo map + 本地代码索引（符号 / 语义倒排）+ 上下文自动治理（驱逐旧工具输出 + 历史摘要压缩）+ 工具输出截断 + prompt cache + 变更感知上下文
 - **零依赖核心**：core 包不依赖任何 npm 模块，纯 Node.js（≥18）+ fetch
-- **18 个内置工具**：`Bash` `Read` `Write` `Edit` `Glob` `Grep` `WebFetch` `WebSearch` `Git` `RepoMap` `Checkpoint` `Lsp` `Search` `Browser`（内置浏览器，支持 `screenshot` 截图给模型看）+ `TaskCreate` `TaskUpdate` `TaskGet` `TaskList`（结构化任务，实时显示在「计划」面板）+ `Subagent`（派子代理并行调研，权限只降不升）
+- **35 个内置工具（不含 MCP 动态工具）**：
+  - 文件与命令：`Bash` `Read` `Write` `Edit` `Glob` `Grep`
+  - 网络与浏览器：`WebFetch` `WebSearch` `Browser`（支持截图给模型看）`WebPreview`
+  - 代码理解：`Git` `RepoMap` `Search` `Lsp` `Checkpoint`
+  - 任务与协作：`TaskCreate` `TaskUpdate` `TaskGet` `TaskList` `Subagent` `AskUserQuestion`
+  - 团队多智能体：`TeamCreate` `AgentCreate` `AgentRun` `AgentMessage` `AgentHandoff` `AgentList` `TeamDocWrite` `TeamDocRead` `TeamDelete`
+  - 长期记忆：`MemorySave` `MemorySearch` `MemoryList` `MemoryForget`
+  - 电脑控制：`Computer`
+- **团队多智能体**：队长在会话内派 worker（`AgentCreate` / `AgentRun`），git worktree 隔离，权限只降不升
+- **长期记忆与技能**：`MemorySave` / `MemorySearch` / `MemoryList` / `MemoryForget` + 记忆蒸馏；技能包、Skill Hub、MCP Hub，自定义工具与斜杠命令
+- **ToCode / ToChat 双模式**：工作模式与普通聊天分离并共享工作记录；内置终端、变更预览、网页预览、检查点面板
+- **定时任务**：日程（列表 / 日历）与自动化任务由引擎统一调度
+- **多语言**：桌面端 20 个语言/变体，iOS 端 15 项语言/地区（跟随系统，也可手动切换）
+- **可选账号服务**：auth-worker 提供注册登录、邮箱验证码、通行密钥、模型配置同步、语音转写与配额
 - **MCP 服务器接入**：`config.json` 的 `mcpServers`（stdio 传输，与 Claude Desktop 同形），工具以 `mcp__服务器__工具` 进入会话；设置 → 高级 里可视化增删与探测
 - **内置浏览器**：右侧「浏览器」面板里是应用自带的真实浏览器（Electron `<webview>`）—— 你可以自己输网址、登录、查文档；Agent 也能用 `Browser` 工具在同一个视图里打开页面、读正文、点击、输入
 - **人类在环（HITL）**：5 档权限模式 + 询问确认卡 + 允许清单（"以后都这样"一键固化）
 - **生命周期钩子**：`UserPromptSubmit` / `PreToolUse` / `PostToolUse` / `Stop` 四个挂点，可用任意命令做决策与注入
 - **可回滚**：每轮写入/执行前自动建检查点，CLI `/restore`、桌面端「检查点」面板一键回滚
-- **可排障**：每次运行留一份可回放的时间线（请求 / 工具调用 / 权限决策 / 上下文压缩），CLI `/trace`、桌面端「运行记录」面板
-- **双版本**：
+- **三端**：
   - **CLI** — 终端 REPL，ANSI 流式输出，交互式权限确认
-  - **Electron 桌面端** — agentscope 风格 Web UI，本地服务 + Electron 壳
+  - **Electron 桌面端** — agentscope 风格 Web UI，内置浏览器 / 终端 / 音乐播放器（Folia），支持 UI 热更新
+  - **iOS 原生端** — SwiftUI，iOS 26+，聊天 / 模型选择 / 语音 / 图片视频 / Apple 智能 / ChatGPT 订阅
 
 ## 📸 界面预览
 
+2026-10-03 更新，使用演示账号与示例会话，未展示真实凭据。
+
 | | |
 |---|---|
-| ![聊天主页](docs/screenshots/01-聊天主页-导航栏展开.png) | ![深色主题](docs/screenshots/19-深色主题.png) |
-| *聊天主页 · 侧栏会话列表* | *深色主题* |
-| ![设置窗口](docs/screenshots/03-设置窗口.png) | ![添加模型](docs/screenshots/12-表单字段顺序-密钥在前.png) |
-| *设置窗口 · 连接信息 / 高级选项* | *添加模型 · OpenAI 兼容表单* |
+| ![聊天主页](docs/screenshots/2026-10-03-chat-home.jpg) | ![深色主题](docs/screenshots/2026-10-03-dark-chat.jpg) |
+| *聊天主页 · ToCode 与项目导航* | *深色主题 · 工具调用汇总与变更预览* |
+| ![设置窗口](docs/screenshots/2026-10-03-settings.jpg) | ![添加模型](docs/screenshots/2026-10-03-add-model.jpg) |
+| *设置 · 通用与提示音* | *添加模型 · API 密钥与高级配置* |
 
 ## 📦 架构（monorepo）
 
 ```
 packages/
-├── core/              # 引擎 + ASAPI 协议适配（零依赖）
+├── core/                        # 引擎 + ASAPI 协议适配（零依赖）
 │   ├── src/
-│   │   ├── config.js           模型接入与低 token 配置（COCODE_HOME 可重定向数据根）
-│   │   ├── model.js            OpenAI 兼容流式 Chat Completions + SSE 解析 + 能力探测
-│   │   ├── security.js         路径沙箱 / 子进程环境净化 / 密钥脱敏
-│   │   ├── prompt.js           项目指令注入（COCODE.md / AGENTS.md）+ system prompt 组装
-│   │   ├── react.js            文本 ReAct 动作解析（模型不支持 function calling 时用）
-│   │   ├── discover.js         本地模型自动发现（Ollama / LM Studio / vLLM …）
-│   │   ├── commands.js         自定义斜杠命令（~/.vega/commands/*.md）
-│   │   ├── tools/
-│   │   │   ├── builtin.js      Bash / Read / Write / Edit / Glob / Grep（+ 图片读取）
-│   │   │   ├── shell.js        持久 shell 会话（cd / export 跨调用保留）
-│   │   │   ├── web.js          WebFetch / WebSearch
-│   │   │   ├── git.js          Git 工具 + 仓库状态探测
-│   │   │   ├── repomap.js      仓库符号骨架（主动省 token）
-│   │   │   └── checkpoint.js   内容寻址检查点与回滚
-│   │   ├── context.js          token 估算 + 驱逐 + 摘要压缩
-│   │   ├── agent.js            Agent 循环（权限闸口 / 并行工具 / HITL / 降级）
-│   │   ├── session.js          会话持久化（CLI 用）
-│   │   ├── server.js           简化版 CLI HTTP 服务（向后兼容）
-│   │   ├── asapi/              agentscope 前端协议适配
-│   │   │   ├── store.js        agents / credentials / sessions（双轨存储）+ 检索/分支/导出
-│   │   │   ├── protocol.js     AgentEvent 工厂 + Msg 构建 + 增量归并
-│   │   │   ├── bridge.js       runAgent 事件流 → AgentEvent 协议 + SSE 广播
-│   │   │   └── server.js       完整路由（含前端 SPA 托管）
+│   │   ├── model.js             OpenAI 兼容流式 Chat Completions + SSE 解析 + 能力探测
+│   │   ├── anthropic.js         原生 Anthropic Messages 协议
+│   │   ├── codex.js / codex-auth.js   ChatGPT/Codex 订阅（设备码授权 + Responses 流式）
+│   │   ├── model-transport.js   HTTP 传输、系统代理与错误归一化
+│   │   ├── agent.js             Agent 循环（权限闸口 / 并行工具 / HITL / 反思返工 / 降级）
+│   │   ├── context.js           token 估算 + 驱逐 + 摘要压缩
+│   │   ├── security.js          路径沙箱 / 子进程环境净化 / 密钥脱敏
+│   │   ├── prompt.js            项目指令注入（TORA.md / AGENTS.md）+ system prompt 组装
+│   │   ├── react.js             文本 ReAct 动作解析（模型不支持 function calling 时用）
+│   │   ├── hooks.js             四个生命周期钩子
+│   │   ├── config.js            模型接入与低 token 配置（TORA_HOME 可重定向数据根）
+│   │   ├── discover.js          本地模型自动发现（Ollama / LM Studio / vLLM …）
+│   │   ├── commands.js          自定义斜杠命令（~/.tora/commands/*.md）
+│   │   ├── catgirl.js           可选猫娘人格（每轮重新注入）
+│   │   ├── tools/               35 个内置工具
+│   │   │   ├── builtin.js       Bash / Read / Write / Edit / Glob / Grep / AskUserQuestion
+│   │   │   ├── web.js           WebFetch / WebSearch
+│   │   │   ├── web-preview.js / browser.js   网页预览 / 内置浏览器
+│   │   │   ├── git.js / repomap.js / lsp.js / semantic.js / checkpoint.js
+│   │   │   ├── tasks.js / subagent.js / team.js   结构化任务 / 子代理 / 团队多智能体
+│   │   │   ├── memory.js / mcp.js / computer.js   长期记忆 / MCP / 电脑控制
+│   │   │   └── shell.js / shell-sandbox.js        持久 shell 与沙箱
+│   │   ├── asapi/               agentscope 前端协议适配
+│   │   │   ├── server.js        完整路由（前端 SPA、SSE、权限、检查点、终端…）
+│   │   │   ├── bridge.js        runAgent 事件流 → AgentEvent 协议 + SSE 广播
+│   │   │   ├── protocol.js      AgentEvent 工厂 + Msg 构建 + 增量归并
+│   │   │   ├── store.js         agents / credentials / sessions 存储 + 检索/分支/导出
+│   │   │   ├── team-store.js / schedules.js / memory.js / hubs.js / skillhub.js
+│   │   │   └── terminal.js / usage.js / session-import.js / session-diff.js
 │   │   └── index.js
-│   └── test/                   全链路集成测试（mock SSE，161 个用例）
-├── cli/               # 终端版
+│   └── test/                    全链路集成测试（mock SSE）
+├── cli/                         # 终端版（零依赖）
 │   └── src/{index,repl,render,config-wizard}.js
-├── desktop/           # 桌面版
-│   ├── main.js                Electron 主进程（启动 ASAPI + 预置 localStorage）
-│   └── frontend/              agentscope 前端（照搬 + 少量定制：导航栏展开、设置窗口）
-└── auth-worker/       # 可选云服务：账号体系 + 订阅积分（Cloudflare Worker + D1）
-    ├── src/index.js           注册 / 登录 / 模型配置同步 / 爱发电订单兑换
-    └── wrangler.toml          部署配置（D1 绑定、Resend 邮件、Turnstile）
+├── desktop/                     # Electron 桌面版
+│   ├── main.js / preload.cjs    主进程、窗口/更新/通知、渲染层桥
+│   ├── folia/                   内置音乐播放器（Folia，AGPL 上游）
+│   └── frontend/                React 19 + Vite + Tailwind 4（聊天/工作/日程/技能/MCP/知识库/设置）
+└── auth-worker/                 # 可选云服务：账号、验证码、通行密钥、模型同步、语音与配额（Cloudflare Worker + D1）
+    ├── src/                     路由与业务模块
+    └── wrangler.toml            部署配置（D1 绑定、Resend 邮件、Turnstile）
+
+ios/                             # 原生 SwiftUI 客户端（iOS 26+，Xcode 工程 + SwiftPM 核心测试）
+scripts/                         # 回归测试、UI 自动化、打包与发布脚本
+docs/                            # 设计文档、审计记录、发布说明
 ```
 
-> 纯本地使用（自带模型凭证）**无需部署 auth-worker、无需账号**；auth-worker 面向想要多设备同步模型配置或自建订阅服务的用户。
+> 纯本地使用（自带模型凭证）**无需部署 auth-worker、无需账号**；auth-worker 用于账号、多设备模型配置同步、通行密钥、语音转写与配额。
 
 ## 🚀 快速开始
 
 ### 0. 准备模型
 
 ```bash
-# 配置位置：~/.vega/config.json（COCODE_HOME 可整体搬走数据根）
-# 环境变量优先级更高；COCODE_* 是正式前缀，VEGA_* 保留兼容
-# 注：代码内 VEGA_DIR 常量与 CLI 帮助里的 ~/.vega 为历史命名（数据根仍叫 .vega），迁移另立项
-export COCODE_BASE_URL="https://api.deepseek.com/v1"
-export COCODE_API_KEY="sk-xxx"
-export COCODE_MODEL="deepseek-flash"
+# 配置位置：~/.tora/config.json（TORA_HOME 可整体搬走数据根）
+# 环境变量统一使用 TORA_*，优先级高于配置文件
+# 首次启动自动复制旧版本数据到 ~/.tora，保留原目录；已有新目录时不覆盖
+export TORA_BASE_URL="https://api.deepseek.com/v1"
+export TORA_API_KEY="sk-xxx"
+export TORA_MODEL="deepseek-flash"
 ```
 
 或运行交互向导（也能一键探测本机已启动的模型服务）：
@@ -121,7 +151,6 @@ REPL 内命令：
 | `/commands` | 列出可用的自定义斜杠命令 |
 | `/index [关键词]` | 重建符号/语义索引；带关键词直接检索（按词匹配，支持中文） |
 | `/lsp` | 检测本机 language server，查看 `lspServers` 配置 |
-| `/trace [id]` | 列出运行记录 / 打印某次运行的完整时间线 |
 | `/hooks` | 列出当前生效的钩子（含项目钩子是否被信任） |
 | `/new` `/sessions` `/load <id>` | 会话管理 |
 | `/model <name>` `/compact` `/stats` | 模型与上下文 |
@@ -137,7 +166,7 @@ npm start             # 启动 GUI
 ```
 
 Electron 主进程会：
-1. 在随机本地端口启动 ASAPI 服务（后端 + 前端托管）
+1. 在本地端口（默认 3210，被占用时退回随机端口）启动 ASAPI 服务（后端 + 前端托管）
 2. 预置 localStorage 的 `server_url` 与 `username`（**壳层便利性**）
 3. 加载 UI
 
@@ -146,15 +175,27 @@ Electron 主进程会：
 - **左侧导航栏**：默认展开（带文字标签），`collapsible="none"` 永不折叠
 - **设置窗口**：点侧栏底部「设置」打开，可配置后端地址、用户名，测试连接，清空数据
 - **权限确认卡**：工具需要授权时浮在输入框上方，`↑↓` 选择、`Enter` 确认；选「以后都允许」会把规则写进允许清单
-- **右侧面板**（顶栏面板菜单开启）：计划 / 技能 / **变更预览**（未提交的 `git diff`，逐行着色 + 增删行统计）/ **检查点**（每轮改动前快照，就地二次确认后回滚）/ **运行记录**（每次运行的时间线 + 当前生效的钩子，含"项目钩子未信任"提示）
+- **右侧面板**（顶栏面板菜单开启）：计划 / 技能 / **变更预览**（未提交的 `git diff`，逐行着色 + 增删行统计）/ **检查点**（每轮改动前快照，就地二次确认后回滚）/ **钩子**（当前生效的钩子与项目级信任控制）
 - **`/` 菜单**：上半是自定义斜杠命令（选中即把模板正文铺进输入框供你改），下半是技能（选中挂成 chip）
 - **浏览器面板**（顶栏面板菜单开启，或由 Agent 自动打开）：地址栏 + 后退/前进/刷新 + 页面本体
-- **设置 → 通用 → 高级**：钩子开关、轨迹开关（含"记录完整请求体"）、变更感知开关、语言服务（一键启用/停用，探测到就自动带上 `tsserver.path`）、代码索引（重建 + 规模）、项目钩子信任（按目录信任/撤销）
+- **设置 → 通用 → 高级**：钩子开关、变更感知开关、语言服务（一键启用/停用，探测到就自动带上 `tsserver.path`）、代码索引（重建 + 规模）、项目钩子信任（按目录信任/撤销）
 - **没有独立的"连接服务器"引导页**——首次进入直接到达聊天页，连接信息在设置窗口里改
 
 > 前端定制集中在 `frontend/src/components/layout/AppSidebar.tsx`、`frontend/src/components/dialog/SettingsDialog.tsx`、`frontend/src/App.tsx` 三处，其余上游代码保持原样。
 
-### 3. 仅用浏览器
+### 3. iOS 版本
+
+原生 SwiftUI 客户端（iOS 26+，Xcode 26 工具链），支持 iPhone / iPad：
+
+```bash
+open ios/Tora.xcodeproj        # 在 Xcode 中选择模拟器或真机运行
+bash ios/test-core.sh          # Foundation 核心测试（无需模拟器）
+python3 ios/test-interactions.py   # 模拟器触控回归（需安装 iOS 运行时）
+```
+
+功能、验证边界与发布说明见 [ios/README.md](ios/README.md)。
+
+### 4. 仅用浏览器
 
 ```bash
 node packages/core/src/asapi/server.js 3210
@@ -167,15 +208,17 @@ node packages/core/src/asapi/server.js 3210
 npm test        # = 下面两条
 
 # 核心引擎：工具 / 沙箱 / 权限决策 / HITL / 上下文 / 项目指令 / ReAct 降级 / 持久 shell
-#           LSP+语义索引 / 钩子四个挂点 / trace 与脱敏 / 变更感知 / HTTP
-node packages/core/test/run.js        # 96 用例（含真 LSP，未装 server 时自动跳过；Browser 用假驱动）
+#           LSP+语义索引 / 钩子四个挂点 / 变更感知 / HTTP
+node packages/core/test/run.js        # 含真 LSP（未装 server 时自动跳过）；Browser 用假驱动
 
 # ASAPI 协议适配：agentscope 前端所需端点 + SSE 聊天流 + 权限/检查点/git/命令
-#                      索引 / 钩子信任 / trace 回放 / HITL 事件顺序
-node packages/core/test/asapi.js      # 65 用例
+#                      索引 / 钩子信任 / HITL 事件顺序
+node packages/core/test/asapi.js
 ```
 
-测试会把数据根重定向到临时目录（`COCODE_HOME`），**不会碰你真实的 `~/.vega`**。
+测试会把数据根重定向到临时目录（`TORA_HOME`），**不会碰你真实的 `~/.tora`**。
+
+其他常用回归：`npm run test:ui`（无头 UI）、`npm run test:ui:critical`、`npm run test:desktop-security`、`npm run test:providers`；iOS 测试见上一节。
 
 ## 🔌 模型接入
 
@@ -185,10 +228,14 @@ node packages/core/test/asapi.js      # 65 用例
 | DeepSeek | `https://api.deepseek.com/v1` |
 | 智谱 GLM | `https://open.bigmodel.cn/api/paas/v4` |
 | Moonshot Kimi | `https://api.moonshot.cn/v1` |
+| Anthropic（原生 Messages） | `https://api.anthropic.com/v1` |
 | Ollama（本地）| `http://127.0.0.1:11434/v1` |
 | vLLM / SGLang | `http://your-host:8000/v1` |
+| ChatGPT / Codex 订阅 | 设备码授权，无需 API Key（Responses 流式） |
 
 凭证管理（桌面 UI "凭证管理" 页面）：每个凭证类型为 `openai_compatible`，存储 `base_url` + `api_key`，可被多个会话按需复用。会话级配置（模型名 / 参数 / 工作目录）在侧栏右侧。
+
+除自带凭证外，桌面端还内置服务商预设（OpenAI / Anthropic / 智谱 / Moonshot / 枢流云 / 火山方舟等），并支持 ChatGPT/Codex 订阅登录；需要官方模型统一目录与计费时，可由可选 auth-worker 转发（密钥只放服务端，见 [docs/providers](docs/providers/)）。
 
 **能力探测**：若端点拒绝 `tools` 参数，Agent 会记住这条能力、自动切换到文本 ReAct 协议并继续跑（不会整轮失败）；视觉能力按模型名识别，识别不到可手动配 `vision`。
 
@@ -215,16 +262,16 @@ node packages/core/test/asapi.js      # 65 用例
 
 ### 检查点与回滚
 
-每轮只要涉及写入/执行类工具，就对该轮开始前的工作目录做一次内容寻址快照（`~/.vega/checkpoints/<session>/`，自动保留最近 10 轮）。`/checkpoints` 查看、`/restore <轮号>` 回滚（覆盖已改文件、删除快照后新增的文件）。这是敢开 `bypass` 的前提。
+每轮只要涉及写入/执行类工具，就对该轮开始前的工作目录做一次内容寻址快照（`~/.tora/checkpoints/<session>/`，自动保留最近 10 轮）。`/checkpoints` 查看、`/restore <轮号>` 回滚（覆盖已改文件、删除快照后新增的文件）。这是敢开 `bypass` 的前提。
 
 ## 🪶 低 token 策略
 
 | 策略 | 说明 |
 |---|---|
 | Repo map（主动） | 符号骨架代替"反复 glob + grep"；几百 token 换掉几十轮工具调用，超阈值才注入 |
-| 本地代码索引 | 符号索引（带行号）与语义倒排索引落盘 `~/.vega/index/`，按 mtime 增量重建；`Search` 按词匹配（`findUserById` 拆成 `find/user/by/id`），中文注释按二字切分，定义行加权 |
+| 本地代码索引 | 符号索引（带行号）与语义倒排索引落盘 `~/.tora/index/`，按 mtime 增量重建；`Search` 按词匹配（`findUserById` 拆成 `find/user/by/id`），中文注释按二字切分，定义行加权 |
 | 变更感知上下文 | 把"最近改动的文件 + git 脏文件"注入系统提示词，模型才知道磁盘上的文件可能已经不是它记得的样子 |
-| 项目指令按需注入 | `COCODE.md` / `AGENTS.md` 等约定文件只在存在时注入，且有字符上限 |
+| 项目指令按需注入 | `TORA.md` / `AGENTS.md` 等约定文件只在存在时注入，且有字符上限 |
 | 工具输出截断 | `cfg.toolOutputLimit`（默认 6000 字符）；大输出按 head+tail 保留 |
 | 上下文驱逐 | token 估算超预算 → 旧工具结果替换为占位（保留最近 4 条完整） |
 | 历史摘要压缩 | 仍超限 → 用模型对中间历史做一次摘要；多模态内容只取文本摘要，不把 base64 灌进去 |
@@ -267,11 +314,11 @@ node packages/core/test/asapi.js      # 65 用例
 
 ### 项目指令文件
 
-在项目根放 `COCODE.md` / `AGENTS.md`（也认 `CLAUDE.md` / `.cursorrules` / `.github/copilot-instructions.md` / `.cocode/AGENTS.md`），内容会自动注入 system prompt。
+在项目根放 `TORA.md` / `AGENTS.md`（也认 `CLAUDE.md` / `.cursorrules` / `.github/copilot-instructions.md` / `.tora/AGENTS.md`），内容会自动注入 system prompt。
 
 ### 自定义斜杠命令
 
-`~/.vega/commands/*.md` 或 `<项目>/.cocode/commands/*.md`（项目级覆盖同名）：
+`~/.tora/commands/*.md` 或 `<项目>/.tora/commands/*.md`（项目级覆盖同名）：
 
 ```markdown
 ---
@@ -287,7 +334,7 @@ REPL 里直接 `/review 最近的提交`；前端 `/` 菜单里也会出现。
 `Lsp` 工具在没配置时用本地符号索引（跳定义 / 找引用 / 诊断，零依赖、够用，但没有类型信息）。装了 language server 后写进配置即可切换成真 LSP：
 
 ```jsonc
-// ~/.vega/config.json
+// ~/.tora/config.json
 {
   "lspServers": {
     ".ts": {
@@ -302,7 +349,7 @@ REPL 里直接 `/review 最近的提交`；前端 `/` 菜单里也会出现。
 }
 ```
 
-**桌面端设置 → 通用 → 高级**里可以一键配置：探测本机已装的服务端（含 `~/.workbuddy` 托管 workspace、`~/.local/bin`、Homebrew 等非 PATH 位置），自动带上 `tsserver.path`，点「启用」即写入。CLI 用 `cocode lsp` 或 REPL `/lsp` 查看同样的探测结果。
+**桌面端设置 → 通用 → 高级**里可以一键配置：探测本机已装的服务端（含 `~/.workbuddy` 托管 workspace、`~/.local/bin`、Homebrew 等非 PATH 位置），自动带上 `tsserver.path`，点「启用」即写入。CLI 用 `tora lsp` 或 REPL `/lsp` 查看同样的探测结果。
 
 任何失败（没装、握手超时、进程崩）都会回退到本地索引，**并在结果里写明失败原因** —— 否则"配了但没生效"和"根本没配"看起来一模一样。
 
@@ -310,13 +357,13 @@ REPL 里直接 `/review 最近的提交`；前端 `/` 菜单里也会出现。
 
 ### 生命周期钩子
 
-`~/.vega/hooks.json`（总是生效）与 `<项目>/.cocode/hooks.json`（**默认不执行**，见下）：
+`~/.tora/hooks.json`（总是生效）与 `<项目>/.tora/hooks.json`（**默认不执行**，见下）：
 
 ```json
 {
   "hooks": {
     "PreToolUse": [
-      { "matcher": "Bash|Write", "hooks": [{ "type": "command", "command": "node .cocode/hooks/guard.js", "timeout": 10 }] }
+      { "matcher": "Bash|Write", "hooks": [{ "type": "command", "command": "node .tora/hooks/guard.js", "timeout": 10 }] }
     ]
   }
 }
@@ -331,17 +378,9 @@ REPL 里直接 `/review 最近的提交`；前端 `/` 菜单里也会出现。
 
 ⚠️ **项目级钩子默认不信任**：它来自仓库内容，clone 一个仓库就执行其中的命令等于任意代码执行。需要在设置里（或 `POST /hooks/trust`）显式信任该目录后才会执行；未信任时会在事件流与 UI 里提示"检测到但已跳过"。
 
-### 可观测性
-
-每次运行写一份 `~/.vega/traces/<会话>/<运行>.jsonl`（`traceEnabled: false` 可关）：请求结构、响应、每轮 usage、每次工具调用（含权限决策与是否被钩子拦下）、上下文压缩事件。默认**不记对话正文**，只记结构（条数 / 字符数 / 工具名），开了 `traceFullBody` 才记全文且一律过脱敏。
-
-- CLI：`/trace` 列出、`/trace <id>` 打印时间线
-- 桌面端：右侧「运行记录」面板
-- HTTP：`GET /traces` / `GET /traces/:id` / `GET /traces/:id/markdown` / `GET /traces/:id/events`（回放事件流）/ `DELETE /traces?keep_days=7`
-
 ### 自定义工具
 
-`<项目>/.cocode/tools/*.js` 或 `~/.vega/tools/*.js`，`export default` 一个工具对象或工具数组：
+`<项目>/.tora/tools/*.js` 或 `~/.tora/tools/*.js`，`export default` 一个工具对象或工具数组：
 
 ```js
 export default {
@@ -354,7 +393,7 @@ export default {
 
 ## 📋 协议说明
 
-agentscope 前端依赖 `@agentscope-ai/agentscope` npm SDK 的 `appendEvent` 进行事件归并（无需前端手动处理）。CoCode 的 ASAPI 服务产出的 AgentEvent 与该 SDK 完全兼容——参考 `core/test/asapi.js` 中的 SSE 流验证。工具名统一使用 **PascalCase**（与 SDK 内建工具族、前端 `tool-renderers` 映射表一致）；旧会话里的 snake_case 名字通过归一化表继续可用。
+agentscope 前端依赖 `@agentscope-ai/agentscope` npm SDK 的 `appendEvent` 进行事件归并（无需前端手动处理）。Tora 的 ASAPI 服务产出的 AgentEvent 与该 SDK 完全兼容——参考 `core/test/asapi.js` 中的 SSE 流验证。工具名统一使用 **PascalCase**（与 SDK 内建工具族、前端 `tool-renderers` 映射表一致）；旧会话里的 snake_case 名字通过归一化表继续可用。
 
 ## 📝 许可
 

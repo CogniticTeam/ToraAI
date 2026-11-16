@@ -6,21 +6,28 @@
 //     X-Frame-Options / CSP 拒绝嵌入，或者读不到内容。这种情况会**明确报错**，
 //     而不是返回一份空内容假装成功。
 //
-// 面板同时把 Agent 的入口暴露成一个全局桥 `window.__cocodeBrowser`：桌面端主进程
+// 面板同时把 Agent 的入口暴露成一个全局桥 `window.__toraBrowser`：桌面端主进程
 // 通过 executeJavaScript 调进来，把 Browser 工具的动作落到这个页面上。桥只在面板
-// 挂载期间存在 —— 主进程找不到它时会先派发 cocode:open-panel 把面板打开再重试。
+// 挂载期间存在 —— 主进程找不到它时会先派发 tora:open-panel 把面板打开再重试。
 //
 // 多标签页：每个标签页一个常驻 webview/iframe，由模块级标签管理器统一持有；
 // 页面动作默认作用于活动标签（params.tab 可指定），另有 tabs / new_tab /
 // switch_tab / close_tab 四个管理动作。
 
-import { ArrowLeft, ArrowRight, ExternalLink, Globe, LoaderCircle, Plus, RotateCw, SquareDashedMousePointer, TriangleAlert, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { ArrowLeft, ArrowRight, ExternalLink, Globe, LoaderCircle, Maximize2, Minimize2, MoreHorizontal, Plus, RotateCw, Settings2, SquareDashedMousePointer, TriangleAlert, X } from 'lucide-react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {useLocation,useNavigate} from 'react-router-dom';
 
-import { Button } from '@/components/ui/button';
+import {BrowserNewTab} from './BrowserNewTab';
+import type {PanelDescriptor,PanelKey} from './PanelDock';
+import {DropdownMenu,DropdownMenuContent,DropdownMenuItem,DropdownMenuSeparator,DropdownMenuTrigger} from '@/components/ui/dropdown-menu';
+import './BrowserChrome.css';
 import { useTranslation } from '@/i18n/useI18n';
-import { insertElementRef } from '@/lib/insertChatText';
-import { cn } from '@/lib/utils';
+import {browserConversationPath,browserRecommendations,queueBrowserPanel} from '@/lib/browserStart';
+import { insertElementRef, type ElementRef } from '@/lib/insertChatText';
+import {requestPanel} from '@/lib/openPanel';
+import {openSettings} from '@/lib/openSettings';
+import { normalizeUrl, resolveAddressInput } from '@/lib/searchEngine';
 
 /** 在页面里"读正文"的脚本。返回 JSON 字符串（跨进程传输更稳）。 */
 const READ_SCRIPT = `JSON.stringify({
@@ -40,9 +47,9 @@ function script(fnBody: string) {
 }
 
 const PICKER_START_SCRIPT = script(
-	`if (window.__cocodePickStop) window.__cocodePickStop();
-	 window.__cocodePick = null;
-	 window.__cocodePickActive = true;
+	`if (window.__toraPickStop) window.__toraPickStop();
+	 window.__toraPick = null;
+	 window.__toraPickActive = true;
 	 const ov = document.createElement('div');
 	 ov.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;display:none;border:2px solid #8b5cf6;border-radius:4px;background:rgba(139,92,246,.14);box-shadow:0 0 0 1px rgba(139,92,246,.25),0 4px 14px rgba(139,92,246,.35);';
 	 const label = document.createElement('div');
@@ -79,28 +86,28 @@ const PICKER_START_SCRIPT = script(
 	 const cleanup = () => {
 	   ov.remove(); label.remove(); NAMES.forEach((name) => document.removeEventListener(name, onPointer, true));
 	   document.removeEventListener('mousemove', onMove, true); document.removeEventListener('keydown', onKey, true);
-	   window.__cocodePickStop = null; window.__cocodePickActive = false;
+	   window.__toraPickStop = null; window.__toraPickActive = false;
 	 };
 	 const onPointer = (e) => {
 	   e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
-	   if (e.type === 'click' && e.target instanceof Element) { window.__cocodePick = describe(e.target); cleanup(); }
+	   if (e.type === 'click' && e.target instanceof Element) { window.__toraPick = describe(e.target); cleanup(); }
 	 };
 	 const onKey = (e) => {
 	   if (e.key !== 'Escape') return;
-	   e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); window.__cocodePick = { cancelled: true }; cleanup();
+	   e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); window.__toraPick = { cancelled: true }; cleanup();
 	 };
 	 const NAMES = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'contextmenu'];
 	 NAMES.forEach((name) => document.addEventListener(name, onPointer, true)); document.addEventListener('mousemove', onMove, true); document.addEventListener('keydown', onKey, true);
-	 window.__cocodePickStop = cleanup;
+	 window.__toraPickStop = cleanup;
 	 return { ok: true };`,
 );
 
 const PICKER_READ_SCRIPT = script(
-	`return { active: !!window.__cocodePickActive, pick: window.__cocodePick || null };`,
+	`return { active: !!window.__toraPickActive, pick: window.__toraPick || null };`,
 );
 
 const PICKER_STOP_SCRIPT = script(
-	`if (window.__cocodePickStop) window.__cocodePickStop(); window.__cocodePick = null; return { ok: true };`,
+	`if (window.__toraPickStop) window.__toraPickStop(); window.__toraPick = null; return { ok: true };`,
 );
 
 const CLICK_SCRIPT = (selector: string) =>
@@ -439,8 +446,10 @@ function createIframeSurface(el: HTMLIFrameElement): Surface {
 		canGoBack: () => cursor > 0,
 		canGoForward: () => cursor < stack.length - 1,
 		currentUrl: () => {
+			if(cursor<0)return '';
 			try {
-				return el.contentWindow?.location.href || el.src;
+				const url=el.contentWindow?.location.href;
+				return (url==='about:blank'?'':url)||el.getAttribute('src')||'';
 			} catch {
 				return el.src;
 			}
@@ -480,14 +489,6 @@ function parseJson<T>(raw: string): T | null {
 	}
 }
 
-/** 用户输入补全协议：`example.com` → `https://example.com`。 */
-function normalizeUrl(input: string): string {
-	const s = input.trim();
-	if (!s) return '';
-	if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return s;
-	return `https://${s}`;
-}
-
 /** 地址栏未编辑时的紧凑展示：host + 路径，省掉协议和根斜杠（https://baidu.com/ → baidu.com）。 */
 function prettyUrl(raw: string): string {
 	if (!raw) return '';
@@ -518,6 +519,7 @@ interface BrowserTab {
 	loading: boolean;
 }
 
+let pendingPickedElement:{path:string;ref:ElementRef;created:number}|null=null;
 let persistentHost: HTMLElement | null = null;
 const tabs: BrowserTab[] = [];
 let activeTabId: number | null = null;
@@ -526,6 +528,7 @@ let tabsVersion = 0;
 const tabListeners = new Set<() => void>();
 
 function notifyTabs() {
+	applyTabVisibility();
 	tabsVersion += 1;
 	tabListeners.forEach((fn) => fn());
 }
@@ -552,7 +555,8 @@ function ensurePersistentHost(): HTMLElement {
 }
 
 function applyTabVisibility() {
-	for (const t of tabs) t.el.style.display = t.id === activeTabId ? '' : 'none';
+	for (const t of tabs) t.el.style.display = t.id === activeTabId && !!t.surface.currentUrl() ? '' : 'none';
+	if(persistentHost&&!getActiveTab()?.surface.currentUrl())persistentHost.style.visibility='hidden';
 }
 
 function getActiveTab(): BrowserTab | null {
@@ -577,7 +581,7 @@ function createTab(kind: SurfaceKind, activate = true): BrowserTab {
 		// 必须开 allowpopups：否则 target="_blank" / window.open() 这类跳转会在
 		// guest 渲染层被 Chromium 直接拦掉，主进程的 setWindowOpenHandler 根本
 		// 收不到请求。开了之后请求到达主进程，统一 deny 并转成 browser:popup 事件
-		// 回传渲染层，由下方订阅开成新的内置浏览器标签页（见 cocodeBrowserHost）。
+		// 回传渲染层，由下方订阅开成新的内置浏览器标签页（见 toraBrowserHost）。
 		el.setAttribute('allowpopups', '');
 		el.className = 'h-full w-full';
 		tab.el = el;
@@ -656,7 +660,7 @@ function listTabs(): TabInfo[] {
 // 拦截（allowpopups 保证请求能到达）后，以 browser:popup 事件转回渲染层。
 // 放在模块级而非组件里：本模块只会被 import 执行一次，不会重复订阅。
 type BrowserHostBridge = { onPopup: (cb: (url: string) => void) => void };
-const browserHost = (window as unknown as { cocodeBrowserHost?: BrowserHostBridge }).cocodeBrowserHost;
+const browserHost = (window as unknown as { toraBrowserHost?: BrowserHostBridge }).toraBrowserHost;
 browserHost?.onPopup((url) => {
 	const tab = createTab('webview');
 	void tab.surface.navigate(url).catch(() => {
@@ -665,15 +669,46 @@ browserHost?.onPopup((url) => {
 	});
 });
 
+export interface BrowserToolTab extends PanelDescriptor {key: PanelKey}
+
 interface BrowserPanelProps {
 	/** 挂载时没有任何标签页则自动导航到该地址（全屏入口的开始页；dock 面板不传则保持空态）。 */
 	initialUrl?: string;
 	/** 是否提供将网页元素附加到聊天输入框的选取工具。 */
 	enableElementPicker?: boolean;
+	presentation?: 'page'|'panel';
+	onClose?:()=>void;
+	toolTabs?: BrowserToolTab[];
+	availableTools?: BrowserToolTab[];
+	activeTool?: PanelKey | null;
+	onSelectTool?: (key: PanelKey | null) => void;
+	onCloseTool?: (key: PanelKey) => void;
+	onOpenTool?: (key: PanelKey) => void;
 }
 
-export function BrowserPanel({ initialUrl, enableElementPicker = true }: BrowserPanelProps) {
+/** Open a verified preview in a new persistent built-in browser tab. */
+// eslint-disable-next-line react-refresh/only-export-components -- Uses the component's persistent tab host.
+export async function openBuiltinBrowserTab(url: string) {
+	const tab=createTab(isElectron()?'webview':'iframe');
+	try {await tab.surface.navigate(url);notifyTabs();}
+	catch(error){closeTab(tab.id);throw error;}
+}
+
+/** Restored tab labels stay cheap; visited tools retain their state when switching tabs. */
+function RetainedToolBody({active,children}:{active:boolean;children:React.ReactNode}) {
+	const [visited,setVisited] = useState(active);
+	useEffect(() => {if(active)setVisited(true);},[active]);
+	return active || visited ? children : null;
+}
+
+export function BrowserPanel({ initialUrl, enableElementPicker = true, presentation='panel', onClose, toolTabs=[], availableTools=[], activeTool=null, onSelectTool, onCloseTool, onOpenTool }: BrowserPanelProps) {
 	const { t } = useTranslation();
+	const navigate=useNavigate();
+	const location=useLocation();
+	const addressRef=useRef<HTMLInputElement>(null);
+	const contextPath=browserConversationPath(presentation==='page'?(location.state as {browserReturnTo?:string}|null)?.browserReturnTo:location.pathname+location.search);
+	const canUseWorkTools=!!contextPath&&contextPath.startsWith('/chat/');
+	const canDock=!!contextPath&&(canUseWorkTools||new URL(contextPath,window.location.origin).searchParams.get('task')==='work');
 	const pageRef = useRef<HTMLDivElement | null>(null);
 	const [draft, setDraft] = useState('');
 	const [editing, setEditing] = useState(false);
@@ -690,12 +725,13 @@ export function BrowserPanel({ initialUrl, enableElementPicker = true }: Browser
 	const active = infos.find((t) => t.active) ?? null;
 	const activeTab = getActiveTab();
 	const current = active?.url ?? '';
-	const title = active?.title ?? '';
 	const loading = activeTab?.loading ?? false;
 	const nav = activeTab
 		? { back: activeTab.surface.canGoBack(), forward: activeTab.surface.canGoForward() }
 		: { back: false, forward: false };
 
+	const selectToolRef=useRef(onSelectTool);
+	useEffect(()=>{selectToolRef.current=onSelectTool;},[onSelectTool]);
 	const [picking, setPicking] = useState(false);
 	const pickTimer = useRef<ReturnType<typeof setInterval> | null>(null);
 	const pickTabRef = useRef<BrowserTab | null>(null);
@@ -712,7 +748,7 @@ export function BrowserPanel({ initialUrl, enableElementPicker = true }: Browser
 	}, []);
 
 	const startPicking = async () => {
-		if (!enableElementPicker) return;
+		if (!enableElementPicker||!canDock) return;
 		const tab = getActiveTab();
 		if (!tab) {
 			setError(t('browserPanel.noTabPick'));
@@ -739,13 +775,24 @@ export function BrowserPanel({ initialUrl, enableElementPicker = true }: Browser
 				const pick = data.pick;
 				if (pick?.selector) {
 					stopPicking();
-					insertElementRef({ selector: pick.selector, tag: pick.tag ?? '', text: pick.text ?? '' });
+					const ref={ selector: pick.selector, tag: pick.tag ?? '', text: pick.text ?? '' };
+					if(presentation==='page'&&contextPath){pendingPickedElement={path:contextPath,ref,created:Date.now()};queueBrowserPanel(contextPath,'browser');navigate(contextPath);}
+					else insertElementRef(ref);
 				} else if (pick?.cancelled || !data.active) {
 					stopPicking();
 				}
 			}).catch(() => undefined);
 		}, 200);
 	};
+
+	// A selection from the full browser is delivered once its conversation mounts.
+	useEffect(()=>{
+		const pending=pendingPickedElement;
+		if(presentation!=='panel'||!pending||pending.path!==contextPath)return;
+		if(Date.now()-pending.created>15000){pendingPickedElement=null;return;}
+		const frame=requestAnimationFrame(()=>{if(pendingPickedElement===pending){pendingPickedElement=null;insertElementRef(pending.ref);}});
+		return()=>cancelAnimationFrame(frame);
+	},[contextPath,presentation]);
 
 	// 切换标签页时把地址栏同步成新活动页的地址（编辑中途不抢焦点、不强改）。
 	useEffect(() => {
@@ -763,42 +810,69 @@ export function BrowserPanel({ initialUrl, enableElementPicker = true }: Browser
 		[],
 	);
 
-	// 把常驻宿主逐帧对齐到占位区。卸载（面板关闭/切页）时把宿主藏起来 ——
-	// webview 本体留在文档里不销毁，这就是"常驻"的全部机制。
-	// rAF 循环而不是 ResizeObserver：拖拽分栏时逐帧跟随，实现最简单也最不会漏。
-	// 可见性/指针事件**每帧重写**而不只在挂载时设一次：路由切换动画期间
-	// 新旧两个面板短暂共存（AppLayout 的 AnimatePresence popLayout），旧面板
-	// 卸载 cleanup 会把宿主藏掉 —— 若可见性只写一次，存活面板的宿主会被
-	// 永久藏住（表现为浏览器页一片空白）。放进循环后，存活方的下一帧自动
-	// 恢复；没有存活面板时 cleanup 的隐藏保持不变，语义两边都正确。
+	// 常驻宿主跟随占位区，但静止时不再每帧测量/重写 WebView 尺寸。
+	// 路由过渡约 220ms，打开时短暂逐帧跟踪；拖拽、滚动和缩放由事件触发。
+	// cleanup 可能与新面板的挂载重叠，所以存活面板的下一帧仍会恢复可见性。
 	useEffect(() => {
 		const placeholder = pageRef.current;
 		const host = ensurePersistentHost();
 		if (!placeholder) return;
+		const dock = placeholder.closest<HTMLElement>('[data-dock-motion]');
 		let raf = 0;
+		let followUntil = performance.now() + 450;
+		const schedule = () => { if (!raf) raf = requestAnimationFrame(sync); };
+		const followTransition = () => {
+			followUntil = Math.max(followUntil, performance.now() + 260);
+			schedule();
+		};
 		const sync = () => {
+			raf = 0;
 			const r = placeholder.getBoundingClientRect();
 			// 内缩 1px：占位区的边框留在页面四周，内容被宿主圆角裁齐
-			host.style.left = `${r.left + 1}px`;
-			host.style.top = `${r.top + 1}px`;
-			host.style.width = `${Math.max(1, r.width - 2)}px`;
-			host.style.height = `${Math.max(1, r.height - 2)}px`;
-			host.style.visibility = 'visible';
-			host.style.pointerEvents = 'auto';
-			raf = requestAnimationFrame(sync);
+			const left = `${r.left + 1}px`;
+			const top = `${r.top + 1}px`;
+			const width = `${Math.max(1, r.width - 2)}px`;
+			const height = `${Math.max(1, r.height - 2)}px`;
+			if (host.style.left !== left) host.style.left = left;
+			if (host.style.top !== top) host.style.top = top;
+			if (host.style.width !== width) host.style.width = width;
+			if (host.style.height !== height) host.style.height = height;
+			const opacity = dock ? getComputedStyle(dock).opacity : '1';
+			if (host.style.opacity !== opacity) host.style.opacity = opacity;
+			const visibility=r.width>0&&r.height>0&&getActiveTab()?.surface.currentUrl()?'visible':'hidden';
+			if (host.style.visibility !== visibility) host.style.visibility = visibility;
+			const pointerEvents = visibility==='hidden'||dock?.dataset.dockExiting === 'true' ? 'none' : 'auto';
+			if (host.style.pointerEvents !== pointerEvents) host.style.pointerEvents = pointerEvents;
+			if (performance.now() < followUntil) schedule();
 		};
-		raf = requestAnimationFrame(sync);
+		const unsubscribe=subscribeTabs(followTransition);
+		const observer = new ResizeObserver(followTransition);
+		observer.observe(placeholder);
+		const toolTab=placeholder.closest<HTMLElement>('[role=tabpanel]');
+		const motionObserver = new MutationObserver(() => {if(toolTab?.hidden)stopPicking();followTransition();});
+		if(toolTab)motionObserver.observe(toolTab,{attributes:true,attributeFilter:['hidden','class']});
+		if (dock) motionObserver.observe(dock, {attributes:true,attributeFilter:['style','data-dock-exiting']});
+		window.addEventListener('resize', followTransition);
+		window.addEventListener('scroll', followTransition, true);
+		window.visualViewport?.addEventListener('resize', followTransition);
+		schedule();
 		return () => {
 			cancelAnimationFrame(raf);
+			unsubscribe();
+			observer.disconnect();
+			motionObserver.disconnect();
+			window.removeEventListener('resize', followTransition);
+			window.removeEventListener('scroll', followTransition, true);
+			window.visualViewport?.removeEventListener('resize', followTransition);
 			host.style.visibility = 'hidden';
 			host.style.pointerEvents = 'none';
 			host.style.left = '-9999px';
 		};
-	}, []);
+	}, [stopPicking]);
 
 	const go = useCallback(
 		async (raw: string) => {
-			const url = normalizeUrl(raw);
+			const url = resolveAddressInput(raw);
 			if (!url) return;
 			setError(null);
 			let tab = getActiveTab();
@@ -814,13 +888,34 @@ export function BrowserPanel({ initialUrl, enableElementPicker = true }: Browser
 		[kind],
 	);
 
-	// 默认开始页（/browser 全屏入口传入）：挂载时一个标签页都没有就自动开一个
-	// 并导航过去。go 只随 kind 变化，effect 实际只在挂载时判定一次 —— 用户
-	// 主动关光标签后不会反复弹出；从聊天页 dock 带过来的已有标签也不受干预。
-	useEffect(() => {
-		if (!initialUrl || listTabs().length > 0) return;
-		void go(initialUrl);
-	}, [go, initialUrl]);
+	const createHomeTab = useCallback(() => {
+		onSelectTool?.(null);
+		createTab(kind);
+		setError(null);
+		requestAnimationFrame(()=>addressRef.current?.focus());
+	}, [kind,onSelectTool]);
+
+	// Seed a new panel once. Closing its last tab must not recreate a blank tab.
+	const initialized = useRef(false);
+	useEffect(()=>{
+		if(initialized.current&&presentation==='panel')return;
+		initialized.current=true;
+		if(listTabs().length===0&&toolTabs.length===0){createTab(kind);if(initialUrl)void go(initialUrl);}
+	},[kind,initialUrl,go,infos.length,toolTabs.length,presentation]);
+
+	const closeWebTab=(id:number)=>{
+		if(!getTabById(id))return;
+		closeTab(id);
+		if(listTabs().length===0){
+			if(toolTabs.length===0)onClose?.();
+			else if(!activeTool)onSelectTool?.(toolTabs[0].key);
+		}
+	};
+	const closeToolTab=(key:PanelKey)=>{
+		if(!toolTabs.some(tool=>tool.key===key))return;
+		onCloseTool?.(key);
+		if(toolTabs.length===1&&listTabs().length===0)onClose?.();
+	};
 
 	// Agent 的入口。挂成全局桥，桌面端主进程的 Browser 工具通过它落地动作。
 	// 桥只随面板挂载存在：面板没开时主进程找不到它，会先派发事件把面板打开
@@ -830,6 +925,7 @@ export function BrowserPanel({ initialUrl, enableElementPicker = true }: Browser
 	useEffect(() => {
 		const bridge = {
 			async call(action: string, params: Record<string, unknown> = {}) {
+				if(action!=='tabs')selectToolRef.current?.(null);
 				const pickTab = (): BrowserTab => {
 					const raw = params.tab;
 					if (raw != null && raw !== '') {
@@ -979,9 +1075,9 @@ export function BrowserPanel({ initialUrl, enableElementPicker = true }: Browser
 				}
 			}
 		};
-		(window as unknown as { __cocodeBrowser?: typeof bridge }).__cocodeBrowser = bridge;
+		(window as unknown as { __toraBrowser?: typeof bridge }).__toraBrowser = bridge;
 		return () => {
-			delete (window as unknown as { __cocodeBrowser?: typeof bridge }).__cocodeBrowser;
+			delete (window as unknown as { __toraBrowser?: typeof bridge }).__toraBrowser;
 		};
 	}, [kind]);
 
@@ -1000,179 +1096,81 @@ export function BrowserPanel({ initialUrl, enableElementPicker = true }: Browser
 		}
 	};
 
-	return (
-		<div className="flex min-h-0 flex-1 flex-col gap-1.5 pb-2">
-			{/* 标签页栏：各标签平铺（过长自动收缩截断），尾部是新建按钮；关闭按钮悬停才出现 */}
-			<div className="flex min-w-0 items-stretch gap-x-1 overflow-x-auto">
-				{infos.map((tab) => (
-					<div
-						key={tab.id}
-						role="button"
-						tabIndex={0}
-						onClick={() => setActiveTab(tab.id)}
-						onKeyDown={(e) => {
-							if (e.key === 'Enter' || e.key === ' ') setActiveTab(tab.id);
-						}}
-						onAuxClick={(e) => {
-							// 中键关闭：浏览器老惯例，成本为零
-							if (e.button === 1) closeTab(tab.id);
-						}}
-						title={tab.url || tab.title}
-						className={cn(
-							'group flex h-7 min-w-0 max-w-36 basis-28 shrink cursor-pointer items-center gap-x-1 rounded-t-md border-x border-t px-2 text-[11px] outline-none',
-							'focus-visible:ring-1 focus-visible:ring-ring',
-							tab.active
-								? 'border-border bg-background text-foreground'
-								: 'border-transparent bg-surface-muted text-muted-foreground hover:text-foreground',
-						)}
-					>
-						{tab.loading ? (
-							<LoaderCircle className="size-3 shrink-0 animate-spin" />
-						) : (
-							<Globe className="size-3 shrink-0" />
-						)}
-						<span className="min-w-0 flex-1 truncate">{tab.title || tab.url || t('browserPanel.newTab')}</span>
-						<button
-							className="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded opacity-0 hover:bg-sidebar-accent focus-visible:opacity-100 group-hover:opacity-100"
-							aria-label={t('browserPanel.closeTab')}
-							onClick={(e) => {
-								e.stopPropagation();
-								closeTab(tab.id);
-							}}
-						>
-							<X className="size-3" />
-						</button>
-					</div>
-				))}
-				<Button
-					variant="ghost"
-					size="icon-sm"
-					className="shrink-0 self-center"
-					aria-label={t('browserPanel.createTab')}
-					onClick={() => createTab(kind)}
-				>
-					<Plus />
-				</Button>
+	const returnToChat=()=>{
+		if(!contextPath)return;
+		if(presentation==='page'){if(canDock)queueBrowserPanel(contextPath,'browser');navigate(contextPath);}
+		else document.querySelector<HTMLTextAreaElement>('textarea')?.focus();
+	};
+	const openTool=(key:'diff'|'terminal')=>{
+		if(!contextPath)return;
+		if(presentation==='page'){queueBrowserPanel(contextPath,key);navigate(contextPath);}
+		else requestPanel(key);
+	};
+	const recommendations=browserRecommendations(infos.filter(tab=>tab.id!==active?.id),[
+		{url:'https://cogniticteam.com/',title:'Cognitic'},
+		{url:'https://cogniticteam.com/products/tora/',title:'Tora'},
+		{url:'https://cogniticteam.com/policies/agent-model-usage/',title:t('settings.about.usagePolicy')},
+		{url:'https://github.com/CogniticTeam/ToraAI',title:t('browserPanel.redesign.sourceCode')},
+	]);
+	const selectWebTab=(id:number)=>{onSelectTool?.(null);setActiveTab(id);};
+	const moveTab=(event:React.KeyboardEvent<HTMLButtonElement>)=>{
+		const buttons=Array.from(event.currentTarget.closest('[role=tablist]')?.querySelectorAll<HTMLButtonElement>('[role=tab]')??[]);
+		const index=buttons.indexOf(event.currentTarget),count=buttons.length;
+		const target=event.key==='ArrowRight'?(index+1)%count:event.key==='ArrowLeft'?(index+count-1)%count:event.key==='Home'?0:event.key==='End'?count-1:null;
+		if(target!==null){event.preventDefault();buttons[target]?.click();buttons[target]?.focus();}
+	};
+	return <section className="browser-chrome" aria-label={t('common.browser')} data-presentation={presentation}>
+		<div className="browser-tab-bar">
+			<div className="browser-tabs" role="tablist" aria-label={t('browserPanel.redesign.tabs')}>
+				{infos.map(tab=><div key={tab.id} className="browser-tab" data-active={!activeTool&&tab.active}>
+					<button type="button" className="browser-tab-select" role="tab" aria-selected={!activeTool&&tab.active} tabIndex={!activeTool&&tab.active?0:-1} aria-controls="browser-current-page" title={tab.url||t('browserPanel.newTab')} onClick={()=>selectWebTab(tab.id)} onAuxClick={event=>{if(event.button===1)closeWebTab(tab.id);}} onKeyDown={moveTab}>{tab.loading?<LoaderCircle className="animate-spin"/>:<Globe/>}<span>{tab.title||tab.url||t('browserPanel.newTab')}</span></button>
+					<button type="button" className="browser-tab-close" aria-label={t('browserPanel.closeTab')} onClick={()=>closeWebTab(tab.id)}><X/></button>
+				</div>)}
+				{toolTabs.map(tool=><div key={tool.key} className="browser-tab" data-active={activeTool===tool.key}>
+					<button type="button" className="browser-tab-select" role="tab" aria-selected={activeTool===tool.key} tabIndex={activeTool===tool.key?0:-1} aria-controls={`browser-tool-${tool.key}`} onClick={()=>onSelectTool?.(tool.key)} onAuxClick={event=>{if(event.button===1)closeToolTab(tool.key);}} onKeyDown={moveTab}>{tool.icon}<span>{tool.tabLabel??tool.title}</span></button>
+					<button type="button" className="browser-tab-close" aria-label={`${t('browserPanel.closeTab')} ${tool.tabLabel??(typeof tool.title==='string'?tool.title:tool.key)}`} onClick={()=>closeToolTab(tool.key)}><X/></button>
+				</div>)}
 			</div>
+			{availableTools.length>0?<DropdownMenu><DropdownMenuTrigger asChild><button type="button" className="browser-icon-button" aria-label={t('browserPanel.createTab')} title={t('browserPanel.createTab')}><Plus/></button></DropdownMenuTrigger><DropdownMenuContent align="start">
+				<DropdownMenuItem onSelect={createHomeTab}><Plus/>{t('browserPanel.newTab')}</DropdownMenuItem><DropdownMenuSeparator/>
+				{availableTools.map(tool=><DropdownMenuItem key={tool.key} onSelect={()=>onOpenTool?.(tool.key)}>{tool.icon}{tool.title}</DropdownMenuItem>)}
+			</DropdownMenuContent></DropdownMenu>:<button type="button" className="browser-icon-button" aria-label={t('browserPanel.createTab')} title={t('browserPanel.createTab')} onClick={createHomeTab}><Plus/></button>}
 
-			{/* 工具栏：后退/前进/刷新 + 地址胶囊。未编辑时显示紧凑地址（省协议），
-			    点击后显示完整 URL 并全选，Esc 还原，回车导航（作用于活动标签） */}
-			<div className="flex items-center gap-x-0.5">
-				<Button
-					variant="ghost"
-					size="icon-sm"
-					disabled={!nav.back}
-					onClick={() => surfaceAction((s) => s.back())}
-					aria-label={t('browserPanel.back')}
-				>
-					<ArrowLeft />
-				</Button>
-				<Button
-					variant="ghost"
-					size="icon-sm"
-					disabled={!nav.forward}
-					onClick={() => surfaceAction((s) => s.forward())}
-					aria-label={t('browserPanel.forward')}
-				>
-					<ArrowRight />
-				</Button>
-				<Button
-					variant="ghost"
-					size="icon-sm"
-					// 没加载过任何页面时禁用：webview 上「刷新一个不存在的页面」
-					// 只能如实报错（见 createWebviewSurface 的 requireOpened）
-					disabled={!current}
-					onClick={() => surfaceAction((s) => s.reload())}
-					aria-label={t('browserPanel.reload')}
-				>
-					{loading ? <LoaderCircle className="animate-spin" /> : <RotateCw />}
-				</Button>
-				{enableElementPicker ? (
-					<Button
-						variant="ghost"
-						size="icon-sm"
-						disabled={!current}
-						aria-pressed={picking}
-						className={cn(picking && 'bg-primary/10 text-primary')}
-						title={t('browserPanel.pickElementHint')}
-						onClick={() => (picking ? stopPicking() : void startPicking())}
-						aria-label={t('browserPanel.pickElement')}
-					>
-						<SquareDashedMousePointer />
-					</Button>
-				) : null}
-				<Button
-					variant="ghost"
-					size="icon-sm"
-					disabled={!current}
-					title={t('browserPanel.openInBrowserHint')}
-					onClick={() => {
-						if (current) window.open(current, '_blank', 'noopener,noreferrer');
-					}}
-					aria-label={t('browserPanel.openInBrowser')}
-				>
-					<ExternalLink />
-				</Button>
-				<div
-					title={title || current || undefined}
-					className={cn(
-						'flex h-7 min-w-0 flex-1 items-center gap-x-1.5 rounded-rect px-2.5 transition-colors',
-						editing ? 'bg-background ring-1 ring-ring' : 'bg-surface-muted',
-					)}
-				>
-					{loading ? (
-						<LoaderCircle className="size-3 shrink-0 animate-spin text-muted-foreground" />
-					) : (
-						<Globe className="size-3 shrink-0 text-muted-foreground" />
-					)}
-					<input
-						className="h-full min-w-0 flex-1 cursor-text bg-transparent text-[11px] outline-none placeholder:text-muted-foreground"
-						placeholder={t('browserPanel.urlPlaceholder')}
-						value={editing ? draft : prettyUrl(draft)}
-						readOnly={!editing}
-						onFocus={(e) => {
-							setEditing(true);
-							e.currentTarget.select();
-						}}
-						onChange={(e) => setDraft(e.target.value)}
-						onBlur={() => setEditing(false)}
-						onKeyDown={(e) => {
-							if (e.key === 'Enter') {
-								setEditing(false);
-								void go(draft);
-							}
-							if (e.key === 'Escape') {
-								setDraft(current);
-								setEditing(false);
-								e.currentTarget.blur();
-							}
-						}}
-						spellCheck={false}
-					/>
-				</div>
-			</div>
-
-			{error ? (
-				<div className="flex items-start gap-x-1.5 rounded-md border border-destructive bg-destructive-soft px-2 py-1.5 text-[11px] text-destructive">
-					<TriangleAlert className="mt-0.5 size-3 shrink-0" />
-					<span className="min-w-0 break-words">{error}</span>
-				</div>
-			) : null}
-
-			{/* 页面占位区。真正的 webview 常驻在 body 下的宿主里（见模块级标签管理），
-			    打开时逐帧对齐到这里；关闭/切页时宿主藏起来但页面不销毁。 */}
-			<div
-				ref={pageRef}
-				className={cn(
-					'min-h-0 flex-1 overflow-hidden rounded-md border border-border bg-background',
-				)}
-			/>
-
-			{kind === 'iframe' ? (
-				<p className="px-0.5 text-[10px] leading-relaxed text-muted-foreground">
-					{t('browserPanel.iframeFallbackHint')}
-				</p>
-			) : null}
+			{presentation==='panel'?<button type="button" className="browser-icon-button" aria-label={t('browserPanel.redesign.expand')} title={t('browserPanel.redesign.expand')} onClick={()=>navigate('/browser',{state:{browserReturnTo:contextPath}})}><Maximize2/></button>:contextPath?<button type="button" className="browser-icon-button" aria-label={t('browserPanel.redesign.sideChat')} title={t('browserPanel.redesign.sideChat')} onClick={returnToChat}><Minimize2/></button>:null}
+			{onClose&&<button type="button" className="browser-icon-button browser-close-panel" aria-label={t('panelDock.close')} title={t('panelDock.close')} onClick={onClose}><X/></button>}
 		</div>
-	);
+		{!activeTool&&<div className="browser-toolbar">
+			<div className="browser-navigation">
+				<button type="button" className="browser-icon-button" disabled={!nav.back} onClick={()=>surfaceAction(surface=>surface.back())} aria-label={t('browserPanel.back')}><ArrowLeft/></button>
+				<button type="button" className="browser-icon-button" disabled={!nav.forward} onClick={()=>surfaceAction(surface=>surface.forward())} aria-label={t('browserPanel.forward')}><ArrowRight/></button>
+				<span className="browser-navigation-separator"/>
+				<button type="button" className="browser-icon-button" disabled={!current} onClick={()=>surfaceAction(surface=>surface.reload())} aria-label={t('browserPanel.reload')}>{loading?<LoaderCircle className="animate-spin"/>:<RotateCw/>}</button>
+			</div>
+			<div className="browser-address" data-editing={editing}>
+				<input ref={addressRef} aria-label={t('browserPanel.redesign.address')} placeholder={t('browserPanel.redesign.address')} value={editing?draft:prettyUrl(current)} onFocus={()=>{setDraft(current);setEditing(true);requestAnimationFrame(()=>addressRef.current?.select());}} onChange={event=>setDraft(event.target.value)} onBlur={()=>setEditing(false)} onKeyDown={event=>{
+					if(event.key==='Enter'&&!event.nativeEvent.isComposing&&event.nativeEvent.keyCode!==229){event.preventDefault();setEditing(false);event.currentTarget.blur();void go(draft);}
+					if(event.key==='Escape'){setEditing(false);event.currentTarget.blur();}
+				}} spellCheck={false}/>
+			</div>
+			<div className="browser-toolbar-actions">
+				<button type="button" className="browser-icon-button" disabled={!enableElementPicker||!current||!canDock} aria-pressed={picking} aria-label={t('browserPanel.pickElement')} title={t('browserPanel.pickElementHint')} onClick={()=>picking?stopPicking():void startPicking()}><SquareDashedMousePointer/></button>
+				<DropdownMenu><DropdownMenuTrigger asChild><button type="button" className="browser-icon-button" aria-label={t('browserPanel.redesign.more')}><MoreHorizontal/></button></DropdownMenuTrigger><DropdownMenuContent align="end">
+					<DropdownMenuItem onSelect={createHomeTab}><Plus/>{t('browserPanel.newTab')}</DropdownMenuItem>
+					<DropdownMenuItem disabled={!current} onSelect={()=>{if(current)window.open(current,'_blank','noopener,noreferrer');}}><ExternalLink/>{t('browserPanel.openInBrowser')}</DropdownMenuItem>
+					{enableElementPicker&&<DropdownMenuItem disabled={!current||!canDock} onSelect={()=>picking?stopPicking():void startPicking()}><SquareDashedMousePointer/>{t('browserPanel.pickElement')}</DropdownMenuItem>}
+					<DropdownMenuSeparator/><DropdownMenuItem onSelect={()=>openSettings('general')}><Settings2/>{t('common.settings')}</DropdownMenuItem>
+				</DropdownMenuContent></DropdownMenu>
+			</div>
+		</div>
+		}
+		{!activeTool&&error&&<div className="browser-error" role="alert"><TriangleAlert/><span>{error}</span></div>}
+		<div ref={pageRef} id="browser-current-page" role="tabpanel" hidden={!!activeTool} data-browser-placeholder="true" className="browser-page-area">
+			{!current&&<BrowserNewTab recommendations={recommendations} onNavigate={url=>void go(url)} onNewTab={createHomeTab} onSettings={()=>openSettings('general')} onChat={canDock?returnToChat:undefined} onTool={canUseWorkTools?openTool:undefined}/>}
+		</div>
+		{toolTabs.map(tool=><div key={tool.key} id={`browser-tool-${tool.key}`} role="tabpanel" hidden={activeTool!==tool.key} className="browser-tool-page">
+			{tool.actions&&<div className="flex shrink-0 justify-end border-b border-border px-4 py-2">{tool.actions}</div>}
+			<RetainedToolBody active={activeTool===tool.key}><Suspense fallback={<div role="status" className="p-4 text-sm text-muted-foreground">{t('common.loading')}</div>}>{tool.content}</Suspense></RetainedToolBody>
+		</div>)}
+		{!activeTool&&kind==='iframe'&&current&&<p className="browser-fallback-hint">{t('browserPanel.redesign.webHint')}</p>}
+	</section>;
 }

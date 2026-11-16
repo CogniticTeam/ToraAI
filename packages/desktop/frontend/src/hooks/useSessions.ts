@@ -35,17 +35,16 @@ export function useSessions(agentId: string | null) {
 	const {
 		data,
 		isPending,
+		isFetching,
 		error,
 		refetch: runRefetch,
 	} = useQuery({
 		queryKey: [...SESSIONS_KEY, agentId],
 		queryFn: () => sessionApi.list(agentId as string).then((res) => res.sessions),
 		enabled: agentId !== null,
-		// This list carries `is_running` and team membership, both of
-		// which move underneath the page. Sharing one copy between the
-		// two mounts is the point here, not skipping the read — so a
-		// view that needs it still re-reads it when it mounts.
-		staleTime: 0,
+		// 同一聊天页会被侧栏、路由层和视口同时读取。短缓存窗口只用于合并
+		// 同一轮挂载请求；写操作与 SSE 事件仍会主动失效或刷新它。
+		staleTime: 5_000,
 	});
 
 	/** Drop every agent's list, so both mounts re-read after a write. */
@@ -84,18 +83,23 @@ export function useSessions(agentId: string | null) {
 		async (sessionId: string, body: UpdateSessionRequest) => {
 			if (!agentId) throw new Error('No agent selected');
 			const res = await sessionApi.update(sessionId, agentId, body);
-			await invalidate();
+			await queryClient.cancelQueries({ queryKey: [...SESSIONS_KEY, agentId] });
+			queryClient.setQueryData<SessionView[]>([...SESSIONS_KEY, agentId], current => current?.map(view =>
+				view.session.id === res.id ? { ...view, session: res } : view,
+			));
+			void invalidate();
 			return res;
 		},
-		[agentId, invalidate],
+		[agentId, invalidate, queryClient],
 	);
 
-	/** Deletes a session and refreshes the list. */
+	/** Deletes on the server first, then allows a visual exit before refreshing all lists. */
 	const remove = useCallback(
-		async (sessionId: string) => {
+		async (sessionId: string, beforeRefresh?: () => Promise<void>) => {
 			if (!agentId) throw new Error('No agent selected');
 			await sessionApi.delete(sessionId, agentId);
-			await invalidate();
+			try { await beforeRefresh?.(); }
+			finally { await invalidate(); }
 		},
 		[agentId, invalidate],
 	);
@@ -103,6 +107,7 @@ export function useSessions(agentId: string | null) {
 	return {
 		sessions: data ?? NO_SESSIONS,
 		loading: agentId !== null && isPending,
+		fetching: agentId !== null && isFetching,
 		error: error as Error | null,
 		refetch,
 		create,

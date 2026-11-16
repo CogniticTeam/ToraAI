@@ -38,32 +38,50 @@ export interface InviteConfig {
 	invite_description?: string | null;
 }
 
+export interface ReviewConfig {
+	enabled?: boolean;
+	max_rounds?: number;
+	min_tool_calls?: number;
+	only_after_mutation?: boolean;
+}
+
 // ─── Agent ────────────────────────────────────────────────────────────────────
 
 export interface AgentData {
 	id: string;
 	name: string;
+	avatar?: string | null;
+	personality?: string;
+	chat_model_config?: ChatModelConfig | null;
 	system_prompt: string;
 	context_config: ContextConfig;
 	react_config: ReActConfig;
+	review_config: ReviewConfig;
 	invite_config: InviteConfig;
 }
 
 export interface AgentView extends RecordBase {
 	user_id: string;
+	builtin?: 'covey';
 	data: AgentData;
 	/**
 	 * Whether the current viewer may PATCH/DELETE this agent. `false`
-	 * for agents shared to the viewer with read-only permission.
+	 * for built-in roles and agents shared with read-only permission.
 	 */
 	editable: boolean;
 }
 
 export interface CreateAgentRequest {
+	/** Self-declaration for this save only; never stored in AgentData. */
+	age_confirmation?: 'adult' | 'minor';
 	name: string;
+	avatar?: string | null;
+	personality?: string;
+	chat_model_config?: ChatModelConfig | null;
 	system_prompt?: string;
 	context_config?: ContextConfig;
 	react_config?: ReActConfig;
+	review_config?: ReviewConfig;
 	invite_config?: InviteConfig;
 }
 
@@ -72,10 +90,16 @@ export interface CreateAgentResponse {
 }
 
 export interface UpdateAgentRequest {
+	/** Self-declaration for this save only; never stored in AgentData. */
+	age_confirmation?: 'adult' | 'minor';
 	name?: string;
+	avatar?: string | null;
+	personality?: string;
+	chat_model_config?: ChatModelConfig | null;
 	system_prompt?: string;
 	context_config?: ContextConfig;
 	react_config?: ReActConfig;
+	review_config?: ReviewConfig;
 	invite_config?: InviteConfig;
 }
 
@@ -103,7 +127,7 @@ export interface AgentSchemaResponse {
  * its section grouping directly from `schema.properties`:
  *   - top-level scalar/textarea/boolean properties → "identity" section
  *   - top-level `object`-typed properties (currently `context_config`,
- *     `react_config`, and `invite_config`) → one section each
+ *     `react_config`, `review_config`, and `invite_config`) → one section each
  */
 export interface AgentSchemaV2Response {
 	schema: JSONSchema;
@@ -127,6 +151,10 @@ export type SessionOrigin =
 export type SessionSourceKind = SessionOrigin['type'];
 
 export interface SessionConfig {
+	application_mode?: 'tochat' | 'tocode';
+	task_mode?: 'chat' | 'work';
+	model_source?: 'official' | 'custom';
+	web_search?: boolean;
 	name: string;
 	/** Who owns `name` — see the backend's `SessionNaming`. */
 	naming: { auto: boolean };
@@ -165,6 +193,12 @@ export interface SessionRecord extends RecordBase {
 }
 
 export interface CreateSessionRequest {
+	/** UI language captured when the first message is sent, for automatic naming. */
+	title_language?: string;
+	application_mode?: 'tochat' | 'tocode';
+	task_mode?: 'chat' | 'work';
+	model_source?: 'official' | 'custom';
+	web_search?: boolean;
 	agent_id: string;
 	workspace_id?: string;
 	chat_model_config?: ChatModelConfig | null;
@@ -191,6 +225,7 @@ export interface InterruptSessionResponse {
 }
 
 export interface UpdateSessionRequest {
+	web_search?: boolean;
 	name?: string;
 	chat_model_config?: ChatModelConfig;
 	/**
@@ -464,6 +499,8 @@ import type {
 import type { ContentBlock, Msg } from '@agentscope-ai/agentscope/message';
 
 export interface ChatRequest {
+	/** Presentation for this run; work history keeps the same stored session. */
+	view_mode?: 'tocode' | 'tochat';
 	agent_id: string;
 	session_id: string;
 	input: Msg | Msg[] | UserConfirmResultEvent | ExternalExecutionResultEvent | null;
@@ -890,6 +927,7 @@ export interface ModelCard {
 
 export interface ListModelRequest {
 	provider: string;
+	credential_id?: string;
 }
 
 export interface ListModelResponse {

@@ -1,19 +1,20 @@
 {
-  "name": "@vega/desktop",
-  "version": "0.1.0",
+  "name": "@tora/desktop",
+  "version": "1.1.1",
   "type": "module",
-  "description": "Vega 桌面版（Electron 壳：启动本地 ASAPI 服务并托管 agentscope 风格前端）",
+  "description": "Tora 桌面版（Electron 壳：启动本地 ASAPI 服务并托管 agentscope 风格前端）",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "build:ui": "cd frontend && npm run build",
-    "dist:mac": "npm run build:ui && electron-builder --mac dmg --universal --publish never",
+    "build:folia": "node ../../scripts/build-folia.mjs",
+    "build:ui": "npm run build:folia && cd frontend && npm run build",
+    "dist:mac": "npm run build:ui && electron-builder --mac dmg zip --universal --publish never",
     "dist:win": "npm run build:ui && electron-builder --win nsis --x64 --publish never",
-    "release:mac": "npm run build:ui && electron-builder --mac dmg --universal --publish always",
+    "release:mac": "npm run build:ui && electron-builder --mac dmg zip --universal --publish always",
     "release:win": "npm run build:ui && electron-builder --win nsis --x64 --publish always"
   },
   "devDependencies": {
-    "electron": "33.4.11",
+    "electron": "44.4.3",
     "electron-builder": "^26.15.3"
   },
   "dependencies": {
@@ -21,33 +22,48 @@
   },
   "build": {
     "appId": "com.cocode.desktop",
-    "productName": "CoCode",
+    "productName": "Tora",
     "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
     "directories": {
       "output": "release"
     },
     "files": [
-      "**/*",
-      "!frontend/node_modules/**",
-      "!frontend/src/**",
-      "!frontend/package-lock.json"
+      "*.js",
+      "*.cjs",
+      "*.json",
+      "assets/**/*"
     ],
     "extraResources": [
       {
         "from": "../core",
-        "to": "core"
+        "to": "core",
+        "filter": [
+          "src/**/*",
+          "package.json"
+        ]
       },
       {
         "from": "frontend/dist",
         "to": "desktop/frontend/dist"
+      },
+      {
+        "from": "folia",
+        "to": "folia",
+        "filter": ["server.mjs", "netease-runtime.mjs", "embedded-sw.js", "package.json", "package-lock.json", "UPSTREAM.json", "LICENSE.folia.txt", "dist/**/*", "upstream-api/**/*", "node_modules/**/*"]
       }
     ],
     "mac": {
+      "artifactName": "${productName}-${version}-mac.${ext}",
       "target": [
-        "dmg"
+        "dmg",
+        "zip"
       ],
       "icon": "assets/icon.icns",
-      "identity": null
+      "minimumSystemVersion": "13.0",
+      "hardenedRuntime": true,
+      "entitlements": "assets/entitlements.mac.plist",
+      "entitlementsInherit": "assets/entitlements.mac.inherit.plist",
+      "notarize": true
     },
     "win": {
       "target": [
@@ -61,8 +77,8 @@
     },
     "publish": {
       "provider": "github",
-      "owner": "CoCodeAgent",
-      "repo": "CoCode",
+      "owner": "CogniticTeam",
+      "repo": "ToraAI",
       "releaseType": "release"
     }
   }

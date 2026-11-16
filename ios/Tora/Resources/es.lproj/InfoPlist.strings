@@ -1,0 +1,4 @@
+/* Static app localization; edit via the localization manifest and translation data. */
+"NSCameraUsageDescription" = "Sirve para hacer fotos y enviarlas como adjuntos del chat al modelo que elijas.";
+"NSMicrophoneUsageDescription" = "Sirve para mantener pulsado y hablar; la grabación se envía directamente a DeepSeek para transcribirla. Suelta para enviar y desliza hacia arriba para cancelar.";
+"NSPhotoLibraryAddUsageDescription" = "Para guardar las imágenes que elijas en tu fototeca.";

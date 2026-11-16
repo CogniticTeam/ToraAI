@@ -1,20 +1,20 @@
 import type { PermissionContext } from '@agentscope-ai/agentscope/permission';
 import type { TaskContext } from '@agentscope-ai/agentscope/state';
 import {
-	Activity,
 	BookText,
-	ChevronDown,
 	Database,
 	GitCompare,
 	Globe,
 	History,
 	ListTodo,
 	PanelRight,
+	Webhook,
 	ShieldCheck,
 	SquareTerminal,
 	UsersRound,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 
 import type {
@@ -25,50 +25,59 @@ import type {
 } from '@/api';
 import { sessionApi, skillApi } from '@/api';
 import MCPSvg from '@/assets/images/mcp.svg?react';
+import { HumanVerificationControl } from '@/components/auth/HumanVerificationControl';
 import { ChatContent } from '@/components/chat/ChatContent.tsx';
+import { ChatMusicLyrics } from '@/components/chat/ChatMusicLyrics';
 import { QuestionPanel } from '@/components/chat/QuestionPanel';
 import { SubagentHitlCard } from '@/components/chat/SubagentHitlCard';
-import { BrowserPanel } from '@/components/panel/BrowserPanel';
-import { CheckpointPanel } from '@/components/panel/CheckpointPanel';
-import { DiffPanel } from '@/components/panel/DiffPanel';
-import { KnowledgeBasePanel } from '@/components/panel/KnowledgeBasePanel';
-import { McpPanel } from '@/components/panel/McpPanel';
+import { WindowDragRegion } from '@/components/layout/WindowDragRegion';
 import { PanelDock, type PanelDescriptor, type PanelKey } from '@/components/panel/PanelDock.tsx';
-import { PermissionPanel } from '@/components/panel/PermissionPanel';
-import { SkillPanel } from '@/components/panel/SkillPanel';
-import { TaskPanel } from '@/components/panel/TaskPanel';
-import { TeamPanel } from '@/components/panel/TeamPanel';
-import { TerminalPanel } from '@/components/panel/TerminalPanel';
-import { TracePanel } from '@/components/panel/TracePanel';
 import { KnowledgeBaseParametersPopover } from '@/components/popover/KnowledgeBaseParametersPopover';
+import { AgentSelect } from '@/components/select/AgentSelect';
 import { LlmSelect } from '@/components/select/LlmSelect';
 import { PermissionModeSelect } from '@/components/select/PermissionModeSelect.tsx';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
-	DropdownMenu,
-	DropdownMenuCheckboxItem,
-	DropdownMenuContent,
-	DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import {
-	ResizableHandle,
 	ResizablePanel,
 	ResizablePanelGroup,
 } from '@/components/ui/resizable.tsx';
 import { SidebarTrigger } from '@/components/ui/sidebar';
-import { useAvailableModels } from '@/hooks/useAvailableModels';
-import { useCocodeData } from '@/hooks/useCocodeData';
+import { useAgents } from '@/hooks/useAgents';
+import { isChatModelAvailable, useAvailableModels } from '@/hooks/useAvailableModels';
+import { useRoleModel } from '@/hooks/useRoleModel';
 import { useKnowledgeBaseMiddlewareSchema } from '@/hooks/useKnowledgeBaseMiddlewareSchema';
 import { useKnowledgeBases } from '@/hooks/useKnowledgeBases';
 import { useMessages } from '@/hooks/useMessages';
+import {useMotionSettings} from '@/hooks/useMotionSettings';
 import { useSessions } from '@/hooks/useSessions';
+import { useToraData } from '@/hooks/useToraData';
 import { useWorkspace } from '@/hooks/useWorkspace.ts';
 import { useWorkspaceStatus } from '@/hooks/useWorkspaceStatus';
 import { useTranslation } from '@/i18n/useI18n';
-import { OPEN_PANEL_EVENT } from '@/lib/openPanel';
+import {takeBrowserPanel} from '@/lib/browserStart';
+import { OPEN_PANEL_EVENT, type PanelOpenDetail } from '@/lib/openPanel';
 import { openSettings } from '@/lib/openSettings';
+import {normalizePanelLayout,openPanelInLayout,closePanelInLayout,readPanelVisibility,rememberPanelVisibility} from '@/lib/panelTabs';
 import { getProjectDisplayName, PROJECT_NAMES_CHANGED_EVENT } from '@/lib/projectNaming';
+import { humanVerificationNeeded, canUseWorkModel, modelAvailable, modelRequirementLabel } from '@/lib/tochatModels';
+import { isBuiltinCredential } from '@/lib/tochatModels';
+import {restoreUIState,useUICheckpoint} from '@/lib/uiCheckpoint';
+import { getToken } from '@/utils/authStore';
+import { syncBuiltinModelAuth } from '@/utils/modelSync';
+
+// 侧栏内容不属于首屏；只在用户真正打开时下载和解析对应模块。
+const BrowserPanel = lazy(async () => ({ default: (await import('@/components/panel/BrowserPanel')).BrowserPanel }));
+const CheckpointPanel = lazy(async () => ({ default: (await import('@/components/panel/CheckpointPanel')).CheckpointPanel }));
+const DiffPanel = lazy(async () => ({ default: (await import('@/components/panel/DiffPanel')).DiffPanel }));
+const KnowledgeBasePanel = lazy(async () => ({ default: (await import('@/components/panel/KnowledgeBasePanel')).KnowledgeBasePanel }));
+const McpPanel = lazy(async () => ({ default: (await import('@/components/panel/McpPanel')).McpPanel }));
+const PermissionPanel = lazy(async () => ({ default: (await import('@/components/panel/PermissionPanel')).PermissionPanel }));
+const SkillPanel = lazy(async () => ({ default: (await import('@/components/panel/SkillPanel')).SkillPanel }));
+const TaskPanel = lazy(async () => ({ default: (await import('@/components/panel/TaskPanel')).TaskPanel }));
+const TeamPanel = lazy(async () => ({ default: (await import('@/components/panel/TeamPanel')).TeamPanel }));
+const TerminalPanel = lazy(async () => ({ default: (await import('@/components/panel/TerminalPanel')).TerminalPanel }));
+const HooksPanel = lazy(async () => ({ default: (await import('@/components/panel/HooksPanel')).HooksPanel }));
 
 interface ChatViewportProps {
 	/**
@@ -100,9 +109,6 @@ interface ChatViewportProps {
 	onSessionCreated?: (sessionId: string) => void;
 }
 
-/** Maximum number of panels stacked in a single dock column. */
-const MAX_PANELS_PER_COLUMN = 2;
-
 /** localStorage key holding the dock layout across page navigations. */
 const PANEL_LAYOUT_KEY = 'chat_panel_layout';
 
@@ -117,7 +123,7 @@ const KNOWN_PANELS: Record<PanelKey, true> = {
 	team: true,
 	checkpoint: true,
 	diff: true,
-	trace: true,
+	hooks: true,
 	browser: true,
 	terminal: true,
 };
@@ -132,47 +138,10 @@ function loadPanelLayout(): PanelKey[][] {
 	try {
 		const parsed: unknown = JSON.parse(localStorage.getItem(PANEL_LAYOUT_KEY) ?? '[]');
 		if (!Array.isArray(parsed)) return [];
-		return parsed
-			.map((column: unknown) =>
-				Array.isArray(column)
-					? column.filter((key): key is PanelKey => key in KNOWN_PANELS)
-					: [],
-			)
-			.filter((column) => column.length > 0);
+		return normalizePanelLayout(parsed);
 	} catch {
 		return [];
 	}
-}
-
-/**
- * Insert a panel into the dock layout. Scans columns left to right and
- * appends to the first one with spare room; if every column is full a
- * new rightmost column is created. No-op when the panel is already
- * open.
- *
- * @param layout - The current column/panel arrangement.
- * @param key - The panel to open.
- * @returns A new layout array (the input is never mutated).
- */
-function openPanelInLayout(layout: PanelKey[][], key: PanelKey): PanelKey[][] {
-	if (layout.some((column) => column.includes(key))) return layout;
-	const targetIndex = layout.findIndex((column) => column.length < MAX_PANELS_PER_COLUMN);
-	if (targetIndex === -1) return [...layout, [key]];
-	return layout.map((column, index) => (index === targetIndex ? [...column, key] : column));
-}
-
-/**
- * Remove a panel from the dock layout, dropping its column entirely if
- * it becomes empty.
- *
- * @param layout - The current column/panel arrangement.
- * @param key - The panel to close.
- * @returns A new layout array (the input is never mutated).
- */
-function closePanelInLayout(layout: PanelKey[][], key: PanelKey): PanelKey[][] {
-	return layout
-		.map((column) => column.filter((panelKey) => panelKey !== key))
-		.filter((column) => column.length > 0);
 }
 
 /**
@@ -197,26 +166,55 @@ function closePanelInLayout(layout: PanelKey[][], key: PanelKey): PanelKey[][] {
  */
 export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionCreated }: ChatViewportProps) {
 	const { t } = useTranslation();
-	const { sessions, refetch: refetchSessions } = useSessions(agentId);
-	const { groups } = useAvailableModels();
-
-	// 还没有会话时，模型/工作目录/权限模式先记在这里；第一条消息发送、
-	// 会话被自动创建时经 newSessionExtras 一起带过去 —— 否则三个控件在
-	// 空状态下要么禁用、要么选了被静默丢掉。
-	const [selectedModel, setSelectedModel] = useState<ChatModelConfig | null>(null);
+	const navigate = useNavigate();
+	const { sessionId: requestedSessionId } = useParams();
+	const { agents } = useAgents();
+	const agent = agents.find(item => item.id === agentId);
+	const { sessions, loading: sessionsLoading, fetching: sessionsFetching, error: sessionsError, refetch: refetchSessions, update: updateSession } = useSessions(agentId);
+	const view = sessions.find(item => item.session.id === sessionId) ?? null;
+	const sessionPending = !!requestedSessionId && !sessionId && (sessionsLoading || sessionsFetching || !!sessionsError);
+	const {effective,clickEnabled}=useMotionSettings();
+	const [quotaLive,setQuotaLive] = useState(false);
+	const { groups, loading: modelsLoading, builtinQuota, builtinUnavailable, refetch: refreshAvailableModels } = useAvailableModels(quotaLive, false);
+	const { model: selectedModel, selectModel, sessionCreated: rememberCreatedSession } = useRoleModel({
+		agentId, sessionId, sessionModel: view?.session.config.chat_model_config, groups, modelsLoading,
+		defaultModel: agent?.data.chat_model_config, checkpointKey: 'code-model', pending: sessionPending,
+	});
+	const modelUnavailable = !!selectedModel && !modelsLoading && !isChatModelAvailable(groups, selectedModel);
+	const builtinAccountToken = getToken();
+	const builtinSelected = isBuiltinCredential(selectedModel?.credential_id);
+	const needsHumanVerification=builtinSelected&&humanVerificationNeeded(selectedModel?.model||'',builtinQuota);
+	const modelLocked = builtinSelected && !!builtinQuota && !modelAvailable(selectedModel?.model||'',builtinQuota.models,'tocode');
+	const builtinBlocked = builtinSelected && (!builtinQuota?.enabled || builtinUnavailable || !canUseWorkModel(selectedModel?.model||'',builtinQuota,'tocode'));
 	const [selectedKnowledgeConfig, setSelectedKnowledgeConfig] =
 		useState<SessionKnowledgeConfig | null>(null);
-	const [selectedPermissionMode, setSelectedPermissionMode] = useState<string>('default');
-	const [selectedCwd, setSelectedCwd] = useState<string | null>(null);
+	const [selectedPermissionMode, setSelectedPermissionMode] = useState<string>(()=>restoreUIState('code-permission','default'));
+	const [selectedCwd, setSelectedCwd] = useState<string | null>(()=>restoreUIState('code-cwd',null));
+	useUICheckpoint('code-cwd',selectedCwd);useUICheckpoint('code-permission',selectedPermissionMode);
 	const [projectNamesVersion, setProjectNamesVersion] = useState(0);
 	const [credentialRefetchTrigger] = useState(0);
 	const [tasksContext, setTasksContext] = useState<TaskContext | null>(null);
 	const [permissionContext, setPermissionContext] = useState<PermissionContext | null>(null);
 	const [configPending, setConfigPending] = useState(false);
-	// Dock layout: columns laid out left→right, each holding up to 2
-	// panels stacked top→bottom. Open order determines placement.
+	const configLock = useRef(false);
+	const configScope = useRef(0);
+	useEffect(() => {
+		configScope.current += 1;
+		configLock.current = false;
+		setConfigPending(false);
+	}, [agentId, sessionId]);
+	// One tool-tab dock. Old column layouts are migrated on load.
 	// Persisted so leaving and returning to /chat keeps the same panels.
 	const [panelLayout, setPanelLayout] = useState<PanelKey[][]>(loadPanelLayout);
+	const [dockVisible,setDockVisible] = useState(() => restoreUIState('code-dock-visible',readPanelVisibility()));
+	useEffect(() => rememberPanelVisibility(dockVisible), [dockVisible]);
+	useUICheckpoint('code-dock-visible',dockVisible);
+	const [activePanel,setActivePanel] = useState<PanelKey | null>(() => localStorage.getItem('chat_panel_active') as PanelKey | null);
+	useEffect(() => {if(activePanel)localStorage.setItem('chat_panel_active',activePanel);else localStorage.removeItem('chat_panel_active');},[activePanel]);
+	const [recordedDiff, setRecordedDiff] = useState<{scope: string; diff: string; root?: string} | null>(null);
+	const diffScope = `${agentId}:${sessionId}`;
+	const selectedDiff = recordedDiff?.scope === diffScope ? recordedDiff : null;
+	const openPanels = useMemo(() => new Set(dockVisible ? panelLayout.flat() : []), [panelLayout,dockVisible]);
 
 	useEffect(() => {
 		localStorage.setItem(PANEL_LAYOUT_KEY, JSON.stringify(panelLayout));
@@ -245,6 +243,8 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 		if (next.some((v) => v.session.id === sessionId && v.team)) {
 			// `openPanelInLayout`, not `togglePanel` — the latter would
 			// close a panel the user already has open.
+			setDockVisible(true);
+			setActivePanel('team');
 			setPanelLayout((layout) => openPanelInLayout(layout, 'team'));
 		}
 		onSessionsChanged?.();
@@ -301,11 +301,14 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 				setTasksContext(incoming);
 				if (incoming.tasks.length > 0 && taskPanelOpenedForRef.current !== sessionId) {
 					taskPanelOpenedForRef.current = sessionId;
+					setDockVisible(true);
+					setActivePanel('plan');
 					setPanelLayout((layout) => openPanelInLayout(layout, 'plan'));
 				}
 			}
 			if (value.permission_context) {
 				setPermissionContext(value.permission_context as PermissionContext);
+				setSelectedPermissionMode((value.permission_context as PermissionContext).mode ?? 'default');
 			}
 		},
 		[sessionId],
@@ -323,20 +326,28 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 		answerQuestion,
 		interrupt,
 		reloadHistory,
+		deleteMessage,
 	} = useMessages(agentId, sessionId, {
+		viewMode: 'tocode',
 		onTeamUpdated: handleTeamUpdated,
 		onStateUpdated: handleStateUpdated,
 		onSessionUpdated: handleSessionUpdated,
 		onContextCompacted: handleContextCompacted,
-		onSessionCreated,
+		onSessionCreated: id => { rememberCreatedSession(id); onSessionCreated?.(id); },
 		// A model picked before the session exists lives only in
 		// `selectedModel` — hand it to the session auto-created on the
 		// first send, so the pick survives into the conversation.
 		// 工作目录与权限模式同理：无会话时先记本地，建会话时一并带上。
+		beforeSend: async () => {
+			if (!builtinSelected) return;
+			if (!builtinAccountToken || builtinAccountToken !== getToken()) throw new Error(t('modelSection.errors.loginRequired'));
+			await syncBuiltinModelAuth();
+			if (builtinAccountToken !== getToken()) throw new Error(t('modelSection.errors.loginRequired'));
+		},
 		newSessionExtras: () => ({
 			...(selectedModel ? { chat_model_config: selectedModel } : {}),
 			...(selectedCwd ? { cwd: selectedCwd } : {}),
-			...(selectedPermissionMode !== 'default' ? { permission_mode: selectedPermissionMode } : {})
+			...(selectedPermissionMode !== 'default' ? { permission_mode: selectedPermissionMode } : {}),
 		}),
 	});
 	const {
@@ -350,47 +361,49 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 		uploadSkill,
 		addSkillsFromLibrary,
 		removeSkill,
-	} = useWorkspace(agentId, sessionId);
+	} = useWorkspace(agentId, sessionId, { loadMcp: openPanels.has('mcp') });
 	const { knowledgeBases, loading: knowledgeBasesLoading } = useKnowledgeBases();
-	const { schema: kbMiddlewareSchema } = useKnowledgeBaseMiddlewareSchema();
+	const { schema: kbMiddlewareSchema } = useKnowledgeBaseMiddlewareSchema(
+		openPanels.has('knowledge'),
+	);
 
 	// 外部要求打开面板：目前是 Agent 的 Browser 工具（桌面端主进程派发事件）。
 	// 用 openPanelInLayout 而不是 togglePanel —— 已经打开时不能再点一下把它关掉。
 	useEffect(() => {
 		const handler = (e: Event) => {
-			const key = (e as CustomEvent<PanelKey>).detail;
+			const detail = (e as CustomEvent<PanelOpenDetail>).detail;
+			const key = typeof detail === 'string' ? detail : detail?.key;
 			if (!key || !(key in KNOWN_PANELS)) return;
+			if (key === 'diff') setRecordedDiff(typeof detail === 'object' && typeof detail.diff === 'string' && detail.diff.trim() ? {scope:diffScope,diff:detail.diff,root:detail.root} : null);
+			setDockVisible(true);
+			setActivePanel(key);
 			setPanelLayout((layout) => openPanelInLayout(layout, key));
 		};
 		window.addEventListener(OPEN_PANEL_EVENT, handler);
+		const pending=takeBrowserPanel((window.location?.pathname??'')+(window.location?.search??''));
+		if(pending)handler(new CustomEvent(OPEN_PANEL_EVENT,{detail:pending==='browser'?{key:pending,exclusive:true}:pending}));
 		return () => window.removeEventListener(OPEN_PANEL_EVENT, handler);
-	}, []);
+	}, [diffScope]);
 
-	// Toggle a panel open/closed from the top-bar buttons.
-	const togglePanel = useCallback((key: PanelKey) => {
-		setPanelLayout((layout) =>
-			layout.some((column) => column.includes(key))
-				? closePanelInLayout(layout, key)
-				: openPanelInLayout(layout, key),
-		);
+	const openToolPanel = useCallback((key: PanelKey) => {
+		if(key === 'diff')setRecordedDiff(null);
+		setDockVisible(true);setActivePanel(key);
+		setPanelLayout(layout => openPanelInLayout(layout,key));
 	}, []);
 
 	// Close a panel (driven by the panel's own close button).
 	const closePanel = useCallback((key: PanelKey) => {
+		if (key === 'diff') setRecordedDiff(null);
 		setPanelLayout((layout) => closePanelInLayout(layout, key));
 	}, []);
 
-	const isPanelOpen = useCallback(
-		(key: PanelKey) => panelLayout.some((column) => column.includes(key)),
-		[panelLayout],
-	);
 
 	// 本地导入技能：原生文件夹对话框选目录 → 后端按路径收进技能库 →
 	// 有会话时顺手装进当前工作区。纯浏览器环境（无壳层桥）由对话框侧隐藏入口。
 	const handleImportLocal = useCallback(async () => {
 		const bridge = (window as unknown as {
-			cocodeWindow?: { openFolderDialog: () => Promise<string | null> };
-		}).cocodeWindow;
+			toraWindow?: { openFolderDialog: () => Promise<string | null> };
+		}).toraWindow;
 		if (!bridge?.openFolderDialog) {
 			throw new Error('本地导入需要桌面端 App（原生文件夹对话框）');
 		}
@@ -432,23 +445,26 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 	 * @param apply - Mirrors the change into local state on success.
 	 */
 	const patchConfig = useCallback(
-		async (body: UpdateSessionRequest, apply: () => void) => {
-			if (!sessionId || !agentId) return;
+		async (body: UpdateSessionRequest, apply?: () => void) => {
+			if (!sessionId || !agentId || configLock.current) return false;
+			const scope = configScope.current;
+			configLock.current = true;
 			setConfigPending(true);
 			try {
-				await sessionApi.update(sessionId, agentId, body);
-				apply();
-				// refetch 不 await：PATCH 已确认成功，`apply()` 让控件即时反馈；
-				// 再串行等一次列表往返，选择器要空白多一个来回才解除置灰——
-				// 慢网络下就是"点了模型没反应、下拉一直灰着"。后台补数据即可。
-				void refetchSessions();
+				await updateSession(sessionId, body);
+				if (scope !== configScope.current) return false;
+				apply?.();
+				return true;
 			} catch {
-				// Toast already shown; local state deliberately untouched.
+				return false;
 			} finally {
-				setConfigPending(false);
+				if (scope === configScope.current) {
+					configLock.current = false;
+					setConfigPending(false);
+				}
 			}
 		},
-		[sessionId, agentId, refetchSessions],
+		[sessionId, agentId, updateSession],
 	);
 
 	const handleKnowledgeConfigChange = useCallback(
@@ -460,10 +476,6 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 		[patchConfig],
 	);
 
-	// Declared above `panels` — the memo factory reads `view.team`
-	// eagerly on first render, so a later `const` would still be in
-	// the temporal dead zone.
-	const view = sessions.find((v) => v.session.id === sessionId) ?? null;
 	const activeCwd = view?.session.config.cwd ?? selectedCwd ?? null;
 	const activeProjectName = useMemo(
 		() => getProjectDisplayName(activeCwd),
@@ -480,19 +492,25 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 	// working tree, and it is why nothing polls for git status. Watching
 	// `phase` rather than the REPLY_END event also covers the interrupt
 	// timeout, which reaches idle without one.
+	useEffect(()=>setQuotaLive(phase!=='idle'),[phase]);
 	const prevPhaseRef = useRef(phase);
-	// Checkpoints / diff / traces / hooks move for the same reason git status
+	// Checkpoints / diff / hooks move for the same reason git status
 	// does: a reply just finished. One trigger drives all of them.
-	const cocode = useCocodeData(agentId, sessionId, activeCwd);
-	const { refresh: refreshCocode } = cocode;
+	const tora = useToraData(agentId, sessionId, activeCwd, {
+		checkpoints: openPanels.has('checkpoint'),
+		diff: openPanels.has('diff'),
+		hooks: openPanels.has('hooks'),
+	});
+	const { refresh: refreshTora } = tora;
 	useEffect(() => {
 		const wasRunning = prevPhaseRef.current !== 'idle';
 		prevPhaseRef.current = phase;
 		if (wasRunning && phase === 'idle') {
+			if (builtinSelected) refreshAvailableModels();
 			void refetchWorkspaceStatus();
-			void refreshCocode();
+			void refreshTora();
 		}
-	}, [phase, refetchWorkspaceStatus, refreshCocode]);
+	}, [phase, refetchWorkspaceStatus, refreshTora, builtinSelected, refreshAvailableModels]);
 
 	// Build the panel descriptors with live data. Rebuilt on every
 	// data change so the dock always renders the latest state — the
@@ -532,6 +550,7 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 				),
 			},
 			permission: {
+				tabLabel: t('panel.permission.title'),
 				title: (
 					<span className="flex items-center gap-x-2">
 						{t('panel.permission.title')}
@@ -546,6 +565,7 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 				content: <PermissionPanel permissionContext={permissionContext} />,
 			},
 			knowledge: {
+				tabLabel: t('panel.knowledge.title'),
 				title: (
 					<span className="flex items-center gap-x-2">
 						{t('panel.knowledge.title')}
@@ -576,6 +596,7 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 				),
 			},
 			team: {
+				tabLabel: t('common.team'),
 				title: (
 					<span className="flex items-center gap-x-2">
 						{t('common.team')}
@@ -587,23 +608,24 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 				icon: <UsersRound className="size-4" />,
 				content: <TeamPanel team={view?.team ?? null} currentSessionId={sessionId} />,
 			},
-			// ── CoCode 独有：检查点 / 变更预览 / 运行记录 ──
+			// ── Tora 独有：检查点 / 变更预览 ──
 			checkpoint: {
+				tabLabel: t('panel.workspace.checkpoint'),
 				title: (
 					<span className="flex items-center gap-x-2">
 						{t('panel.workspace.checkpoint')}
-						{cocode.checkpoints.length ? (
-							<Badge variant="outline">{cocode.checkpoints.length}</Badge>
+						{tora.checkpoints.length ? (
+							<Badge variant="outline">{tora.checkpoints.length}</Badge>
 						) : null}
 					</span>
 				),
 				icon: <History className="size-4" />,
 				content: (
 					<CheckpointPanel
-						checkpoints={cocode.checkpoints}
-						loading={cocode.loading}
-						onRestore={cocode.restoreCheckpoint}
-						onRefresh={cocode.refresh}
+						checkpoints={tora.checkpoints}
+						loading={tora.loading}
+						onRestore={tora.restoreCheckpoint}
+						onRefresh={tora.refresh}
 					/>
 				),
 			},
@@ -612,11 +634,12 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 				icon: <GitCompare className="size-4" />,
 				content: (
 					<DiffPanel
-						diff={cocode.diff}
-						error={cocode.diffError}
-						loading={cocode.loading}
-						onRefresh={cocode.refresh}
-						root={workspaceStatus?.cwd ?? view?.session.config.cwd ?? null}
+						diff={selectedDiff?.diff ?? tora.diff}
+						error={selectedDiff ? null : tora.diffError}
+						errorCode={selectedDiff ? null : tora.diffErrorCode}
+						loading={selectedDiff ? false : tora.loading}
+						onRefresh={selectedDiff ? undefined : tora.refresh}
+						root={selectedDiff?.root ?? workspaceStatus?.cwd ?? view?.session.config.cwd ?? null}
 					/>
 				),
 			},
@@ -630,23 +653,21 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 				icon: <SquareTerminal className="size-4" />,
 				content: (
 					<TerminalPanel
-						cwd={workspaceStatus?.cwd ?? view?.session.config.cwd ?? null}
+						cwd={activeCwd}
 					/>
 				),
 			},
-			trace: {
-				title: t('panel.workspace.trace'),
-				icon: <Activity className="size-4" />,
+			hooks: {
+				title: t('panel.workspace.hooks'),
+				icon: <Webhook className="size-4" />,
 				content: (
-					<TracePanel
-						traces={cocode.traces}
-						hooks={cocode.hooks}
-						loading={cocode.loading}
-						onRefresh={cocode.refresh}
-						onOpenTrace={cocode.openTrace}
+					<HooksPanel
+						hooks={tora.hooks}
+						loading={tora.loading}
+						onRefresh={tora.refresh}
 						onTrustProjectHooks={(trust) => {
 							const target = workspaceStatus?.cwd ?? view?.session.config.cwd;
-							if (target) void cocode.setProjectHooksTrusted(target, trust);
+							if (target) void tora.setProjectHooksTrusted(target, trust);
 						}}
 					/>
 				),
@@ -673,8 +694,10 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 			handleKnowledgeConfigChange,
 			sessionId,
 			view,
-			cocode,
+			tora,
+			selectedDiff,
 			workspaceStatus?.cwd,
+			activeCwd,
 		],
 	);
 
@@ -706,48 +729,23 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 	useEffect(() => {
 		const prev = prevSessionIdRef.current;
 		prevSessionIdRef.current = sessionId;
+		if (prev === undefined && !sessionId && (restoreUIState('code-model',null)||restoreUIState('code-cwd',null))) return;
 		if (prev === null && sessionId !== null) return;
-		setSelectedModel(null);
 		setSelectedKnowledgeConfig(null);
 		setSelectedCwd(null);
-	}, [sessionId]);
+	}, [agentId, sessionId]);
 
 	const selectedModelCard = useMemo(() => {
 		if (!selectedModel) return null;
 		const items = groups[selectedModel.type];
 		if (!items) return null;
-		for (const { models } of items) {
+		for (const { credential, models } of items) {
+			if (selectedModel.credential_id && credential.id !== selectedModel.credential_id) continue;
 			const card = models.find((m) => m.name === selectedModel.model);
 			if (card) return card;
 		}
 		return null;
-	}, [groups, selectedModel?.type, selectedModel?.model]);
-
-	/**
-	 * Pick the first model the available-models endpoint surfaces, used
-	 * as a sensible default when the current session has no model
-	 * configured yet.
-	 *
-	 * @returns The first available `ChatModelConfig`, or `null` when
-	 *   no credentials / models are configured.
-	 */
-	const getFirstAvailableModel = (): ChatModelConfig | null => {
-		const firstType = Object.keys(groups)[0];
-		if (!firstType) return null;
-		const items = groups[firstType];
-		if (!items || items.length === 0) return null;
-		const firstItem = items[0];
-		const firstModel = (firstItem.models as { name?: string; id?: string }[])[0];
-		if (!firstModel) return null;
-		const modelName = firstModel.name ?? firstModel.id ?? null;
-		if (!modelName) return null;
-		return {
-			type: firstType,
-			credential_id: firstItem.credential.id,
-			model: modelName,
-			parameters: {},
-		};
-	};
+	}, [groups, selectedModel?.type, selectedModel?.credential_id, selectedModel?.model]);
 
 	// Seed tasks + permission from the session snapshot ONCE per
 	// session, then leave them to the CustomEvent(name="state_updated")
@@ -784,47 +782,9 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 		setPermissionContext(seededPermission);
 	}, [view]);
 
-	// Sync selectedModel + selectedFallbackModel from the session
-	// record. If the session has no model configured yet, auto-pick
-	// the first available one and persist it back so subsequent
-	// reasoning has a model to call.
-	//
-	// Important: skip while `view` is still loading. Otherwise the
-	// in-flight window between "agentId changed" and "useSessions
-	// returned the new list" looks like "session has no model" and
-	// we would racily auto-select + persist the first available
-	// model, clobbering whatever the user had configured.
 	useEffect(() => {
-		if (!view) return;
-		const sessionModel = view.session.config.chat_model_config;
-
-		if (sessionModel) {
-			setSelectedModel(sessionModel);
-		} else {
-			const firstModel = getFirstAvailableModel();
-			if (firstModel) {
-				setSelectedModel(firstModel);
-				if (sessionId && agentId) {
-					// `silent` because the user did not ask for this write —
-					// surfacing a toast for a revoked credential or a network
-					// blip they never triggered is pure noise.
-					sessionApi
-						.update(
-							sessionId,
-							agentId,
-							{ chat_model_config: firstModel },
-							{ silent: true },
-						)
-						.then(() => refetchSessions())
-						.catch(() => {});
-				}
-			} else {
-				setSelectedModel(null);
-			}
-		}
-
-		setSelectedKnowledgeConfig(view.session.config.knowledge_config ?? null);
-	}, [view, groups, sessionId, agentId]);
+		if (view) setSelectedKnowledgeConfig(view.session.config.knowledge_config ?? null);
+	}, [view]);
 
 	// Sync selectedPermissionMode when the session changes. Same
 	// loading-window guard as above — don't reset the displayed mode
@@ -863,19 +823,16 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 	const handleLlmChange = async (config: ChatModelConfig | null) => {
 		if (!config) return;
 		if (!sessionId || !agentId) {
-			setSelectedModel(config);
+			selectModel(config);
 			return;
 		}
-		await patchConfig({ chat_model_config: config }, () => setSelectedModel(config));
+		const saved = await patchConfig({ chat_model_config: config });
+		if (!saved) return;
+		selectModel(config);
 		// 模型切换提示条由后端写入 display，不经事件流——立即拉一次，
 		// 让提示条即时出现在本地时间线（不等下轮消息或刷新页面）。
 		await reloadHistory();
 	};
-	// 深度思考：默认开启（parameters.thinking 未设置也算开，显式 false 才关）。
-	// thinkingEffort 为强度档 low/high/max（原 medium 并入 high），仅对
-	// reasoning_effort 类端点生效（max 由 model.js 归一化为 high 发送）。
-	// 强度调整入口在模型选择器详情卡（LlmSelect），经 handleLlmChange 持久化；
-	// 无会话时仍先记本地，建会话随 chat_model_config 带上。
 
 	/**
 	 * Persist a permission-mode change.
@@ -923,15 +880,16 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 	return (
 		<>
 			<main className="flex size-full">
-				<ResizablePanelGroup orientation="horizontal">
+				<ResizablePanelGroup orientation="horizontal" className="chat-dock" data-motion={clickEnabled?effective:'off'}>
 					<ResizablePanel
 						className="flex flex-1 min-h-0 min-w-0"
 						minSize="24rem"
 					>
-						<div className="flex flex-col flex-1 min-h-0 min-w-0 overflow-x-hidden bg-background">
-						<div className="flex h-12 shrink-0 flex-row items-center justify-between border-b border-border px-5">
+						<div className="flex flex-col flex-1 min-h-0 min-w-0 overflow-x-hidden bg-transparent">
+						<div data-window-drag-region className="app-drag flex h-12 shrink-0 flex-row items-center justify-between border-b border-border px-5">
 							<div className="flex min-w-0 flex-1 flex-row items-center gap-x-1">
 									<SidebarTrigger className="md:hidden" />
+									<AgentSelect agents={agents} value={agentId} variant="ghost" className="max-w-48 shrink" data-testid="agent-role-picker" disabled={configPending || phase !== 'idle' || !agentId} onChange={id => { if (id !== agentId) navigate(`/chat/${id}`); }} onManage={() => openSettings('agent')} />
 									{/* The open session, named opposite its own
 									    settings. The sidebar is the only other
 									    place the name appears, and it collapses
@@ -947,92 +905,29 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 									    one. */}
 {msgs.length > 0 && (
 									<span
-										className="truncate px-2 text-sm text-muted-foreground"
+										className="max-w-[40%] truncate px-2 text-sm text-muted-foreground"
 										title={view?.session.config.name || t('chat.newConversation')}
 									>
 										{view?.session.config.name || t('chat.newConversation')}
 									</span>
 								)}
-								{/* 窗口拖拽把手：只占标题右侧的空白，不覆盖任何可点元素。
-								    整条顶栏设 app-drag 会把右边的面板开关按钮一起吞掉。 */}
-								<div className="app-drag min-w-4 flex-1 self-stretch" />
+								{/* 整条顶栏可拖动，index.css 将交互控件明确排除为 no-drag。
+								    空白把手保持原布局，并提供稳定的非交互命中区域。 */}
+								<div className="relative flex min-w-4 flex-1 self-stretch items-center justify-center">
+									<WindowDragRegion className="absolute inset-0" />
+									<ChatMusicLyrics />
+								</div>
 								</div>
 								{/* Never squeezed by a long session name: the
 								    name truncates instead. */}
-								{/* CoCode 定制：右栏仅保留 计划/技能 面板开关；MCP/权限/知识库/团队已隐藏 */}
-									<DropdownMenu>
-										<DropdownMenuTrigger asChild>
-											<Button
-												variant="ghost"
-												size="sm"
-												className="gap-1 px-2"
-											>
-												<PanelRight />
-												<ChevronDown className="size-3 text-muted-foreground" />
-											</Button>
-										</DropdownMenuTrigger>
-										<DropdownMenuContent align="end" className="w-auto">
-											<DropdownMenuCheckboxItem
-												checked={isPanelOpen('plan')}
-												onCheckedChange={() => togglePanel('plan')}
-												onSelect={(e) => e.preventDefault()}
-											>
-												<ListTodo />
-												{t('panel.plan.title')}
-											</DropdownMenuCheckboxItem>
-										<DropdownMenuCheckboxItem
-											checked={isPanelOpen('skill')}
-											onCheckedChange={() => togglePanel('skill')}
-											onSelect={(e) => e.preventDefault()}
-										>
-											<BookText />
-											{t('panel.skill.title')}
-										</DropdownMenuCheckboxItem>
-										<DropdownMenuCheckboxItem
-											checked={isPanelOpen('diff')}
-											onCheckedChange={() => togglePanel('diff')}
-											onSelect={(e) => e.preventDefault()}
-										>
-											<GitCompare />
-												{t('panel.workspace.diff')}
-										</DropdownMenuCheckboxItem>
-										<DropdownMenuCheckboxItem
-											checked={isPanelOpen('checkpoint')}
-											onCheckedChange={() => togglePanel('checkpoint')}
-											onSelect={(e) => e.preventDefault()}
-										>
-											<History />
-											{t('panel.workspace.checkpoint')}
-										</DropdownMenuCheckboxItem>
-										<DropdownMenuCheckboxItem
-											checked={isPanelOpen('trace')}
-											onCheckedChange={() => togglePanel('trace')}
-											onSelect={(e) => e.preventDefault()}
-										>
-											<Activity />
-											{t('panel.workspace.trace')}
-										</DropdownMenuCheckboxItem>
-									<DropdownMenuCheckboxItem
-										checked={isPanelOpen('browser')}
-										onCheckedChange={() => togglePanel('browser')}
-										onSelect={(e) => e.preventDefault()}
-									>
-										<Globe />
-									{t('panel.workspace.browser')}
-								</DropdownMenuCheckboxItem>
-								<DropdownMenuCheckboxItem
-									checked={isPanelOpen('terminal')}
-									onCheckedChange={() => togglePanel('terminal')}
-									onSelect={(e) => e.preventDefault()}
-								>
-									<SquareTerminal />
-									{t('panel.workspace.terminal')}
-								</DropdownMenuCheckboxItem>
-								</DropdownMenuContent>
-									</DropdownMenu>
+								{/* Tora 定制：右栏仅保留 计划/技能 面板开关；MCP/权限/知识库/团队已隐藏 */}
+								<Button variant="ghost" size="icon-sm" aria-label={t('panelDock.toggle')} aria-pressed={dockVisible&&panelLayout.length>0} onClick={() => {
+									if(panelLayout.length===0)openToolPanel('browser');else setDockVisible(value=>!value);
+								}}><PanelRight /></Button>
 							</div>
 							<div className="canvas-glow flex flex-1 justify-center min-h-0 overflow-hidden relative [--chat-content-w:54rem]">
 								<ChatContent
+									onDeleteMessage={deleteMessage}
 									className={'max-w-[var(--chat-content-w)] w-full'}
 									msgs={msgs}
 									loading={messagesLoading}
@@ -1041,42 +936,41 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 									projectName={activeProjectName}
 									onCwdChange={handleCwdChange}
 									git={workspaceStatus?.git ?? null}
-									onRefreshGit={refetchWorkspaceStatus}
 									workspaceSkills={skills}
 									workspaceKnowledgeBases={knowledgeBases}
-									userCommands={cocode.commands}
-									inputControls={
-									<>
-										{/* 深度思考 / 上下文窗口已并入模型选择器详情卡（LlmSelect） */}
+									userCommands={tora.commands}
+									modelControl={
 										<LlmSelect
+											key={`${agentId}:${sessionId ?? 'draft'}`}
 											id="tour-llm-select"
-											variant="ghost"
-											className="font-mono text-muted-foreground hover:text-foreground"
+											composer
 											value={selectedModel}
 											onChange={handleLlmChange}
 											onAddCredential={() => openSettings('model')}
 											refetchTrigger={credentialRefetchTrigger}
-											disabled={configPending}
+											disabled={configPending || sessionPending || !agentId || phase !== 'idle'}
 										/>
-									<PermissionModeSelect
-										id="tour-permission-mode"
-										variant={'ghost'}
-										className="font-mono text-muted-foreground hover:text-foreground"
-										value={selectedPermissionMode}
-										learnMore
-										// 无会话也允许切换：先记本地，建会话时随第一条消息带上
-										disabled={configPending}
-										onChange={handlePermissionModeChange}
-									/>
-									</>
-								}
-phase={phase}
+									}
+									permissionControl={
+										<PermissionModeSelect
+											id="tour-permission-mode"
+											composer
+											value={selectedPermissionMode}
+											learnMore
+											// 无会话也允许切换：先记本地，建会话时随第一条消息带上
+											disabled={configPending}
+											onChange={handlePermissionModeChange}
+										/>
+									}
+									phase={phase}
 								// 只在还没选 agent 时禁用输入框；sessionId 是否
 								// 存在交给 useMessages.send() 内部自动创建
 								//（R3 行为），避免"没有会话就输不进字"。
 								// 模型是否可用由 TextInput 内部的 send 按钮
 								// 单独判定（无模型时禁发，不锁 textarea）。
-								disabled={!agentId}
+								disabled={!agentId || (phase === 'idle' && ((!modelLocked && builtinBlocked)||needsHumanVerification))}
+								sendDisabled={configPending || sessionPending || (phase === 'idle' && (builtinBlocked || !selectedModel || modelUnavailable || (!!selectedModel.credential_id && modelsLoading)))}
+									composerNotice={phase === 'idle' && !selectedModel ? t('llm-select.empty.description') : phase === 'idle' && modelUnavailable ? t('agentSection.modelUnavailable') : phase === 'idle' && builtinBlocked && !modelLocked ? modelRequirementLabel(selectedModel?.model||'',builtinQuota?.models,t) || t(builtinQuota && !builtinQuota.canUseAgent ? 'applicationModes.limitReached' : 'applicationModes.connectError') : undefined}
 									onSend={send}
 									onUserConfirm={onUserConfirm}
 									onInterrupt={interrupt}
@@ -1087,8 +981,9 @@ phase={phase}
 									// 		addition: 0,
 									// 	}}
 									// }
-									footerSlot={
-										userQuestion ? (
+									footerSlot={<>
+										{phase==='idle'&&needsHumanVerification&&<HumanVerificationControl onVerified={()=>refreshAvailableModels()}/>}
+										{userQuestion ? (
 											<QuestionPanel
 												key={userQuestion.ask_id}
 												entry={userQuestion}
@@ -1117,6 +1012,7 @@ phase={phase}
 											/>
 										) : null
 									}
+									</>}
 									allowedInputTypes={(
 										selectedModelCard?.input_types ?? []
 									).filter(
@@ -1129,7 +1025,14 @@ phase={phase}
 									)}
 									fileProcessor={async (file) => {
 										const filePath = (file as File & { path?: string }).path;
-										if (filePath) {
+										// 图片始终内联为 data URL：上游 API 无法读取本机 file:// 路径。
+										const imageMime = /^image\/(?:jpeg|png|gif|webp)$/i.test(file.type)
+											? file.type
+											: /\.png$/i.test(file.name) ? 'image/png'
+												: /\.jpe?g$/i.test(file.name) ? 'image/jpeg'
+													: /\.gif$/i.test(file.name) ? 'image/gif'
+														: /\.webp$/i.test(file.name) ? 'image/webp' : null;
+										if (filePath && !imageMime) {
 											return {
 												id: crypto.randomUUID(),
 												type: 'data' as const,
@@ -1152,19 +1055,20 @@ phase={phase}
 												created_at: new Date().toISOString(),
 											};
 										}
-										const buffer = await file.arrayBuffer();
-										const bytes = new Uint8Array(buffer);
-										let binary = '';
-										for (let i = 0; i < bytes.byteLength; i++) {
-											binary += String.fromCharCode(bytes[i]);
-										}
-										const base64 = btoa(binary);
+										const dataUrl = await new Promise<string>((resolve, reject) => {
+											const reader = new FileReader();
+											reader.onload = () => typeof reader.result === 'string'
+												? resolve(reader.result) : reject(new Error('无法读取附件'));
+											reader.onerror = () => reject(reader.error || new Error('无法读取附件'));
+											reader.readAsDataURL(file);
+										});
+										const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
 										return {
 											id: crypto.randomUUID(),
 											type: 'data' as const,
 											source: {
 												type: 'base64' as const,
-												media_type: file.type || 'application/octet-stream',
+												media_type: imageMime || file.type || 'application/octet-stream',
 												data: base64,
 											},
 											name: file.name,
@@ -1175,10 +1079,7 @@ phase={phase}
 							</div>
 						</div>
 					</ResizablePanel>
-					{panelLayout.length > 0 && (
-						<ResizableHandle withHandle className="bg-transparent w-1.5" />
-					)}
-					<PanelDock layout={panelLayout} panels={panels} onClosePanel={closePanel} />
+					<PanelDock layout={dockVisible?panelLayout:[]} panels={panels} onClosePanel={closePanel} onOpenPanel={openToolPanel} onCloseDock={()=>setDockVisible(false)} activePanel={activePanel} onActivePanelChange={setActivePanel} />
 				</ResizablePanelGroup>
 			</main>
 		</>

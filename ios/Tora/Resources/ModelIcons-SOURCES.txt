@@ -1,0 +1,34 @@
+模型品牌图标（随 App 本地打包，不从网络加载）
+
+图标按原始品牌形状以模板色显示，品牌权利归原权利人。
+
+桌面端已有资源复用：
+- ModelDeepSeek: packages/desktop/frontend/src/assets/providers/si-deepseek.svg
+- ModelOpenAI: packages/desktop/frontend/src/assets/providers/openai-black-monoblossom.svg
+- ModelKimi: packages/desktop/frontend/src/assets/providers/si-kimi.svg
+- ModelMiniMax: packages/desktop/frontend/src/assets/providers/si-minimax.svg
+- ModelGrok: packages/desktop/frontend/src/assets/providers/lobe-grok.svg
+- ModelStepFun: packages/desktop/frontend/src/assets/providers/lobe-stepfun.svg
+- ModelOllama: packages/desktop/frontend/src/assets/providers/si-ollama.svg
+- ModelAlibabaCloud: packages/desktop/frontend/src/assets/providers/si-alibabacloud.svg
+- ModelOpenRouter: packages/desktop/frontend/src/assets/providers/si-openrouter.svg
+
+其中 si-* 来源于 Simple Icons (CC0)；OpenAI 来源于桌面已有官方品牌包；lobe-* 为 Lobe Icons (MIT)。
+
+补充的单色图标来自 Lobe Icons，MIT 许可见 ModelIcons-LICENSE.txt。
+只规范 SVG 的尺寸单位及 currentColor，不更改品牌轮廓。
+固定来源版本：a177c1e817204f8ddc0c8993610ca674fc6d9767
+- ModelClaude: https://raw.githubusercontent.com/lobehub/lobe-icons/a177c1e817204f8ddc0c8993610ca674fc6d9767/packages/static-svg/icons/claude.svg
+- ModelGemini: https://raw.githubusercontent.com/lobehub/lobe-icons/a177c1e817204f8ddc0c8993610ca674fc6d9767/packages/static-svg/icons/gemini.svg
+- ModelGemma: https://raw.githubusercontent.com/lobehub/lobe-icons/a177c1e817204f8ddc0c8993610ca674fc6d9767/packages/static-svg/icons/gemma.svg
+- ModelQwen: https://raw.githubusercontent.com/lobehub/lobe-icons/a177c1e817204f8ddc0c8993610ca674fc6d9767/packages/static-svg/icons/qwen.svg
+- ModelDoubao: https://raw.githubusercontent.com/lobehub/lobe-icons/a177c1e817204f8ddc0c8993610ca674fc6d9767/packages/static-svg/icons/doubao.svg
+- ModelGLM: https://raw.githubusercontent.com/lobehub/lobe-icons/a177c1e817204f8ddc0c8993610ca674fc6d9767/packages/static-svg/icons/zhipu.svg
+- ModelHunyuan: https://raw.githubusercontent.com/lobehub/lobe-icons/a177c1e817204f8ddc0c8993610ca674fc6d9767/packages/static-svg/icons/hunyuan.svg
+- ModelMistral: https://raw.githubusercontent.com/lobehub/lobe-icons/a177c1e817204f8ddc0c8993610ca674fc6d9767/packages/static-svg/icons/mistral.svg
+- ModelMeta: https://raw.githubusercontent.com/lobehub/lobe-icons/a177c1e817204f8ddc0c8993610ca674fc6d9767/packages/static-svg/icons/meta.svg
+- ModelMiMo: https://raw.githubusercontent.com/lobehub/lobe-icons/a177c1e817204f8ddc0c8993610ca674fc6d9767/packages/static-svg/icons/xiaomimimo.svg
+- ModelSiliconFlow: https://raw.githubusercontent.com/lobehub/lobe-icons/a177c1e817204f8ddc0c8993610ca674fc6d9767/packages/static-svg/icons/siliconcloud.svg
+- ModelVolcengine: https://raw.githubusercontent.com/lobehub/lobe-icons/a177c1e817204f8ddc0c8993610ca674fc6d9767/packages/static-svg/icons/volcengine.svg
+- ModelPPIO: https://raw.githubusercontent.com/lobehub/lobe-icons/a177c1e817204f8ddc0c8993610ca674fc6d9767/packages/static-svg/icons/ppio.svg
+- ModelZAI: https://raw.githubusercontent.com/lobehub/lobe-icons/a177c1e817204f8ddc0c8993610ca674fc6d9767/packages/static-svg/icons/zai.svg

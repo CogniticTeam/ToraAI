@@ -8,22 +8,33 @@ import {
   Cpu, Database, ExternalLink, Flame, Info, LaptopMinimal, Layers, Loader2, Moon,
   Pencil, Plus, Repeat, Settings2, Shuffle, Smartphone, SquareTerminal, Sun, Trash2, TriangleAlert, UserRound, Waves, X, Zap
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Dialog as SettingsPrimitive } from 'radix-ui';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { agentApi, type AgentView } from '@/api';
+import type { ChatModelConfig, CreateAgentRequest, UpdateAgentRequest } from '@/api';
+import { ApiError } from '@/api/client';
+import { codexApi, CODEX_PROVIDER } from '@/api/codex';
 import { AccountSection } from '@/components/dialog/AccountSection';
+import { CodexSubscriptionView } from '@/components/dialog/CodexSubscriptionView';
+import { LanguageDialog } from '@/components/dialog/LanguageDialog';
 import { MemorySection } from '@/components/dialog/MemorySection';
 import { UsageSection } from '@/components/dialog/UsageSection';
+import { LlmSelect } from '@/components/select/LlmSelect';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownSelect } from '@/components/ui/dropdown-select';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
+import { useAgents } from '@/hooks/useAgents';
 import { AVAILABLE_MODELS_KEY } from '@/hooks/useAvailableModels';
 import { useTheme } from '@/hooks/useTheme';
 import type { ThemePreference } from '@/hooks/useTheme';
-import i18n from '@/i18n';
+import i18n, { LANGUAGE_OPTIONS, normalizeLanguage } from '@/i18n';
 import { useTranslation } from '@/i18n/useI18n';
+import { readRoleAvatar } from '@/lib/agentRoleAvatar';
+import { normalizeSettingsSection, type SettingsSection } from '@/lib/openSettings';
 import { PROVIDER_ICONS } from '@/lib/providerIcons';
 import { queryClient } from '@/lib/query-client';
 import {
@@ -37,11 +48,13 @@ import {
 	type SoundSettings,
 } from '@/lib/sound';
 import { getToken } from '@/utils/authStore';
-import { cloudFetch, withOfficialToken } from '@/utils/modelSync';
+import { cloudFetch, syncLocalModelMirror } from '@/utils/modelSync';
 
 interface Props {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
+	onImportSessions?: () => void;
+	returnFocusRef?: React.RefObject<HTMLElement | null>;
 	/** 打开时定位到的板块（默认通用）。配合 key 重挂载可强制切换。 */
 	initialTab?: Section;
 }
@@ -49,7 +62,7 @@ interface Props {
 const apiBase = () => (localStorage.getItem('server_url') || 'http://127.0.0.1:3210').replace(/\/+$/, '');
 const apiUrl = (p: string) => `${apiBase()}${p}`;
 
-type Section = 'general' | 'usage' | 'account' | 'agent' | 'model' | 'memory' | 'data' | 'about' | 'developer';
+type Section = SettingsSection;
 
 type RuntimeBehavior = {
 	maxTokensBudget: number;
@@ -63,10 +76,10 @@ type UpdateResult = {
 	message?: string;
 };
 
-type UpdateBridge = { checkForUpdates: () => Promise<UpdateResult> };
+type UpdateBridge = { checkForUpdates: () => Promise<UpdateResult>; getAppVersion?: () => string };
 
 function getUpdateBridge(): UpdateBridge | null {
-	return (window as unknown as { cocodeWindow?: UpdateBridge }).cocodeWindow ?? null;
+	return (window as unknown as { toraWindow?: UpdateBridge }).toraWindow ?? null;
 }
 
 /**
@@ -91,7 +104,7 @@ const SECTIONS: { key: Section; label: string; icon: typeof Settings2 }[] = [
 	{ key: 'memory', label: 'settings.sections.memory', icon: Brain },
 	{ key: 'data', label: 'settings.sections.data', icon: Database },
 	{ key: 'about', label: 'settings.sections.about', icon: Info },
-	{ key: 'developer', label: 'settings.sections.developer', icon: SquareTerminal },
+	{ key: 'developer', label: 'settings.advanced.title', icon: SquareTerminal },
 ];
 
 // 服务商预设：全部 OpenAI 兼容接口；keyUrl = 获取 API 密钥的官网地址
@@ -183,6 +196,7 @@ interface ModelItem {
 	baseURL: string;
 	enabled: boolean;
 	apiKeySet: boolean;
+	localOnly?: boolean;
 	/** apiKey 明文（仅云端下发，用于同步本地镜像；展示层不回显） */
 	apiKey?: string;
 	/** 视觉输入能力：true/false 强制开关；null = 按模型名自动判断 */
@@ -231,7 +245,7 @@ function Row({
 
 // ==================== 模型板块（三层） ====================
 
-type ModelView = 'list' | 'picker' | 'form' | 'plans';
+type ModelView = 'list' | 'picker' | 'form' | 'codex';
 
 export function ModelSection() {
 	const { t } = useTranslation();
@@ -239,13 +253,17 @@ export function ModelSection() {
 	// by the dropdown, the picker grid, and the row-lookup helpers below.
 	const PROVIDERS = useMemo(() => buildProviders(t), [t]);
 	const GRID_PROVIDERS = useMemo(() => PROVIDERS.filter((p) => p.key !== 'custom'), [PROVIDERS]);
-	const getProvider = (key: string) => PROVIDERS.find((p) => p.key === key);
+	const getProvider = (key: string): ProviderDef | undefined => key === CODEX_PROVIDER
+		? { key: 'openai', label: 'Codex', baseURL: '', icon: Box, color: 'bg-foreground text-background' }
+		: PROVIDERS.find((p) => p.key === key);
+	const [codexBusy, setCodexBusy] = useState(false);
 	const [view, setView] = useState<ModelView>('list');
 	const [items, setItems] = useState<ModelItem[]>([]);
 	const [loading, setLoading] = useState(false);
 	const [listErr, setListErr] = useState<string | null>(null);
 	const [editingId, setEditingId] = useState<string | null>(null);
 	const loggedIn = !!getToken();
+	const listRequest = useRef(0);
 
 	// 表单层状态
 	const [fProvider, setFProvider] = useState('deepseek');
@@ -265,46 +283,44 @@ export function ModelSection() {
 	const effBaseURL = fDef.key === 'custom' ? fBaseURL.trim() : fDef.baseURL;
 
 	async function loadList(silent = false) {
+		const request = ++listRequest.current;
+		const token = getToken();
+		const current = () => request === listRequest.current && getToken() === token;
 		if (!silent) setLoading(true);
 		setListErr(null);
 		try {
-			if (!getToken()) {
+			if (!token) {
 				setItems([]);
 				setListErr(t('modelSection.errors.loginRequired'));
 				return;
 			}
-			const res = await cloudFetch('/models?includeOfficial=1');
-			const body = await res.json();
-			if (!res.ok) throw new Error(body?.detail || t('modelSection.errors.backend', { status: res.status }));
-			const models: ModelItem[] = body.models ?? [];
-			// 设置界面只展示用户自配模型，官方模型不在此出现
-			setItems(models.filter((m) => !m.isOfficial));
-			// 本地镜像需包含官方模型，core 运行时才能调用；官方条目 apiKey 云端恒空，
-			// 写入前必须用登录 token 填充，否则 core 会报「未配置 apiKey」
-			await syncLocalMirror(withOfficialToken(models));
+			const [cloud, local] = await Promise.allSettled([
+				(async () => {
+					const res = await cloudFetch('/models', { signal: AbortSignal.timeout(10000) });
+					const body = await res.json();
+					if (!res.ok) throw new Error(body?.detail || t('modelSection.errors.backend', { status: res.status }));
+					return (Array.isArray(body.models) ? body.models : []).filter((m: ModelItem) => !m.isOfficial).map((model: ModelItem) => ({ ...model, localOnly: false })) as ModelItem[];
+				})(),
+				codexApi.status(),
+			]);
+			if (!current()) return;
+			const cloudModels = cloud.status === 'fulfilled' ? cloud.value : [];
+			setItems([...cloudModels, ...(local.status === 'fulfilled' ? local.value.models : [])]);
+			if (cloud.status === 'fulfilled') await syncLocalModelMirror(cloudModels, token);
+			else setListErr(cloud.reason instanceof Error ? cloud.reason.message : String(cloud.reason));
+			if (local.status === 'rejected') setListErr(t('codex.error'));
+			if (current()) void queryClient.invalidateQueries({ queryKey: AVAILABLE_MODELS_KEY });
 		} catch (e) {
-			setListErr(e instanceof Error ? e.message : String(e));
+			if (current()) setListErr(e instanceof Error ? e.message : String(e));
 		} finally {
-			if (!silent) setLoading(false);
-		}
-	}
-
-	/** 把完整模型列表（含 apiKey）全量写进本地 config.modelList 镜像 */
-	async function syncLocalMirror(models: ModelItem[]) {
-		try {
-			await fetch(apiUrl('/admin/models-config'), {
-				method: 'PUT',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ models }),
-			});
-			queryClient.invalidateQueries({ queryKey: AVAILABLE_MODELS_KEY });
-		} catch {
-			// 本地镜像同步失败不阻塞云端展示（下次 loadList 会再试）
+			if (current()) setLoading(false);
 		}
 	}
 
 	useEffect(() => {
-		loadList();
+		const requestSequence = listRequest;
+		void loadList();
+		return () => { requestSequence.current++; };
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
 
@@ -352,6 +368,7 @@ export function ModelSection() {
 	}
 
 	function openEdit(item: ModelItem) {
+		if (item.localOnly) { setEditingId(item.id); setView('codex'); return; }
 		setEditingId(item.id);
 		setFProvider(item.provider);
 		setFModel(item.model);
@@ -404,7 +421,27 @@ export function ModelSection() {
 		}
 	}
 
+	function codexChanged() {
+		void queryClient.invalidateQueries({ queryKey: AVAILABLE_MODELS_KEY });
+		return loadList(true);
+	}
+
+	async function updateCodexItem(item: ModelItem, enabled?: boolean) {
+		if (codexBusy) return;
+		setCodexBusy(true); setListErr(null);
+		try {
+			const status = await codexApi.status();
+			const models = enabled === undefined ? status.models.filter(model => model.model !== item.model)
+				: status.models.map(model => model.model === item.model ? { ...model, enabled } : model);
+			const next = await codexApi.saveModels(models.map(model => ({ model: model.model, enabled: model.enabled })));
+			setItems(current => [...current.filter(model => !model.localOnly), ...next.models]);
+			await codexChanged();
+		} catch { setListErr(t('codex.error')); }
+		finally { setCodexBusy(false); }
+	}
+
 	async function handleToggle(item: ModelItem, enabled: boolean) {
+		if (item.localOnly) { await updateCodexItem(item, enabled); return; }
 		setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, enabled } : it)));
 		try {
 			const res = await cloudFetch(`/models/${item.id}`, {
@@ -419,6 +456,7 @@ export function ModelSection() {
 	}
 
 	async function handleDelete(item: ModelItem) {
+		if (item.localOnly) { await updateCodexItem(item); return; }
 		setItems((prev) => prev.filter((it) => it.id !== item.id));
 		try {
 			const res = await cloudFetch(`/models/${item.id}`, { method: 'DELETE' });
@@ -429,11 +467,13 @@ export function ModelSection() {
 		}
 	}
 
+	if (view === 'codex') return <CodexSubscriptionView onBack={() => setView(editingId ? 'list' : 'picker')} onChanged={() => { void codexChanged(); }} onDone={() => setView('list')} />;
+
 	// ---------- 第三层：通过服务商添加 / 编辑表单 ----------
 	if (view === 'form') {
 		const canSubmit = !!effBaseURL && (fSelected.size > 0 || !!fModel.trim()) && !submitting;
 		return (
-			<div className="flex h-full flex-col animate-in fade-in slide-in-from-right-2 duration-250 ease-out">
+			<div data-model-form className="flex h-full flex-col animate-in fade-in slide-in-from-right-2 duration-250 ease-out">
 				<div className="flex items-center gap-2">
 					<button
 						type="button"
@@ -667,14 +707,14 @@ export function ModelSection() {
 							{items.map((it) => {
 								const def = getProvider(it.provider) ?? PROVIDERS[0];
 								return (
-									<tr key={it.id} className={`border-b border-border last:border-b-0 ${it.enabled ? '' : 'opacity-50'}`}>
+									<tr key={it.id} data-model-source={it.localOnly ? 'codex' : 'cloud'} className={`border-b border-border last:border-b-0 ${it.enabled ? '' : 'opacity-50'}`}>
 										<td className="px-4 py-3">
 											<div className="flex items-center gap-2.5">
 												<ProviderIcon p={def} />
 												<span className="truncate font-medium">{it.model}</span>
 											</div>
 										</td>
-										<td className="px-4 py-3 text-muted-foreground">{it.label}</td>
+										<td className="px-4 py-3 text-muted-foreground">{it.label}{it.localOnly && <span className="mt-0.5 block text-xs">{t('codex.localOnly')}</span>}</td>
 										<td className="px-4 py-3">
 											<div className="flex items-center gap-2.5">
 												<button
@@ -682,6 +722,7 @@ export function ModelSection() {
 													aria-label={t('modelSection.aria.edit')}
 													className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
 													onClick={() => openEdit(it)}
+															disabled={it.localOnly && codexBusy}
 												>
 													<Pencil className="size-3.5" />
 												</button>
@@ -690,6 +731,7 @@ export function ModelSection() {
 													aria-label={t('modelSection.aria.delete')}
 													className="rounded-md p-1 text-muted-foreground hover:bg-destructive-soft hover:text-destructive"
 													onClick={() => handleDelete(it)}
+															disabled={it.localOnly && codexBusy}
 												>
 													<Trash2 className="size-3.5" />
 												</button>
@@ -697,6 +739,7 @@ export function ModelSection() {
 													size="sm"
 													checked={it.enabled}
 													onCheckedChange={(v) => handleToggle(it, v)}
+															disabled={it.localOnly && codexBusy}
 												/>
 											</div>
 										</td>
@@ -727,19 +770,10 @@ export function ModelSection() {
 							</button>
 						</div>
 						<div className="mt-4 flex-1 overflow-y-auto pr-1">
-							<button
-								type="button"
-								className="mb-3 flex w-full items-center gap-3 rounded-xl border border-primary/0 bg-primary-soft px-4 py-3.5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-primary hover:shadow-md"
-								onClick={() => setView('plans')}
-							>
-								<span className="flex shrink-0 items-center justify-center rounded-md size-9 bg-primary text-primary-foreground">
-									<Zap className="size-4" />
-								</span>
-								<span className="min-w-0 flex-1">
-									<span className="block font-semibold">{t('modelSection.plans.title')}</span>
-									<span className="block text-xs text-muted-foreground">{t('modelSection.plans.subtitle')}</span>
-								</span>
-								<ChevronRight className="size-4 text-muted-foreground" />
+							<button type="button" data-testid="add-codex-subscription" className="mb-3 flex w-full items-center gap-3 rounded-xl border border-border bg-card px-4 py-3.5 text-left transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring" onClick={() => { setEditingId(null); setView('codex'); }}>
+								<ProviderIcon p={getProvider(CODEX_PROVIDER)!} size="size-9" />
+								<span className="min-w-0 flex-1"><span className="block font-semibold">{t('codex.title')}</span><span className="mt-0.5 block text-xs text-muted-foreground">{t('codex.subtitle')}</span></span>
+								<ChevronRight className="size-4 shrink-0 text-muted-foreground" />
 							</button>
 							<button
 								type="button"
@@ -768,178 +802,7 @@ export function ModelSection() {
 					</div>
 				</div>
 			)}
-
-			{/* ---------- 套餐（Coding Plan / Token Plan）视图 ---------- */}
-			{view === 'plans' && <PlansView onBack={() => setView('picker')} onChanged={loadList} />}
 		</>
-	);
-}
-
-// ==================== 套餐（Plan）视图 ====================
-// 六家 Coding/Token Plan + Qwen OAuth。api_key 型粘贴套餐 Key 一键写入
-// modelList（专用端点内置）；oauth 型走设备码授权轮询。
-// 后端：GET /admin/plans、POST/DELETE /admin/plans/:key/connect、
-//       POST /admin/plans/qwen-oauth/device-flow/{start,poll}
-
-interface PlanDef {
-	key: string;
-	name: string;
-	vendor: string;
-	note: string;
-	models: string[];
-	keyUrl: string;
-	buyUrl: string;
-	connected: boolean;
-}
-
-function PlansView({ onBack, onChanged }: { onBack: () => void; onChanged?: () => void }) {
-	const { t } = useTranslation();
-	const [plans, setPlans] = useState<PlanDef[]>([]);
-	const [loading, setLoading] = useState(true);
-	const [err, setErr] = useState<string | null>(null);
-	// 当前展开 Key 输入行的套餐 key
-	const [connecting, setConnecting] = useState<string | null>(null);
-	const [keyDraft, setKeyDraft] = useState('');
-	const [submitting, setSubmitting] = useState(false);
-
-	const load = useCallback(async () => {
-		setLoading(true);
-		setErr(null);
-		try {
-			const res = await cloudFetch('/plans');
-			const body = await res.json();
-			if (!res.ok) throw new Error(body?.detail || `HTTP ${res.status}`);
-			setPlans(body.plans ?? []);
-		} catch (e) {
-			setErr(e instanceof Error ? e.message : String(e));
-		} finally {
-			setLoading(false);
-		}
-	}, []);
-
-	useEffect(() => { load(); }, [load]);
-
-	async function connectApiKey(plan: PlanDef) {
-		if (!keyDraft.trim()) return;
-		setErr(null);
-		setSubmitting(true);
-		try {
-			const res = await cloudFetch(`/plans/${plan.key}/connect`, {
-				method: 'POST',
-				body: JSON.stringify({ apiKey: keyDraft.trim() }),
-			});
-			const body = await res.json();
-			if (!res.ok) throw new Error(body?.detail || `HTTP ${res.status}`);
-			setConnecting(null);
-			setKeyDraft('');
-			queryClient.invalidateQueries({ queryKey: AVAILABLE_MODELS_KEY });
-			load();
-			onChanged?.(); // 接入后同步刷新「设置→模型」列表 + 本地镜像
-		} catch (e) {
-			setErr(e instanceof Error ? e.message : String(e));
-		} finally {
-			setSubmitting(false);
-		}
-	}
-
-	async function disconnect(plan: PlanDef) {
-		setErr(null);
-		try {
-			const res = await cloudFetch(`/plans/${plan.key}/connect`, { method: 'DELETE' });
-			const body = await res.json();
-			if (!res.ok) throw new Error(body?.detail || `HTTP ${res.status}`);
-			queryClient.invalidateQueries({ queryKey: AVAILABLE_MODELS_KEY });
-			load();
-			onChanged?.(); // 断开后同步刷新「设置→模型」列表 + 本地镜像，让 plan 模型立即消失
-		} catch (e) {
-			setErr(e instanceof Error ? e.message : String(e));
-		}
-	}
-
-	return (
-		<div className="absolute inset-0 z-10 flex items-start justify-center bg-background animate-in fade-in slide-in-from-right-2 duration-250 ease-out">
-			<div className="flex max-h-full w-full flex-col px-7 py-6">
-				<div className="flex items-center gap-2">
-					<button
-						type="button"
-						aria-label={t('modelSection.aria.back')}
-						className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-						onClick={onBack}
-					>
-						<ChevronLeft className="size-5" />
-					</button>
-					<h3 className="text-lg font-semibold">{t('modelSection.plans.title')}</h3>
-				</div>
-				<p className="mt-1 text-xs text-muted-foreground">{t('modelSection.plans.description')}</p>
-
-				{err && (
-					<div className="mt-3 rounded-lg border border-destructive/0 bg-destructive-soft px-3 py-2 text-sm text-destructive">
-						{err}
-					</div>
-				)}
-
-				{loading ? (
-					<div className="mt-8 flex items-center justify-center text-sm text-muted-foreground">
-						<Loader2 className="mr-2 size-4 animate-spin" />{t('modelSection.plans.loading')}
-					</div>
-				) : (
-					<div className="mt-4 flex-1 space-y-3 overflow-y-auto pr-1">
-						{plans.map((plan) => (
-							<div key={plan.key} className="rounded-xl border border-border bg-card px-4 py-3.5">
-								<div className="flex items-center gap-3">
-									<span className="flex shrink-0 items-center justify-center rounded-md size-9 bg-primary-soft text-primary">
-										<Zap className="size-4" />
-									</span>
-									<div className="min-w-0 flex-1">
-										<div className="flex items-center gap-2">
-											<span className="truncate font-medium">{plan.name}</span>
-											{plan.connected && (
-												<Badge variant="secondary" className="shrink-0">{t('modelSection.plans.connected')}</Badge>
-											)}
-										</div>
-										<div className="truncate text-xs text-muted-foreground">{plan.note}</div>
-									</div>
-									{!plan.connected && (
-										<Button
-											size="sm" variant="outline"
-											onClick={() => { setConnecting(connecting === plan.key ? null : plan.key); setKeyDraft(''); }}
-										>
-											{t('modelSection.plans.connect')}
-										</Button>
-									)}
-									{plan.connected && (
-										<Button size="sm" variant="ghost" onClick={() => disconnect(plan)}>
-											{t('modelSection.plans.disconnect')}
-										</Button>
-									)}
-								</div>
-
-								{/* 展开 Key 输入行：粘贴套餐 Key → 一键批量写入该套餐全部默认模型 */}
-								{connecting === plan.key && (
-									<div className="mt-3 flex items-center gap-2">
-										<Input
-											className="flex-1 font-mono"
-											placeholder={t('modelSection.plans.keyPlaceholder')}
-											value={keyDraft}
-											onChange={(e) => setKeyDraft(e.target.value)}
-										/>
-										<Button size="sm" disabled={!keyDraft.trim() || submitting} onClick={() => connectApiKey(plan)}>
-											{t('modelSection.plans.save')}
-										</Button>
-										<a
-											href={plan.keyUrl} target="_blank" rel="noreferrer"
-											className="whitespace-nowrap text-xs text-primary underline-offset-2 hover:underline"
-										>
-											{t('modelSection.plans.getKey')}
-										</a>
-									</div>
-								)}
-							</div>
-						))}
-					</div>
-				)}
-			</div>
-		</div>
 	);
 }
 
@@ -1081,128 +944,294 @@ function SoundSection() {
 // ==================== 智能体板块 ====================
 // 原聊天页侧栏的智能体选择器 + 设置入口迁入此处（CoCode 定制）。
 
-function AgentSection() {
+type AgentRoleFields = {
+	name: string;
+	avatar: string | null;
+	personality: string;
+	system_prompt: string;
+	chat_model_config: ChatModelConfig | null;
+};
+
+type AgentRoleDraft = {
+	agentId: string | null;
+	overrides: Partial<AgentRoleFields>;
+	saving?: boolean;
+};
+
+// Replay one detached request without rebuilding from live fields or retaining age.
+type AgentRoleSaveSnapshot = {
+	readonly draft: AgentRoleDraft;
+	readonly context: string;
+	readonly revision: number;
+	readonly needsReview: boolean;
+} & (
+	| { readonly roleId: string; readonly body: Readonly<UpdateAgentRequest> }
+	| { readonly roleId: null; readonly body: Readonly<CreateAgentRequest> }
+);
+
+const ROLE_MODERATION_ERROR_KEYS = new Map<string, string>([
+	['ROLE_MODERATION_BLOCKED', 'agentSection.moderationBlocked'],
+	['ROLE_AGE_RESTRICTED', 'agentSection.ageRestricted'],
+	['ROLE_MODERATION_UNAVAILABLE', 'agentSection.moderationUnavailable'],
+	['ROLE_MODERATION_TIMEOUT', 'agentSection.moderationTimeout'],
+	['ROLE_REVIEW_STALE', 'agentSection.moderationStale'],
+]);
+
+function AgentSection({ draft, onDraftChange, onAddModel }: {
+	draft: AgentRoleDraft | null;
+	onDraftChange: React.Dispatch<React.SetStateAction<AgentRoleDraft | null>>;
+	onAddModel: () => void;
+}) {
 	const { t } = useTranslation();
-	const [agents, setAgents] = useState<AgentView[]>([]);
-	const [agentId, setAgentId] = useState<string>('');
-	const [name, setName] = useState('');
-	const [prompt, setPrompt] = useState('');
-	const [saving, setSaving] = useState(false);
+	const { agents, loading, error: loadError, refetch, create, update } = useAgents();
+	const [reviewing, setReviewing] = useState<AgentRoleSaveSnapshot | null>(null);
+	const saving = reviewing !== null || draft?.saving === true;
+	const [uploading, setUploading] = useState(false);
 	const [saved, setSaved] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	// 拉取返回时不得覆盖用户已开始编辑的内容（仅首次填充表单）
-	const initialized = useRef(false);
+	const [ageChallenge, setAgeChallenge] = useState<AgentRoleSaveSnapshot | null>(null);
+	const ageChallengeRef = useRef<AgentRoleSaveSnapshot | null>(null);
+	const mounted = useRef(false);
+	const uploadScope = useRef(0);
+	const saveLock = useRef(false);
+	const reviewRevision = useRef(0);
+	const reviewContext = useRef<string | null>(null);
+	const liveDraft = useRef(draft);
+	const fileInput = useRef<HTMLInputElement>(null);
 
-	useEffect(() => {
-		let alive = true;
-		agentApi
-			.list()
-			.then((res) => {
-				if (!alive) return;
-				setAgents(res.agents);
-				if (!initialized.current) {
-					initialized.current = true;
-					const first = res.agents[0];
-					if (first) {
-						setAgentId(first.id);
-						setName(first.data.name ?? '');
-						setPrompt(first.data.system_prompt ?? '');
-					}
-				}
-			})
-			.catch(() => {});
+	useLayoutEffect(() => {
+		mounted.current = true;
 		return () => {
-			alive = false;
+			mounted.current = false;
+			uploadScope.current += 1;
+			reviewRevision.current += 1;
+			ageChallengeRef.current = null;
 		};
 	}, []);
 
-	const current = agents.find((a) => a.id === agentId) ?? null;
+	useEffect(() => {
+		if (draft || loading || loadError) return;
+		onDraftChange(previous => previous ?? { agentId: agents[0]?.id ?? null, overrides: {} });
+	}, [draft, agents, loading, loadError, onDraftChange]);
 
-	const switchAgent = (id: string) => {
-		setAgentId(id);
-		const a = agents.find((x) => x.id === id);
-		setName(a?.data.name ?? '');
-		setPrompt(a?.data.system_prompt ?? '');
+	const agentId = draft?.agentId ?? null;
+	const current = agents.find(agent => agent.id === agentId);
+	const overrides: Partial<AgentRoleFields> = draft?.overrides ?? {};
+	const fields: AgentRoleFields = {
+		name: current?.data.name ?? '',
+		avatar: current?.data.avatar ?? null,
+		personality: current?.data.personality ?? '',
+		system_prompt: current?.data.system_prompt ?? '',
+		chat_model_config: current?.data.chat_model_config ?? null,
+		...overrides,
+	};
+	const { name, avatar, personality, system_prompt: prompt, chat_model_config: model } = fields;
+	const editable = draft !== null && (agentId === null || current?.editable === true);
+	const editableRef = useRef(editable);
+	const busy = saving || uploading;
+	const hasChanges = Object.keys(overrides).length > 0;
+	const context = JSON.stringify({ draft: draft && { agentId, overrides }, current: current ?? null, fields });
+	// Commit callback guards before any passive effects or user events can run.
+	useLayoutEffect(() => {
+		liveDraft.current = draft;
+		editableRef.current = editable;
+		if (reviewContext.current !== context) {
+			reviewContext.current = context;
+			reviewRevision.current += 1;
+			ageChallengeRef.current = null;
+		}
+	}, [draft, editable, context]);
+	// Forget mismatched state immediately so A → B → A cannot revive a challenge.
+	if (ageChallenge && (ageChallenge.context !== context || !editable)) setAgeChallenge(null);
+	const pendingAge = ageChallenge?.context === context && editable ? ageChallenge : null;
+	const isCurrentSave = (snapshot: AgentRoleSaveSnapshot) => mounted.current && editableRef.current
+		&& snapshot.revision === reviewRevision.current && snapshot.context === reviewContext.current;
+	const invalidateAgeChallenge = () => {
+		reviewRevision.current += 1;
+		ageChallengeRef.current = null;
+		setAgeChallenge(null);
+	};
+	const dismissAgeChallenge = (snapshot: AgentRoleSaveSnapshot | null) => {
+		if (ageChallengeRef.current !== snapshot) return;
+		ageChallengeRef.current = null;
+		setAgeChallenge(null);
+	};
+
+	const select = (nextId: string | null) => {
+		if (busy || saveLock.current || (draft && nextId === agentId)) return;
+		invalidateAgeChallenge();
+		uploadScope.current += 1;
+		onDraftChange({ agentId: nextId, overrides: {} });
 		setSaved(false);
 		setError(null);
 	};
 
-	const handleSave = async () => {
-		if (!current) return;
-		setSaving(true);
+	const change = (patch: Partial<AgentRoleFields>) => {
+		if (busy || saveLock.current || !editable) return;
+		invalidateAgeChallenge();
+		onDraftChange(previous => previous && previous.agentId === agentId
+			? { ...previous, overrides: { ...previous.overrides, ...patch } }
+			: previous);
 		setSaved(false);
+	};
+
+	const submitSnapshot = async (snapshot: AgentRoleSaveSnapshot, adult = false) => {
+		if (saveLock.current || !isCurrentSave(snapshot)) return;
+		const sourceDraft = liveDraft.current;
+		if (!sourceDraft || sourceDraft.saving) return;
+		saveLock.current = true;
+		setReviewing(snapshot);
+		const pendingDraft: AgentRoleDraft = { ...sourceDraft, saving: true };
+		onDraftChange(previous => previous === sourceDraft ? pendingDraft : previous);
 		setError(null);
+		setSaved(false);
 		try {
-			const updated = await agentApi.update(current.id, {
-				name: name.trim() || current.data.name,
-				system_prompt: prompt,
-			});
-			setAgents((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
-			setSaved(true);
-		} catch (e) {
-			setError(e instanceof Error ? e.message : String(e));
+			let nextId = snapshot.roleId;
+			if (snapshot.roleId !== null) {
+				await update(snapshot.roleId, adult ? { ...snapshot.body, age_confirmation: 'adult' } : snapshot.body, { silent: true });
+			} else {
+				const result = await create(adult ? { ...snapshot.body, age_confirmation: 'adult' } : snapshot.body, { silent: true });
+				nextId = result.agent_id;
+			}
+			onDraftChange(previous => previous === pendingDraft ? { agentId: nextId, overrides: {} } : previous);
+			if (mounted.current && (liveDraft.current === pendingDraft || liveDraft.current === sourceDraft)) setSaved(true);
+		} catch (cause) {
+			if (!isCurrentSave(snapshot)) return;
+			if (cause instanceof ApiError && cause.code === 'ROLE_AGE_REQUIRED') {
+				ageChallengeRef.current = snapshot;
+				setAgeChallenge(snapshot);
+			} else {
+				const key = cause instanceof ApiError ? ROLE_MODERATION_ERROR_KEYS.get(cause.code ?? '') : undefined;
+				setError(key ? t(key) : t('agentSection.saveFailed', { error: cause instanceof Error ? cause.message : String(cause) }));
+			}
 		} finally {
-			setSaving(false);
+			// Clear only our saving marker, even after unmount, without reviving a closed draft.
+			onDraftChange(previous => previous === pendingDraft ? snapshot.draft : previous);
+			if (mounted.current) setReviewing(null);
+			saveLock.current = false;
 		}
 	};
 
+	const handleSave = async () => {
+		if (busy || saveLock.current || ageChallengeRef.current || !editable || !draft || (agentId && !hasChanges)) return;
+		if (!name.trim()) { setError(t('agentSection.nameRequired')); return; }
+		const captured = { draft: structuredClone({ agentId, overrides }), context, revision: reviewRevision.current };
+		let snapshot: AgentRoleSaveSnapshot;
+		if (agentId !== null) {
+			const body = structuredClone(overrides);
+			if (body.name !== undefined) body.name = body.name.trim();
+			const needsReview = (['name', 'personality', 'system_prompt'] as const)
+				.some(key => body[key] !== undefined && body[key] !== (current?.data[key] ?? ''));
+			snapshot = { ...captured, roleId: agentId, body, needsReview };
+		} else {
+			snapshot = { ...captured, roleId: null, body: { ...structuredClone(fields), name: name.trim() }, needsReview: true };
+		}
+		await submitSnapshot(snapshot);
+	};
+
+	const confirmAge = (snapshot: AgentRoleSaveSnapshot, adult: boolean) => {
+		if (busy || saveLock.current || ageChallengeRef.current !== snapshot || !isCurrentSave(snapshot)) return;
+		dismissAgeChallenge(snapshot);
+		if (adult) void submitSnapshot(snapshot, true);
+		else setError(t('agentSection.ageRestricted'));
+	};
+
+	const upload = async (file: File) => {
+		if (busy || saveLock.current || !editable || !draft) return;
+		invalidateAgeChallenge();
+		const scope = ++uploadScope.current;
+		setUploading(true);
+		setError(null);
+		setSaved(false);
+		try {
+			const next = await readRoleAvatar(file);
+			if (mounted.current && scope === uploadScope.current && editableRef.current) {
+				onDraftChange(previous => previous === draft
+					? { ...previous, overrides: { ...previous.overrides, avatar: next } }
+					: previous);
+			}
+		} catch (cause) {
+			if (mounted.current && scope === uploadScope.current && editableRef.current) setError(t(cause instanceof RangeError ? 'agentSection.avatarInvalid' : 'agentSection.avatarFailed'));
+		} finally {
+			if (mounted.current && scope === uploadScope.current) setUploading(false);
+		}
+	};
+
+	const fieldClass = 'mt-2 w-full resize-y rounded-xl border border-input bg-background px-3 py-2.5 text-sm leading-relaxed outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';
 	return (
-		<>
-			<h3 className="text-lg font-semibold">{t('agentSection.title')}</h3>
-			<div className="mt-2 text-xs text-muted-foreground">
-				{t('agentSection.desc')}
+		<section data-testid="agent-role-settings">
+			<div className="flex items-start justify-between gap-4">
+				<div className="min-w-0">
+					<h3 className="text-lg font-semibold">{t('agentSection.title')}</h3>
+					<p className="mt-1 max-w-xl text-xs leading-5 text-muted-foreground">{t('agentSection.desc')}</p>
+				</div>
+				<Button type="button" size="sm" variant="outline" className="shrink-0" disabled={busy || loading} onClick={() => select(null)}>
+					<Plus className="size-4" />{t('agentSection.add')}
+				</Button>
 			</div>
-			<div className="mt-4 space-y-4">
-				{agents.length > 1 && (
-					<div>
-						<div className="text-sm font-medium">{t('agentSection.select')}</div>
-						<DropdownSelect
-							className="mt-2"
-							value={agentId}
-							onChange={switchAgent}
-							options={agents.map((a) => ({ value: a.id, label: a.data.name || a.id }))}
-						/>
+			{loading && !agents.length ? <p className="mt-8 flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />{t('common.loading')}</p>
+				: loadError && !agents.length ? <div role="alert" className="mt-8 space-y-3 text-sm text-destructive">
+					<p>{t('agentSection.loadFailed')}</p><Button type="button" variant="outline" onClick={() => void refetch()}>{t('error.retry')}</Button>
+				</div> : <div className="mt-8 grid items-start gap-8 lg:grid-cols-[13.5rem_minmax(0,1fr)]">
+					<div role="group" aria-label={t('agentSection.select')} className="flex flex-col gap-1">
+						{agents.length > 0 ? agents.map(agent => <button key={agent.id} type="button" disabled={busy} aria-pressed={agent.id === agentId} onClick={() => select(agent.id)}
+							className={`flex min-w-0 items-center gap-2.5 rounded-xl px-2.5 py-2 text-start transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50 ${agent.id === agentId ? 'bg-accent text-accent-foreground' : 'hover:bg-muted'}`}>
+							<Avatar aria-hidden className="size-8 shrink-0"><AvatarImage src={agent.data.avatar ?? undefined} alt="" /><AvatarFallback className="text-xs">{Array.from(agent.data.name.trim())[0]?.toLocaleUpperCase()}</AvatarFallback></Avatar>
+							<span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{agent.data.name}</span><span className="block truncate text-[11px] text-muted-foreground">{agent.data.chat_model_config?.model || t('agentSection.inheritModel')}</span></span>
+							{!agent.editable && <Badge variant="secondary" className="shrink-0 text-[10px]">{t('common.readOnly')}</Badge>}
+						</button>) : <p className="px-2.5 py-2 text-sm text-muted-foreground">{t('agentSection.empty')}</p>}
 					</div>
-				)}
-				<div>
-					<div className="text-sm font-medium">
-						<span className="mr-1 text-destructive">*</span>{t('agentSection.name')}
-					</div>
-					<input
-						type="text"
-						value={name}
-						onChange={(e) => {
-							setName(e.target.value);
-							setSaved(false);
-						}}
-						placeholder={t('agentSection.namePlaceholder')}
-						className="mt-2 h-10 w-full rounded-lg border border-input bg-muted px-3 text-sm outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring"
-					/>
-				</div>
-				<div>
-					<div className="text-sm font-medium">{t('agentSection.systemPrompt')}</div>
-					<textarea
-						value={prompt}
-						onChange={(e) => {
-							setPrompt(e.target.value);
-							setSaved(false);
-						}}
-						placeholder={t('agentSection.systemPromptPlaceholder')}
-						rows={8}
-						spellCheck={false}
-						className="mt-2 w-full resize-y rounded-lg border border-input bg-muted px-3 py-2 font-mono text-xs leading-relaxed outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring"
-					/>
-				</div>
-				<div className="flex items-center gap-2">
-					<Button type="button" size="sm" disabled={saving || !current} onClick={() => void handleSave()}>
-						{saving && <Loader2 className="size-3 animate-spin" />}
-						{t('agentSection.save')}
-					</Button>
-					{saved && <span className="text-xs text-emerald-600">{t('agentSection.saved')}</span>}
-					{error && <span className="text-xs text-destructive">{t('agentSection.saveFailed', { error })}</span>}
-				</div>
-			</div>
-		</>
+					<form className="space-y-6" onSubmit={event => { event.preventDefault(); void handleSave(); }}>
+						<input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} aria-label={t('agentSection.uploadAvatar')} disabled={busy || !editable} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void upload(file); }} />
+						<div className="flex items-start gap-4">
+							<Avatar aria-hidden className="size-16 shrink-0 rounded-2xl"><AvatarImage src={avatar ?? undefined} alt="" /><AvatarFallback className="rounded-2xl text-xl">{Array.from(name.trim())[0]?.toLocaleUpperCase() || 'C'}</AvatarFallback></Avatar>
+							<div className="min-w-0 flex-1">
+								<div className="flex items-center gap-2">
+									<label className="text-sm font-medium" htmlFor="agent-role-name">{t('agentSection.name')}<span aria-hidden className="ms-1 text-destructive">*</span></label>
+									{current && !current.editable && <Badge variant="secondary" className="shrink-0 text-[10px]">{t('common.readOnly')}</Badge>}
+								</div>
+								<Input id="agent-role-name" value={name} maxLength={100} disabled={busy || !editable} placeholder={t('agentSection.namePlaceholder')} className="mt-2" autoComplete="off" onChange={event => change({ name: event.target.value })} />
+								<div className="mt-2 flex flex-wrap items-center gap-2">
+									<Button type="button" variant="outline" size="sm" disabled={busy || !editable} onClick={() => fileInput.current?.click()}>{uploading && <Loader2 className="size-3 animate-spin" />}{t('agentSection.uploadAvatar')}</Button>
+									{avatar && <Button type="button" variant="ghost" size="sm" disabled={busy || !editable} onClick={() => change({ avatar: null })}>{t('agentSection.removeAvatar')}</Button>}
+								</div>
+								<p className="mt-2 text-xs leading-5 text-muted-foreground">{t('agentSection.avatarHint')}</p>
+							</div>
+						</div>
+						<div>
+							<label htmlFor="agent-role-personality" className="text-sm font-medium">{t('agentSection.personality')}</label>
+							<textarea id="agent-role-personality" value={personality} maxLength={8000} disabled={busy || !editable} placeholder={t('agentSection.personalityPlaceholder')} rows={3} className={fieldClass} onChange={event => change({ personality: event.target.value })} />
+						</div>
+						<div>
+							<label htmlFor="agent-role-instructions" className="text-sm font-medium">{t('agentSection.systemPrompt')}</label>
+							<textarea id="agent-role-instructions" value={prompt} maxLength={20000} disabled={busy || !editable} placeholder={t('agentSection.systemPromptPlaceholder')} rows={7} className={fieldClass} onChange={event => change({ system_prompt: event.target.value })} />
+						</div>
+						<div className="space-y-2">
+							<label htmlFor="agent-role-default-model" className="block text-sm font-medium">{t('agentSection.defaultModel')}</label>
+							<LlmSelect id="agent-role-default-model" value={model} allowClear clearLabel={t('agentSection.inheritModel')} placeholder={t('agentSection.inheritModel')} includeBuiltin={false} disabled={busy || !editable} className="max-w-full" onChange={next => change({ chat_model_config: next })} onAddCredential={() => { if (!busy && !saveLock.current && editable) { invalidateAgeChallenge(); onAddModel(); } }} />
+							<p className="text-xs leading-5 text-muted-foreground">{t('agentSection.defaultModelHint')}</p>
+						</div>
+						<p className="text-xs leading-5 text-muted-foreground">{t('agentSection.moderationHint')}</p>
+						<div className="flex flex-wrap items-center gap-3">
+							<Button type="submit" size="sm" disabled={busy || !editable || (!!agentId && !hasChanges)} aria-busy={saving}>{saving && <Loader2 className="size-3 animate-spin" />}{t(agentId ? 'agentSection.save' : 'agentSection.create')}</Button>
+							<span role="status" aria-live="polite" className="text-xs text-muted-foreground">{saving ? (reviewing?.needsReview ? t('agentSection.checking') : '') : saved ? t('agentSection.saved') : ''}</span>
+							{error && <span role="alert" className="text-xs text-destructive">{error}</span>}
+						</div>
+					</form>
+				</div>}
+			<Dialog open={pendingAge !== null} onOpenChange={open => { if (!open) dismissAgeChallenge(pendingAge); }}>
+				<DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
+					<DialogHeader>
+						<DialogTitle className="pe-7 leading-snug">{t('agentSection.ageTitle')}</DialogTitle>
+						<DialogDescription>{t('agentSection.ageDescription')}</DialogDescription>
+					</DialogHeader>
+					<DialogFooter>
+						<Button type="button" variant="outline" disabled={busy} onClick={() => { if (pendingAge) confirmAge(pendingAge, false); }}>{t('agentSection.ageMinor')}</Button>
+						<Button type="button" disabled={busy} onClick={() => { if (pendingAge) confirmAge(pendingAge, true); }}>{t('agentSection.ageAdult')}</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
+		</section>
 	);
 }
 
@@ -1733,11 +1762,14 @@ function AdvancedSection() {
 	);
 }
 
-export function SettingsDialog({ open, onOpenChange, initialTab = 'general' }: Props) {
+export function SettingsDialog({ open, onOpenChange, initialTab = 'general', onImportSessions, returnFocusRef }: Props) {
 	const { t } = useTranslation();
-	const [section, setSection] = useState<Section>(initialTab);
+	const restoreFocus = useRef(document.activeElement as HTMLElement | null);
+	const [section, setSection] = useState<Section>(() => normalizeSettingsSection(initialTab));
+	const [agentDraft, setAgentDraft] = useState<AgentRoleDraft | null>(null);
 
-	const [lang, setLang] = useState(i18n.language);
+	const [languageOpen, setLanguageOpen] = useState(false);
+	const currentLanguage = LANGUAGE_OPTIONS.find(option => option.value === normalizeLanguage(i18n.language));
 	const [confirmWipe, setConfirmWipe] = useState(false);
 	const [wiping, setWiping] = useState(false);
 	const [wipeError, setWipeError] = useState<string | null>(null);
@@ -1759,9 +1791,9 @@ export function SettingsDialog({ open, onOpenChange, initialTab = 'general' }: P
 
 	// 打开时重置到初始板块（外部可用 key 重挂载强制指定）
 	useEffect(() => {
-		if (!open) return;
-		setSection(initialTab);
-		setLang(i18n.language);
+		if (!open) { setAgentDraft(null); return; }
+		setSection(normalizeSettingsSection(initialTab));
+		setLanguageOpen(false);
 		setConfirmWipe(false);
 		setWipeError(null);
 		setUpdateMessage(null);
@@ -1860,11 +1892,6 @@ export function SettingsDialog({ open, onOpenChange, initialTab = 'general' }: P
 			runtime.maxTurns === preset.maxTurns;
 	}
 
-	function handleLang(next: string) {
-		setLang(next);
-		i18n.changeLanguage(next);
-	}
-
 	async function handleWipe() {
 		setWiping(true);
 		setWipeError(null);
@@ -1887,6 +1914,13 @@ export function SettingsDialog({ open, onOpenChange, initialTab = 'general' }: P
 	const closing = mounted && !open;
 
 	return (
+		<SettingsPrimitive.Root open={open} onOpenChange={onOpenChange}>
+		<SettingsPrimitive.Portal forceMount>
+		<SettingsPrimitive.Content forceMount asChild aria-describedby={undefined} onCloseAutoFocus={event=>{
+			event.preventDefault();
+			if(document.querySelector('[role="dialog"][data-state="open"]'))return;
+			(returnFocusRef?.current??restoreFocus.current)?.focus({preventScroll:true});
+		}}>
 		<div
 			aria-hidden={closing}
 			className={
@@ -1896,6 +1930,7 @@ export function SettingsDialog({ open, onOpenChange, initialTab = 'general' }: P
 					: 'animate-in fade-in-0 duration-200')
 			}
 		>
+			<SettingsPrimitive.Title className="sr-only">{t('settings.title')}</SettingsPrimitive.Title>
 			{/* 全屏设置：左侧导航保持上下文，右侧为集中阅读区。 */}
 			<div
 				className={
@@ -1940,18 +1975,18 @@ export function SettingsDialog({ open, onOpenChange, initialTab = 'general' }: P
 				<div className="relative flex min-w-0 flex-1 flex-col">
 					{/* key={section} 让板块切换时重挂载触发入场动画 */}
 					<div key={section} className="min-h-0 flex-1 overflow-y-auto animate-in fade-in slide-in-from-bottom-1 duration-250">
-						<div className="mx-auto w-full max-w-4xl px-8 py-14 sm:px-12 lg:py-16">
+						<div className="mx-auto w-full max-w-4xl has-[[data-model-form]]:max-w-none px-8 py-14 sm:px-12 lg:py-16">
 						{section === 'general' && (
 							<>
 								<h3 className="text-lg font-semibold">{t('settings.general.title')}</h3>
 								<div className="mt-2 text-xs text-muted-foreground">{t('settings.general.common')}</div>
 <div className="mt-3 space-y-3">
-							<Row title={t('settings.general.theme.title')} description={t('settings.general.theme.desc')}>
+							<Row title={t('settings.theme.modeTitle')} description={t('settings.theme.modeDesc')}>
 								<div className="inline-flex items-center rounded-lg border bg-muted p-0.5">
 									{([
-										{ value: 'light', icon: Sun, label: t('settings.general.theme.light') },
-										{ value: 'dark', icon: Moon, label: t('settings.general.theme.dark') },
-										{ value: 'system', icon: LaptopMinimal, label: t('settings.general.theme.system') },
+										{ value: 'light', icon: Sun, label: 'settings.theme.light' },
+										{ value: 'dark', icon: Moon, label: 'settings.theme.dark' },
+										{ value: 'system', icon: LaptopMinimal, label: 'settings.theme.system' },
 									] as Array<{ value: ThemePreference; icon: typeof Sun; label: string }>).map(
 										({ value, icon: Icon, label }) => {
 											const active = themePref === value;
@@ -1977,15 +2012,9 @@ export function SettingsDialog({ open, onOpenChange, initialTab = 'general' }: P
 								</div>
 							</Row>
 							<Row title={t('settings.general.language.title')} description={t('settings.general.language.desc')}>
-										<DropdownSelect
-											className="w-36"
-											value={lang.startsWith('zh') ? 'zh' : 'en'}
-											onChange={handleLang}
-											options={[
-												{ value: 'zh', label: t('settings.general.language.zh') },
-												{ value: 'en', label: t('settings.general.language.en') },
-											]}
-										/>
+								<Button type="button" variant="outline" onClick={() => setLanguageOpen(true)} aria-label={t('languageDialog.title')}>
+									{currentLanguage?.nativeName ?? t('languageDialog.title')}
+								</Button>
 									</Row>
 									<SoundSection />
 								</div>
@@ -2014,7 +2043,7 @@ export function SettingsDialog({ open, onOpenChange, initialTab = 'general' }: P
 
 						{section === 'model' && <ModelSection />}
 
-					{section === 'agent' && <AgentSection />}
+					{open && section === 'agent' && <AgentSection draft={agentDraft} onDraftChange={setAgentDraft} onAddModel={() => setSection('model')} />}
 
 						{section === 'memory' && (
 							<>
@@ -2031,6 +2060,9 @@ export function SettingsDialog({ open, onOpenChange, initialTab = 'general' }: P
 								<h3 className="text-lg font-semibold">{t('settings.data.title')}</h3>
 								<div className="mt-2 text-xs text-muted-foreground">{t('settings.data.subtitle')}</div>
 								<div className="mt-3 space-y-3">
+									{onImportSessions&&<Row title={t('sessionImport.title')} description={t('sessionImport.description')}>
+										<Button type="button" variant="outline" size="sm" data-testid="open-session-import" onClick={onImportSessions}>{t('sessionImport.title')}</Button>
+									</Row>}
 									<Row title={t('settings.data.wipe.title')} description={t('settings.data.wipe.desc')}>
 										{!confirmWipe ? (
 											<Button
@@ -2068,7 +2100,7 @@ export function SettingsDialog({ open, onOpenChange, initialTab = 'general' }: P
 							<>
 								<h3 className="text-lg font-semibold">{t('settings.about.title')}</h3>
 								<div className="mt-3 space-y-3">
-									<Row title="CoCode" description={t('settings.about.cocode')} />
+									<Row title="Tora" description={t('settings.about.tora', { version: getUpdateBridge()?.getAppVersion?.() || '—' })} />
 									<Row title={t('settings.about.runtimeTitle')} description={t('settings.about.runtime')} />
 									<Row title={t('settings.about.update.title')} description={t('settings.about.update.desc')}>
 										<Button variant="outline" size="sm" onClick={handleCheckForUpdates} disabled={checkingUpdate}>
@@ -2083,11 +2115,11 @@ export function SettingsDialog({ open, onOpenChange, initialTab = 'general' }: P
 
 						{section === 'developer' && (
 							<>
-								<h3 className="text-lg font-semibold">{t('settings.developer.title')}</h3>
-								<div className="mt-1 text-xs text-muted-foreground">{t('settings.developer.desc')}</div>
+								<h3 className="text-lg font-semibold">{t('settings.advanced.title')}</h3>
+								<div className="mt-1 text-xs text-muted-foreground">{t('settings.advanced.subtitle')}</div>
 
 								{/* 行为：上下文压缩 / 工具输出 / 最大迭代轮数 */}
-								<div className="mt-6 text-xs text-muted-foreground">{t('settings.developer.behavior')}</div>
+								<div className="mt-6 text-xs text-muted-foreground">{t('settings.general.behavior')}</div>
 								<div className="mt-3 space-y-3">
 									{runtimeErr && (
 										<div className="rounded-md border border-destructive bg-destructive-soft px-3 py-2 text-xs text-destructive">
@@ -2179,5 +2211,9 @@ export function SettingsDialog({ open, onOpenChange, initialTab = 'general' }: P
 				</div>
 			</div>
 		</div>
+		</SettingsPrimitive.Content>
+		</SettingsPrimitive.Portal>
+		{open && languageOpen && <LanguageDialog onClose={() => setLanguageOpen(false)} />}
+		</SettingsPrimitive.Root>
 	);
 }

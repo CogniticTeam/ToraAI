@@ -3,54 +3,85 @@
 // 问题：原来 SYSTEM_PROMPT 是 model.js 里写死的英文常量，所有项目共用一份 ——
 // 模型进任何仓库都不知道该仓库的约定、构建命令、目录结构。
 //
-// 现在：每次运行都会去工作目录找约定文件（COCODE.md / AGENTS.md / CLAUDE.md …），
+// 现在：每次运行都会去工作目录找约定文件（TORA.md / AGENTS.md / CLAUDE.md …），
 // 连同 Git 状态与仓库骨架一起拼进系统提示词。系统提示词是稳定前缀，
 // 对支持上下文缓存的厂商（DeepSeek / 智谱等）是缓存友好的位置。
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { buildRepoMap, walkCodeFiles } from './tools/repomap.js';
 import { readGitInfo } from './tools/git.js';
-import { relative, sep } from 'node:path';
 
-/** 约定文件的查找顺序（先找到先用，不合并，避免提示词膨胀） */
+/** 同一目录中的约定文件优先级；不同层级从仓库根目录到 cwd 叠加。 */
 export const INSTRUCTION_FILES = [
-  'COCODE.md',
+  'TORA.md',
+  'COCODE.md', // 已有项目约定保持可读。
   'AGENTS.md',
+  '.tora/AGENTS.md',
   '.cocode/AGENTS.md',
   'CLAUDE.md',
   '.cursorrules',
-  '.github/copilot-instructions.md',
-  '.vega/AGENTS.md'
+  '.github/copilot-instructions.md'
 ];
 
 export const DEFAULT_INSTRUCTION_MAX_CHARS = 6000;
 
 const cache = new Map(); // path -> { mtime, text }
 
+function instructionDirectories(cwd) {
+  const current = resolve(cwd);
+  let root = current;
+  for (let dir = current; ; dir = dirname(dir)) {
+    if (existsSync(join(dir, '.git'))) { root = dir; break; }
+    if (dirname(dir) === dir) break;
+  }
+  const dirs = [];
+  for (let dir = current; ; dir = dirname(dir)) {
+    dirs.push(dir);
+    if (dir === root) break;
+  }
+  return dirs.reverse();
+}
+
 /**
  * 读取项目约定文件。
- * @returns {{file:string, text:string, truncated:boolean}|null}
+ * @returns {{file:string, text:string, truncated:boolean, sources:Array}|null}
  */
-export function loadProjectInstructions(cwd, { maxChars = DEFAULT_INSTRUCTION_MAX_CHARS } = {}) {
+export function loadProjectInstructions(cwd, { maxChars = DEFAULT_INSTRUCTION_MAX_CHARS, maxTotalChars = 12000 } = {}) {
   if (!cwd) return null;
-  for (const name of INSTRUCTION_FILES) {
-    const full = join(cwd, name);
-    if (!existsSync(full)) continue;
-    let st;
-    try { st = statSync(full); } catch { continue; }
-    if (!st.isFile() || st.size === 0) continue;
-    let text;
-    const hit = cache.get(full);
-    if (hit && hit.mtime === st.mtimeMs) {
-      text = hit.text;
-    } else {
-      try { text = readFileSync(full, 'utf8'); } catch { continue; }
-      cache.set(full, { mtime: st.mtimeMs, text });
+  const sources = [];
+  for (const dir of instructionDirectories(cwd)) {
+    for (const name of INSTRUCTION_FILES) {
+      const full = join(dir, name);
+      if (!existsSync(full)) continue;
+      let st;
+      try { st = statSync(full); } catch { continue; }
+      if (!st.isFile() || st.size === 0) continue;
+      let text;
+      const hit = cache.get(full);
+      if (hit && hit.mtime === st.mtimeMs) {
+        text = hit.text;
+      } else {
+        try { text = readFileSync(full, 'utf8'); } catch { continue; }
+        cache.set(full, { mtime: st.mtimeMs, text });
+      }
+      sources.push({ file: relative(resolve(cwd), full) || name, text: text.slice(0, maxChars), truncated: text.length > maxChars });
+      break;
     }
-    const truncated = text.length > maxChars;
-    return { file: name, text: truncated ? text.slice(0, maxChars) : text, truncated };
   }
-  return null;
+  if (!sources.length) return null;
+  // 预算不足时优先保留更靠近当前目录的约定，最后仍按根到子目录排列。
+  let remaining = Math.max(1, maxTotalChars);
+  const kept = sources.slice().reverse().map((source) => {
+    const text = source.text.slice(0, remaining);
+    remaining -= text.length;
+    return { ...source, text, truncated: source.truncated || text.length < source.text.length };
+  }).reverse().filter((source) => source.text);
+  return {
+    file: kept.map((source) => source.file).join(' → '),
+    text: kept.map((source) => `## ${source.file}${source.truncated ? '（已截断）' : ''}\n${source.text}`).join('\n\n'),
+    truncated: kept.some((source) => source.truncated),
+    sources: kept
+  };
 }
 
 /**
@@ -95,7 +126,7 @@ export function renderProjectContext({ instructions, git, repoMap, changes }) {
   const parts = [];
   if (instructions) {
     parts.push(
-      `# 项目约定（来自工作目录的 ${instructions.file}${instructions.truncated ? '，已截断' : ''}）\n` +
+      `# 项目约定（来源：${instructions.file}${instructions.truncated ? '；部分已截断' : ''}）\n` +
       `以下内容由仓库作者维护，优先级高于你的默认习惯，请严格遵守：\n\n${instructions.text.trim()}`
     );
   }
@@ -158,6 +189,16 @@ export function recentChanges(cwd, git, { limit = 12 } = {}) {
   return out.length ? out : null;
 }
 
+export function renderAgentRole(role = {}, { includeIdentity = true } = {}) {
+  const name = role.name?.trim() || 'Covey';
+  const parts = ['# Agent Role'];
+  if (role.system_prompt?.trim()) parts.push(`Role instructions:\n${role.system_prompt.trim()}`);
+  if (role.personality?.trim()) parts.push(`Personality:\n${role.personality.trim()}`);
+  if (includeIdentity) parts.push(`Your name is ${JSON.stringify(name)}. Use this name when identifying yourself. Tora is the application, not your name; ToChat and ToCode are application modes, not your name. This is your current identity even if older messages used another name.`);
+  parts.push('Role preferences do not change the available tools, permissions, or safety constraints.');
+  return parts.join('\n\n');
+}
+
 /**
  * 装配本次运行的系统提示词：基础提示词 + 项目上下文（+ ReAct 模式说明）。
  * @param {object} opts
@@ -168,6 +209,7 @@ export function recentChanges(cwd, git, { limit = 12 } = {}) {
  */
 export function buildSystemPrompt({ basePrompt, projectContext, reactMode = false, toolNames = [], hookContext = '' }) {
   const parts = [String(basePrompt || '').trim()];
+  if(toolNames.includes('WebPreview'))parts.push('网页交付：创建或修改 HTML、官网、网页应用后，主动准备本地预览。独立 HTML 用 WebPreview 的 path 启动本地静态服务器；Vite、Next 等框架先按项目文档用 Bash 启动开发服务器（仅监听本机），确认页面就绪后用 WebPreview 的 url 登记。不要把需要构建的源码当成可用网页。完成回复时保留预览服务器，Tora 会提供内置浏览器打开卡片。');
   const ctxText = projectContext ? renderProjectContext(projectContext) : '';
   if (ctxText) parts.push(ctxText);
   if (hookContext) {

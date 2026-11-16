@@ -12,13 +12,13 @@ import type {
 import { appendEvent, AssistantMsg, UserMsg } from '@agentscope-ai/agentscope/message';
 import type { Msg, ContentBlock } from '@agentscope-ai/agentscope/message';
 import type { ToolCallBlock } from '@agentscope-ai/agentscope/message';
-import { useState, useCallback, useRef, useEffect } from 'react';
+import { useState, useCallback, useRef, useEffect, useLayoutEffect } from 'react';
 
 import type { CreateSessionRequest } from '@/api';
 import { sessionApi, takeFreshlyCreated } from '@/api';
 import { chatApi } from '@/api';
 import { useAudioManager } from '@/context/AudioContext';
-import { emitCreditsChanged } from '@/hooks/useCreditsBalance';
+import i18n from '@/i18n';
 import { playNotificationSound } from '@/lib/sound';
 
 /**
@@ -131,6 +131,7 @@ export function useMessages(
 	agentId: string | null,
 	sessionId: string | null,
 	options?: {
+		viewMode?: 'tocode' | 'tochat';
 		/**
 		 * Called when a ``CUSTOM`` event with ``name="team_updated"``
 		 * arrives — the team membership has changed (TeamCreate /
@@ -183,6 +184,7 @@ export function useMessages(
 		 * default model.
 		 */
 		newSessionExtras?: () => Partial<CreateSessionRequest>;
+		beforeSend?: () => Promise<void>;
 	},
 ) {
 	const [msgs, setMsgs] = useState<Msg[]>([]);
@@ -206,6 +208,14 @@ export function useMessages(
 	// create 失败时清空以便下次重试；会话切换/接管后旧 promise 失去意义，
 	// 在生命周期 effect 开头归零。
 	const pendingCreateRef = useRef<Promise<string> | null>(null);
+	const optimisticSessionRef = useRef<string | null>(null);
+	const lifecycleRef = useRef<object>({});
+	const activeRouteRef = useRef<string | null>(null);
+	useLayoutEffect(() => {
+		lifecycleRef.current = {};
+		activeRouteRef.current = `${agentId}:${sessionId}`;
+		return () => { lifecycleRef.current = {}; activeRouteRef.current = null; };
+	}, [agentId, sessionId]);
 	/**
 	 * Reply ids whose ``REPLY_START`` we have already applied *on this SSE
 	 * connection*. Cleared whenever the connection is (re)opened.
@@ -264,26 +274,11 @@ export function useMessages(
 					optionsRef.current?.onStateUpdated?.(custom.value as Record<string, unknown>);
 				} else if (custom.name === 'session_updated') {
 					optionsRef.current?.onSessionUpdated?.();
-				} else if (custom.name === 'credits_changed') {
-					// 官方模型单次调用扣费落账 → 先以服务端确认的本轮用量立即扣减，
-					// 再由余额 hook 异步拉取权威值校准。
-					const creditChange = custom.value as {
-						credits?: unknown;
-						credit_delta?: unknown;
-					} | undefined;
-					const debit = creditChange?.credit_delta;
-					emitCreditsChanged(typeof debit === 'number' ? { debit } : undefined);
-					// 事件携带本条回复的累计积分（bridge 逐轮按 usage 累计）：
-					// 挂到当前流式消息 metadata 上，气泡底部实时展示。REPLY_END
-					// 后服务端以同名字段落盘，刷新后从历史加载的结果一致。
-					const credits = creditChange?.credits;
-					const reply = currentReplyRef.current;
-					if (reply && typeof credits === 'number') {
-						const updated = { ...reply, metadata: { ...reply.metadata, credits } };
-						msgsRef.current = msgsRef.current.map((m) => (m === reply ? updated : m));
-						currentReplyRef.current = updated;
-						scheduleUpdate();
-					}
+				} else if (custom.name === 'web_preview_ready' && custom.value) {
+					const value=custom.value as {reply_id:string;preview:Msg['metadata'][string]};
+					msgsRef.current=msgsRef.current.map(message=>message.id===value.reply_id?{...message,metadata:{...message.metadata,web_preview:value.preview}}:message);
+					currentReplyRef.current=msgsRef.current.find(message=>message.id===value.reply_id)??currentReplyRef.current;
+					scheduleUpdate();
 				} else if (custom.name === 'context_compacted' && custom.value) {
 					optionsRef.current?.onContextCompacted?.(
 						custom.value as {
@@ -464,7 +459,9 @@ export function useMessages(
 		// 这就是全部历史 —— **原样接管**（只标记已加载，不重置、不拉取）。
 		// 放在最前面：早先的实现先重置再查 freshlyCreated，会把刚追加的
 		// 用户消息一起抹掉 —— 用户视角就是"发了消息但新对话是空的"。
-		const adopted = sessionId ? takeFreshlyCreated(sessionId) : false;
+		const fresh = sessionId ? takeFreshlyCreated(sessionId) : false;
+		const adopted = fresh && optimisticSessionRef.current === sessionId;
+		optimisticSessionRef.current = null;
 		if (adopted) {
 			setLoadedKey(`${agentId}:${sessionId}`);
 		} else {
@@ -486,6 +483,7 @@ export function useMessages(
 		const controller = new AbortController();
 		abortRef.current = controller;
 		let cancelled = false;
+		let historyLoaded = false;
 
 		(async () => {
 			// 1. Fetch persisted history — skipped for an adopted session
@@ -520,9 +518,9 @@ export function useMessages(
 					// greeting over a conversation that does have history.
 					// Both setters now land in the same React batch.
 					setMsgs([...msgsRef.current]);
+					historyLoaded = true;
 				} catch (e) {
 					if (!cancelled) setError(e as Error);
-					return;
 				} finally {
 					// Marks the load done whether it succeeded or threw —
 					// an error surfaces through `error`, and leaving
@@ -532,20 +530,44 @@ export function useMessages(
 				}
 			}
 
-			// 2. Open SSE long connection for live events
-			try {
-				for await (const event of sessionApi.streamEvents(
-					sessionId,
-					agentId,
-					controller.signal,
-				)) {
-					if (cancelled) break;
-					processEvent(event);
+			// 2. SSE 断线后带游标补发；服务重启或缓冲缺口则重读历史。
+			let cursor: string | null = null;
+			let failures = 0;
+			while (!cancelled && !controller.signal.aborted) {
+				try {
+					for await (const frame of sessionApi.streamEvents(sessionId, agentId, controller.signal, cursor)) {
+						if (cancelled) break;
+						if (frame.kind === 'status') {
+							if (frame.mode === 'reset' || !historyLoaded) {
+								const { messages, is_running } = await sessionApi.messages(sessionId, agentId);
+								if (cancelled) break;
+								if (adopted && frame.mode === 'initial' && messages.length === 0) { historyLoaded = true; continue; }
+								cursor = null;
+								startedRepliesRef.current = new Set();
+								currentReplyRef.current = null;
+								msgsRef.current = messages;
+								const tail = messages[messages.length - 1];
+								setPhase(is_running || hasPendingToolCall(tail) ? 'streaming' : 'idle');
+								if (hasPendingToolCall(tail)) currentReplyRef.current = tail ?? null;
+								setSubagentHitl([]);
+								setUserQuestion(null);
+								setMsgs([...messages]);
+								historyLoaded = true;
+							}
+							failures = 0;
+							setError(null);
+							continue;
+						}
+						cursor = frame.cursor ?? cursor;
+						processEvent(frame.event);
+					}
+				} catch (e) {
+					if (cancelled || controller.signal.aborted) break;
+					failures++;
+					if (failures >= 3) setError(e as Error);
 				}
-			} catch (e) {
-				if ((e as Error).name !== 'AbortError' && !cancelled) {
-					setError(e as Error);
-				}
+				if (cancelled || controller.signal.aborted) break;
+				await new Promise((resolve) => setTimeout(resolve, Math.min(5000, 500 * 2 ** Math.min(failures, 4))));
 			}
 		})();
 
@@ -590,6 +612,9 @@ export function useMessages(
 			selectedSkills?: { id: string; name: string; display_name?: string | null }[],
 		) => {
 			if (!agentId) return;
+			const lifecycle = lifecycleRef.current;
+			const sendOptions = optionsRef.current;
+			const titleLanguage = i18n.language;
 
 			// No session yet — auto-create one so the user can send a
 			// message into an empty conversation list / a bare ``/chat/:agent``
@@ -610,6 +635,9 @@ export function useMessages(
 					? { selected_skill_ids: selectedSkillIds }
 					: {},
 			});
+			// 仅用于本地入场动效；发给服务端的仍是原始 userMsg，
+			// 因此刷新历史不会重播，也不会把 UI 标记写进会话数据。
+			const displayUserMsg = { ...userMsg, __sendEntrance: true };
 			// 触发请求与首个 SSE 事件之间可能有明显空窗。先进入 streaming，
 			// 让消息区能立即呈现“思考中”，而不是等到模型已经开始输出。
 			setPhase('streaming');
@@ -617,7 +645,7 @@ export function useMessages(
 			if (!realSessionId) {
 				// 点下发送的那一帧就显示：早先要等 create 一个 RTT 返回才
 				// 追加，期间界面"毫无反应"，用户会重复点击或以为没发出去。
-				msgsRef.current = [...msgsRef.current, userMsg];
+				msgsRef.current = [...msgsRef.current, displayUserMsg];
 				scheduleUpdate();
 				try {
 					// 切换落地前的多次首发共享同一个 create——连发两条不应
@@ -627,11 +655,13 @@ export function useMessages(
 							.create({
 								agent_id: agentId,
 								...optionsRef.current?.newSessionExtras?.(),
+								title_language: titleLanguage,
 							})
 							.then((res) => res.session_id);
 					}
 					realSessionId = await pendingCreateRef.current;
 				} catch (e) {
+					if (lifecycleRef.current !== lifecycle) return;
 					setError(e as Error);
 					// create 失败：撤回这条乐观消息（toast 已由 client 弹出），
 					// 并清掉 rejected promise，让下一条消息可以重新建会话。
@@ -644,23 +674,34 @@ export function useMessages(
 				// 先把用户消息追加进内存，再通知宿主改 URL —— 跳转触发的
 				// 加载 effect 会走「接管」分支（freshlyCreated），不会把
 				// 这条乐观消息抹掉。顺序反了消息就会凭空消失。
-				optionsRef.current?.onSessionCreated?.(realSessionId);
+				if (lifecycleRef.current === lifecycle) {
+					optimisticSessionRef.current = realSessionId;
+					sendOptions?.onSessionCreated?.(realSessionId);
+				} else {
+					// The submitted task still belongs to C, but must not navigate
+					// away from B or let C adopt B's optimistic message buffer.
+					takeFreshlyCreated(realSessionId);
+				}
 			} else {
-				msgsRef.current = [...msgsRef.current, userMsg];
+				msgsRef.current = [...msgsRef.current, displayUserMsg];
 				scheduleUpdate();
 			}
 
 			try {
+				await sendOptions?.beforeSend?.();
 				await chatApi.trigger({
 					agent_id: agentId,
 					session_id: realSessionId,
+					view_mode: sendOptions?.viewMode,
 					input: userMsg,
 					...(autoContext && autoContext.length > 0 ? { auto_context: autoContext } : {}),
 					...(selectedSkillIds.length > 0
 						? { selected_skill_ids: selectedSkillIds }
 						: {}),
 				});
+				if (lifecycleRef.current !== lifecycle) sendOptions?.onSessionUpdated?.();
 			} catch (e) {
+				if (lifecycleRef.current !== lifecycle && activeRouteRef.current !== `${agentId}:${realSessionId}`) return;
 				setError(e as Error);
 				// 请求未被服务端接收时不会有 REPLY_END，必须把乐观进入的
 				// streaming 状态复位，避免“思考中”与停止按钮永久停留。
@@ -888,8 +929,10 @@ export function useMessages(
 	// 重新拉取持久化历史，把新提示条即时补进本地消息尾部。
 	const reloadHistory = useCallback(async () => {
 		if (!agentId || !sessionId) return;
+		const lifecycle = lifecycleRef.current;
 		try {
 			const { messages } = await sessionApi.messages(sessionId, agentId);
+			if (lifecycleRef.current !== lifecycle) return;
 			// 合并策略：以服务器历史为准，但保留本地流式中未落盘的尾巴
 			// （reply 进行中时服务器 display 还没有这条 assistant Msg）。
 			// 简单可靠的做法：只在服务器比本地「多出尾部 system 消息」时追加。
@@ -902,6 +945,17 @@ export function useMessages(
 			}
 		} catch { /* 静默：下次 refetch 会补 */ }
 	}, [agentId, sessionId]);
+
+	const deleteMessage = useCallback(async (messageId: string, beforeRemove: () => Promise<void>) => {
+		if (!agentId || !sessionId || phase !== 'idle') throw new Error(i18n.t('messageBubble.deleteWait'));
+		const lifecycle = lifecycleRef.current;
+		await sessionApi.deleteMessage(sessionId, agentId, messageId);
+		if (lifecycleRef.current !== lifecycle) return;
+		await beforeRemove();
+		if (lifecycleRef.current !== lifecycle) return;
+		msgsRef.current = msgsRef.current.filter(message => message.id !== messageId);
+		setMsgs([...msgsRef.current]);
+	}, [agentId, sessionId, phase]);
 
 	const currentKey = agentId !== null && sessionId !== null ? `${agentId}:${sessionId}` : null;
 	const ownsConversation = currentKey !== null && loadedKey === currentKey;
@@ -926,5 +980,6 @@ export function useMessages(
 		abort,
 		interrupt,
 		reloadHistory,
+		deleteMessage,
 	};
 }

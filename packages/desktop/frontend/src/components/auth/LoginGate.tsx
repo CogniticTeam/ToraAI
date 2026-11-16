@@ -7,32 +7,40 @@
  *   success  —— 登录成功过渡（圆圈对勾描边，~1s）
  *   ok       —— 放行渲染主应用
  *
- * 网络异常（auth 服务不可达）时保守进入 login 态并在顶部提示，用户仍可尝试
- * 登录（登录请求本身失败会显示错误）。
+ * 网络异常时保留凭据，显示独立的重试状态；不渲染账户设置或放行工作区。
  */
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import './login-surface.css';
 
-import { LogoLoader, SuccessCheck } from '@/components/auth/LoginAnimation';
-import { AccountSection } from '@/components/dialog/AccountSection';
+import { BrandLogo, LogoLoader, SuccessCheck } from '@/components/auth/LoginAnimation';
+import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n/useI18n';
 import { getToken, delToken, delEmail } from '@/utils/authStore';
 import { syncModelsFromCloud } from '@/utils/modelSync';
 
-const API_KEY = 'cocode_auth_api';
-const DEFAULT_AUTH_API = 'https://cocode.ohfun.online';
+const API_KEY = 'tora_auth_api';
+const DEFAULT_AUTH_API = 'https://api.cogniticteam.com';
+
+// 已登录用户不应为了几乎不会打开的账户表单下载验证、头像、套餐等依赖。
+// 未登录时仍以同一个启动动画作为短暂 fallback，避免出现空白认证页。
+const AccountSection = lazy(async () => ({
+  default: (await import('@/components/dialog/AccountSection')).AccountSection,
+}));
 
 const authApi = () => (localStorage.getItem(API_KEY) || DEFAULT_AUTH_API).replace(/\/+$/, '');
 
-type Phase = 'checking' | 'login' | 'success' | 'ok';
+type Phase = 'checking' | 'unavailable' | 'login' | 'success' | 'ok';
+type DesktopAuthResult = { status: 'ok' | 'banned' | 'expired' | 'unavailable' | 'stale' };
 
 export function LoginGate({ children }: { children: React.ReactNode }) {
   const { t } = useTranslation();
   const [phase, setPhase] = useState<Phase>('checking');
-  const [netError, setNetError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => { setPhase('checking'); setAttempt(current => current + 1); }, []);
 
   useEffect(() => {
     if (phase !== 'success') return;
-    const timer = setTimeout(() => setPhase('ok'), 1000);
+    const timer = setTimeout(() => setPhase(getToken() ? 'ok' : 'login'), 1000);
     // 登录成功即同步云端模型列表 → 本地镜像，保证换设备/新登录后
     // core 运行时立即拿到该账号的最新模型配置。
     void syncModelsFromCloud();
@@ -43,50 +51,87 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
   // 不会重走启动校验；这里订阅 authStore 的凭证变化事件，token 一旦为空立即切回登录页。
   useEffect(() => {
     const onAuthChanged = () => {
-      setPhase((cur) => (cur === 'ok' && !getToken() ? 'login' : cur));
+      setPhase((cur) => ((cur === 'ok' || cur === 'success') && !getToken() ? 'login' : cur));
     };
-    window.addEventListener('cocode-auth-changed', onAuthChanged);
-    return () => window.removeEventListener('cocode-auth-changed', onAuthChanged);
+    window.addEventListener('tora-auth-changed', onAuthChanged);
+    return () => window.removeEventListener('tora-auth-changed', onAuthChanged);
   }, []);
 
   useEffect(() => {
+    if (phase !== 'unavailable') return;
+    const onOnline = () => retry();
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [phase, retry]);
+
+  useEffect(() => {
     let alive = true;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 8000);
     (async () => {
       const token = getToken();
       if (!token) {
+        window.clearTimeout(timer);
         setPhase('login');
         return;
       }
       try {
         const r = await fetch(`${authApi()}/auth/me`, {
           headers: { authorization: `Bearer ${token}` },
+          signal: controller.signal,
         });
-        if (!alive) return;
+        if (!alive || token !== getToken()) return;
         if (r.ok) {
-          setPhase('success');
-        } else {
-          // 401 等：token 失效，清掉重新登录
+          // 确认响应来自认证接口，避免代理错误页被误判为已登录。
+          await r.json();
+          if (!alive || token !== getToken()) return;
+          const desktop = await (window as unknown as { toraWindow?: { refreshAccount?: () => Promise<DesktopAuthResult | void> } }).toraWindow?.refreshAccount?.();
+          if (!alive || token !== getToken()) return;
+          if (desktop?.status === 'unavailable' || desktop?.status === 'stale') { setPhase('unavailable'); return; }
+          if (desktop?.status === 'expired') {
+            await delToken(); await delEmail();
+            if (alive) setPhase('login');
+            return;
+          }
+          // 恢复已有登录直接进入工作区，成功动画仅用于用户主动登录。
+          setPhase('ok');
+          void syncModelsFromCloud();
+        } else if (r.status === 401 && r.headers.get('content-type')?.includes('application/json')) {
+          // 仅服务端确认会话失效时清理；代理/WAF 的 403 不等于登出。
           await delToken();
           await delEmail();
-          setPhase('login');
+          if (alive) setPhase('login');
+        } else {
+          // 服务暂时异常不等于凭证失效，保留凭证以便下次重试。
+          setPhase('unavailable');
         }
       } catch {
         if (alive) {
-          setNetError(true);
-          setPhase('login');
+          setPhase('unavailable');
         }
+      } finally {
+        window.clearTimeout(timer);
       }
     })();
-    return () => { alive = false; };
-  }, []);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [attempt]);
 
   if (phase === 'ok') return <>{children}</>;
 
   return (
-    <div className="fixed inset-0 z-[100] bg-background">
-      {netError && phase === 'login' && (
-        <div className="absolute left-1/2 top-5 z-20 -translate-x-1/2 rounded-rect bg-destructive-soft px-4 py-1.5 text-xs text-destructive">
-          {t('settings.account.networkWarning')}
+    <div className="app-wallpaper tora-auth-gate fixed inset-0 z-[100]">
+      {phase === 'unavailable' && (
+        <div className="flex h-full items-center justify-center p-6">
+          <div role="alert" className="w-full max-w-sm rounded-2xl border border-border bg-card p-8 text-center shadow-sm">
+            <div className="mb-6 flex justify-center"><BrandLogo /></div>
+            <h2 className="text-base font-semibold leading-relaxed">{t('settings.account.networkWarning')}</h2>
+            <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{t('settings.account.networkRetryHint')}</p>
+            <Button className="mt-6" onClick={retry}>{t('error.retry')}</Button>
+          </div>
         </div>
       )}
 
@@ -104,7 +149,9 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
 
       {phase === 'login' && (
         <div className="h-full w-full">
-          <AccountSection onAuthenticated={() => setPhase('success')} />
+          <Suspense fallback={<div className="flex h-full items-center justify-center"><LogoLoader /></div>}>
+            <AccountSection mode="auth" onAuthenticated={() => setPhase('success')} />
+          </Suspense>
         </div>
       )}
     </div>

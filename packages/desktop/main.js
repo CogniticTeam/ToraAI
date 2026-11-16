@@ -1,38 +1,258 @@
-// CoCode 桌面版主进程：启动本地 ASAPI 服务（agentscope 前端协议），加载构建好的前端
+import {createSystemFontService} from './system-fonts.js';
+import {createUIUpdater} from './ui-updates.js';
+import {createUIUpdateController} from './ui-update-controller.js';
+import {createFoliaController,FOLIA_ORIGIN} from './folia-controller.js';
+import {configureFoliaSession,prepareFoliaSession,FOLIA_PARTITION,isFoliaDocument} from './folia-permissions.js';
+// Tora 桌面版主进程：启动本地 ASAPI 服务（agentscope 前端协议），加载构建好的前端
 // 渲染层无任何 Node 集成（contextIsolation 默认开启）；前端通过 127.0.0.1 HTTP/SSE 通信，
-// 与浏览器打开完全同构。Electron 壳只在加载前预置 localStorage（server_url/username），
-// 免去前端 Setup 页——这是壳层便利性改动，前端代码保持零改动。
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, safeStorage, session, shell, systemPreferences } from 'electron';
+// 与浏览器打开完全同构。preload 在页面脚本执行前预置本地服务连接，首屏只加载一次。
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, Notification, safeStorage, session, shell, systemPreferences } from 'electron';
 import electronUpdater from 'electron-updater';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { voiceStatus, setAsrApiKey, transcribeSamples } from './voice.js';
 import { optimizePrompt } from './prompt-optimizer.js';
+import { isAppUrl, normalizeExternalHttpUrl } from './navigation-security.js';
+import { applicationMenuTemplate } from './application-menu.js';
+import { normalizeNativeLanguage, nativeText } from './native-i18n.js';
+import { createAccountMessageNotification } from './message-notifications.js';
+import { desktopStorageName } from './brand-compat.js';
+import { createWindowIpc } from './window-ipc.js';
+import { createReleaseNotesService, releasePage, releaseVersion } from './release-notes.js';
+
+app.setName(desktopStorageName(app.getPath('appData')));
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+
+// 使用 Chromium 原生的刷新率同步和后台调度，支持高刷屏，同时避免无上限渲染耗电。
 
 // 打包后的 core 被放入 resources/core；开发态仍直接加载工作区的 packages/core。
 // 这样安装包不会依赖 app.asar 外的相对路径，且本地 `electron .` 调试保持不变。
 const coreRoot = app.isPackaged ? join(process.resourcesPath, 'core') : join(__dirname, '..', 'core');
-const [{ startASAPIServer }, { clearBrowserDriver, setBrowserDriver }, { setWebFetcher }] = await Promise.all([
+const [{ startASAPIServer, setDesktopAccessBlocked, acquireUIUpdateLock }, { clearBrowserDriver, setBrowserDriver }, { setWebFetcher }, { setModelFetcher }] = await Promise.all([
   import(pathToFileURL(join(coreRoot, 'src', 'asapi', 'server.js')).href),
   import(pathToFileURL(join(coreRoot, 'src', 'tools', 'browser.js')).href),
   import(pathToFileURL(join(coreRoot, 'src', 'tools', 'web.js')).href),
+  import(pathToFileURL(join(coreRoot, 'src', 'model-transport.js')).href),
 ]);
+const { setCodexStorage, disconnectCodex } = await import(pathToFileURL(join(coreRoot, 'src', 'codex-auth.js')).href);
 const { autoUpdater } = electronUpdater;
 
 let win = null;
 let serverUrl = '';
+let localServer = null;
+let windowCreation = null;
+let foliaController = null;
+ipcMain.handle('music:start', async event => {
+  if (!isMainWindowSender(event)) return {status:'error',code:'denied'};
+  try { await prepareFoliaSession(session.fromPartition(FOLIA_PARTITION)); }
+  catch { return {status:'error',code:'start-failed'}; }
+  foliaController ??= createFoliaController({
+    directory:app.isPackaged?join(process.resourcesPath,'folia'):join(__dirname,'folia'),
+    dataDirectory:join(app.getPath('userData'),'folia'),parentOrigin:()=>serverUrl,
+  });
+  return foliaController.start();
+});
+app.on('before-quit', () => foliaController?.stop());
+let notificationLanguage = 'zh';
+let uiUpdater=null,uiController=null,uiInitialization=null,uiTimersStarted=false;
+const bundledUI=join(app.isPackaged?process.resourcesPath:join(__dirname,'..'),'desktop','frontend','dist');
+const UI_UPDATE_FEED='https://cogniticteam.com/tora-updates/ui/stable.json';
+async function initializeUIUpdates(){
+ if(!app.isPackaged&&process.env.TORA_HOT_UI_DEV!=='1')return;
+ if(!uiInitialization)uiInitialization=(async()=>{
+  try{
+   const html=readFileSync(join(bundledUI,'index.html'),'utf8'),build=Number(/name="tora-ui-build" content="(\d+)"/.exec(html)?.[1]||0);
+   uiUpdater=createUIUpdater({directory:join(app.getPath('userData'),'ui-updates'),publicKey:readFileSync(join(__dirname,'assets','hot-ui-public-key.pem'),'utf8'),shellVersion:app.getVersion(),bundledDirectory:bundledUI,bundledBuild:build,feed:UI_UPDATE_FEED,fetcher:(url,init)=>net.fetch(url,{...init,credentials:'omit',bypassCustomProtocolHandlers:true})});
+   await uiUpdater.initialize();uiController=createUIUpdateController({updater:uiUpdater,getWindow:()=>win,acquireLock:acquireUIUpdateLock});
+  }catch(error){uiUpdater=null;console.warn('[ui-update] Initialization failed; using bundled UI:',error.message);}
+ })();
+ await uiInitialization;
+}
+async function checkUIUpdates(){
+ await initializeUIUpdates();if(!uiUpdater)return {status:'disabled'};
+ try{const state=await uiUpdater.check();uiController.request();return state;}
+ catch(error){console.warn('[ui-update]',error.message);return {...uiUpdater.info(),status:'error'};}
+}
+function scheduleUIUpdates(){
+ if(!uiUpdater||uiTimersStarted)return;uiTimersStarted=true;
+ void checkUIUpdates();setInterval(()=>void checkUIUpdates(),6*60*60*1000).unref();
+ setInterval(()=>uiController?.request(),30000).unref();
+}
+ipcMain.on('ui-updates:state',event=>{event.returnValue=isMainWindowSender(event)?uiController?.state()||null:null;});
+ipcMain.handle('ui-updates:check',event=>isMainWindowSender(event)?checkUIUpdates():{status:'denied'});
+ipcMain.handle('ui-updates:prepared',(event,nonce,ready)=>isMainWindowSender(event)?uiController?.prepared(nonce,ready===true):false);
+ipcMain.handle('ui-updates:ready',async(event,version,nonce)=>{
+  if(!isMainWindowSender(event))return false;
+  const ready=await uiController?.ready(version,nonce);if(ready)console.info('[ui-update] Activated',version);return ready;
+});
+ipcMain.handle('ui-updates:failed',(event,version)=>isMainWindowSender(event)?uiController?.failed(version):false);
+const activeMessageNotifications = new Set();
 
-// 更新分发采用公开 GitHub Releases。macOS 未签名时只读取这个公开版本信息，
-// 绝不尝试替换 .app；Windows 的 NSIS 安装包则由 electron-updater 接管下载/安装。
-const RELEASES_API_URL = 'https://api.github.com/repos/CoCodeAgent/CoCode/releases/latest';
-const RELEASES_PAGE_URL = 'https://github.com/CoCodeAgent/CoCode/releases/latest';
+function isMainWindowSender(event) {
+  return !!win && event.sender === win.webContents
+    && (!event.senderFrame || event.senderFrame === win.webContents.mainFrame);
+}
+
+async function showNativeMessageNotification() {
+  const notice = createAccountMessageNotification({ Notification, window: win, language: notificationLanguage });
+  if (!notice) return { status: 'unsupported' };
+  activeMessageNotifications.add(notice);
+  notice.on('click', () => activeMessageNotifications.delete(notice));
+  notice.on('close', () => activeMessageNotifications.delete(notice));
+  const result = await new Promise(resolve => {
+    let settled = false;
+    const finish = status => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      resolve({ status });
+    };
+    const timeout = setTimeout(() => finish('unconfirmed'), 3000);
+    timeout.unref?.();
+    notice.once('show', () => finish('shown'));
+    notice.once('failed', (_event, error) => {
+      activeMessageNotifications.delete(notice);
+      console.warn('[notifications] Native notification failed:', error);
+      finish('failed');
+    });
+    try { notice.show(); }
+    catch (error) {
+      activeMessageNotifications.delete(notice);
+      console.warn('[notifications] Native notification threw:', error);
+      finish('failed');
+    }
+  });
+  // close 在部分系统/超时场景并不保证触发；为最近通知保留引用，同时限制内存。
+  if (activeMessageNotifications.size > 100) activeMessageNotifications.delete(activeMessageNotifications.values().next().value);
+  return result;
+}
+const requestNativeMessageNotification = event => isMainWindowSender(event)
+  ? showNativeMessageNotification() : { status: 'denied' };
+ipcMain.handle('notifications:new-message', requestNativeMessageNotification);
+ipcMain.handle('notifications:test', requestNativeMessageNotification);
+const readSystemFonts = createSystemFontService();
+ipcMain.handle('fonts:list', async (event, refresh) => {
+  if (!isMainWindowSender(event)) return {status:'denied',families:[]};
+  try { return {status:'ready',families:await readSystemFonts(refresh === true)}; }
+  catch { return {status:'error',families:[]}; }
+});
+
+// preload 在页面脚本运行前同步读取 Electron 解析后的系统区域设置，供首次语言选择。
+ipcMain.on('app:get-system-locale', (event) => {
+  event.returnValue = app.getLocale();
+});
+ipcMain.on('app:get-version', (event) => {
+  event.returnValue = app.getVersion();
+});
+ipcMain.on('app:quit', () => app.quit());
+
+// macOS 和 Windows 均由 electron-updater 下载、校验并安装 GitHub Release。
+// macOS 更新元数据不可用时，再通过公开 Release 检测新版并提供官网下载兜底。
+const RELEASES_API_URL = 'https://api.github.com/repos/CogniticTeam/ToraAI/releases/latest';
+const OFFICIAL_DOWNLOAD_URL = 'https://cogniticteam.com/products/tora/#download';
 const UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
-let windowsUpdaterReady = false;
+let updaterReady = false;
 let updateCheckPromise = null;
 let updateChecksScheduled = false;
+let requiredUpdate = null;
+const releaseNotesService = createReleaseNotesService({
+  currentVersion: () => app.getVersion(),
+  readState: () => JSON.parse(readFileSync(join(app.getPath('userData'), 'release-notes-state.json'), 'utf8')),
+  writeState: state => writeFileSync(join(app.getPath('userData'), 'release-notes-state.json'), JSON.stringify(state)),
+  fetchRelease: url => net.fetch(url, { credentials: 'omit', bypassCustomProtocolHandlers: true,
+    headers: { Accept: 'application/vnd.github+json', 'User-Agent': `Tora/${app.getVersion()}` }, signal: AbortSignal.timeout(10_000) }),
+});
+const allowedReleaseVersion = value => {
+  const version = releaseVersion(value ?? app.getVersion());
+  return version && (version === app.getVersion() || version === requiredUpdate?.version) ? version : null;
+};
+ipcMain.handle('updates:release-notes', async (event, version) => {
+  const allowed = allowedReleaseVersion(version);
+  if (!isMainWindowSender(event) || !allowed) return null;
+  const notes = await releaseNotesService.get(allowed);
+  if (requiredUpdate?.version === allowed) publishRequiredUpdate({ releaseNotes: notes });
+  return notes;
+});
+ipcMain.handle('updates:installed-notes', event => isMainWindowSender(event) && app.isPackaged ? releaseNotesService.installed() : null);
+ipcMain.handle('updates:acknowledge-notes', (event, version) => isMainWindowSender(event) && releaseNotesService.acknowledge(version));
+ipcMain.handle('updates:open-release', async (event, version) => {
+  const allowed = allowedReleaseVersion(version);
+  if (!isMainWindowSender(event) || !allowed) return false;
+  const notes = await releaseNotesService.get(allowed);
+  return openSafeExternal(notes?.url ?? releasePage(allowed));
+});
+
+function loadRequiredReleaseNotes(info) {
+  const version = releaseVersion(info.version);
+  if (!version) return;
+  // Cache the GitHub updater feed immediately, even if the user restarts before REST returns.
+  const immediate = releaseNotesService.prime?.(info);
+  publishRequiredUpdate({ releaseNotes: immediate ?? { version, status: 'loading', notes: '', url: releasePage(version) } });
+  void releaseNotesService.get(version, info, { refresh: !!immediate }).then(notes => {
+    if (requiredUpdate?.version === version) publishRequiredUpdate({ releaseNotes: notes });
+  });
+}
+
+function observeUpdateDownload(result) {
+  // checkForUpdates 启动后台下载后立即返回；订阅 Promise 防止网络错误成为未处理拒绝。
+  if (result?.downloadPromise) void result.downloadPromise.catch((error) => {
+    console.warn('[updater] Background download failed:', error?.message || error);
+    if (requiredUpdate?.status === 'downloading') publishRequiredUpdate({ status: 'error' });
+  });
+}
+
+function publishRequiredUpdate(patch) {
+  // 新下载、重试及终态不能沿用上一轮的速度和文件大小。
+  if (patch.status && (patch.status !== 'downloading' || patch.percent === 0)) {
+    patch = { bytesPerSecond: null, totalBytes: null, transferredBytes: null, progressAt: null, ...patch };
+  }
+  requiredUpdate = { ...requiredUpdate, ...patch };
+  setDesktopAccessBlocked('update', '请更新 Tora 后继续使用');
+  if (win && !win.isDestroyed()) win.webContents.send('updates:required', requiredUpdate);
+}
+function clearRequiredUpdate() {
+  if (!requiredUpdate) return;
+  requiredUpdate = null;
+  setDesktopAccessBlocked('update', '');
+  if (win && !win.isDestroyed()) win.webContents.send('updates:required', null);
+}
+ipcMain.on('updates:state', event => { event.returnValue = requiredUpdate; });
+ipcMain.handle('updates:action', async (_event, action) => {
+  if (!requiredUpdate) return;
+  if (action === 'download') return openSafeExternal(OFFICIAL_DOWNLOAD_URL);
+  if (action === 'quit') return app.quit();
+  if (action === 'install' && requiredUpdate.status === 'ready' && ['darwin', 'win32'].includes(process.platform)) {
+    autoUpdater.quitAndInstall(false, true);
+  }
+  if (action === 'retry' && requiredUpdate.status === 'error' && ['darwin', 'win32'].includes(process.platform)) {
+    publishRequiredUpdate({ status: 'downloading', percent: 0 });
+    try {
+      const result = await autoUpdater.checkForUpdates();
+      observeUpdateDownload(result);
+      if (!result?.isUpdateAvailable) clearRequiredUpdate();
+    }
+    catch { publishRequiredUpdate({ status: 'error' }); }
+  }
+});
+
+async function openSafeExternal(rawUrl) {
+  let url;
+  try {
+    url = normalizeExternalHttpUrl(rawUrl);
+  } catch (error) {
+    console.warn('[navigation] Blocked external URL:', error instanceof Error ? error.message : error);
+    return false;
+  }
+  try {
+    await shell.openExternal(url);
+    return true;
+  } catch (error) {
+    console.warn('[navigation] Failed to open external URL:', error instanceof Error ? error.message : error);
+    return false;
+  }
+}
 
 function compareVersions(left, right) {
   const parts = (version) => String(version || '')
@@ -48,13 +268,13 @@ function compareVersions(left, right) {
   return 0;
 }
 
-async function checkMacForUpdate({ openDownloadPage = false } = {}) {
+async function checkMacForUpdateFallback() {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10_000);
   let response;
   try {
     response = await fetch(RELEASES_API_URL, {
-      headers: { Accept: 'application/vnd.github+json', 'User-Agent': `CoCode/${app.getVersion()}` },
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': `Tora/${app.getVersion()}` },
       signal: controller.signal,
     });
   } finally {
@@ -63,53 +283,75 @@ async function checkMacForUpdate({ openDownloadPage = false } = {}) {
   if (!response.ok) throw new Error(`更新服务返回 ${response.status}`);
   const release = await response.json();
   const version = String(release.tag_name || release.name || '').replace(/^v/i, '');
+  if (release.draft || release.prerelease) return { status: 'up-to-date', currentVersion: app.getVersion() };
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('更新服务返回的版本号无效');
   if (!version || compareVersions(version, app.getVersion()) <= 0) {
     return { status: 'up-to-date', currentVersion: app.getVersion() };
   }
-  const url = typeof release.html_url === 'string' ? release.html_url : RELEASES_PAGE_URL;
-  if (openDownloadPage) await shell.openExternal(url);
-  return { status: 'available', version, url, currentVersion: app.getVersion() };
+  return { status: 'available', version, url: OFFICIAL_DOWNLOAD_URL, currentVersion: app.getVersion(), releaseInfo: { version, releaseNotes: release.body } };
 }
 
-function setupWindowsUpdater() {
-  if (process.platform !== 'win32' || !app.isPackaged || windowsUpdaterReady) return;
-  windowsUpdaterReady = true;
+function setupUpdater() {
+  if (!['darwin', 'win32'].includes(process.platform) || !app.isPackaged || updaterReady) return;
+  updaterReady = true;
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = false;
-  autoUpdater.on('error', (error) => console.warn('[updater] Windows update failed:', error?.message || error));
-  autoUpdater.on('update-downloaded', async (info) => {
-    const choice = await dialog.showMessageBox(win, {
-      type: 'info',
-      buttons: ['立即重启并安装', '稍后'],
-      defaultId: 0,
-      cancelId: 1,
-      title: 'CoCode 已准备好更新',
-      message: `CoCode ${info.version} 已下载完成。`,
-      detail: '重启应用后将完成安装。',
-    });
-    if (choice.response === 0) autoUpdater.quitAndInstall(false, true);
+  autoUpdater.on('error', (error) => {
+    console.warn('[updater] Update failed:', error?.message || error);
+    if (requiredUpdate) publishRequiredUpdate({ status: 'error' });
+  });
+  autoUpdater.on('update-available', info => {
+    publishRequiredUpdate({ version: info.version, status: 'downloading', percent: 0, platform: process.platform, releaseNotes: null });
+    loadRequiredReleaseNotes(info);
+  });
+  autoUpdater.on('download-progress', progress => publishRequiredUpdate({
+    status: 'downloading', percent: Math.round(progress.percent),
+    bytesPerSecond: progress.bytesPerSecond, totalBytes: progress.total,
+    transferredBytes: progress.transferred, progressAt: Date.now(),
+  }));
+  autoUpdater.on('update-downloaded', info => {
+    publishRequiredUpdate({ version: info.version, status: 'ready', percent: 100, platform: process.platform });
+    if (requiredUpdate.releaseNotes?.version !== info.version) loadRequiredReleaseNotes(info);
   });
 }
 
-async function checkWindowsForUpdate() {
-  setupWindowsUpdater();
-  if (!windowsUpdaterReady) return { status: 'unavailable' };
+async function checkDesktopForUpdate() {
+  setupUpdater();
+  if (!updaterReady) return { status: 'unavailable' };
   const result = await autoUpdater.checkForUpdates();
-  if (!result?.isUpdateAvailable) return { status: 'up-to-date', currentVersion: app.getVersion() };
-  // autoDownload=true：此时下载已在后台开始；完成后由 update-downloaded 提示重启安装。
+  observeUpdateDownload(result);
+  if (!result?.isUpdateAvailable) {
+    clearRequiredUpdate();
+    return { status: 'up-to-date', currentVersion: app.getVersion() };
+  }
+  // autoDownload=true：后台下载完成后由 update-downloaded 提示重启安装。
   return { status: 'downloading', version: result.updateInfo?.version || '' };
 }
 
-async function checkForUpdates({ openMacDownloadPage = false } = {}) {
+async function checkForUpdates() {
   if (!app.isPackaged) return { status: 'development' };
+  if (requiredUpdate && ['downloading', 'ready'].includes(requiredUpdate.status)) {
+    return { status: requiredUpdate.status, version: requiredUpdate.version };
+  }
   if (updateCheckPromise) return updateCheckPromise;
   updateCheckPromise = (async () => {
     try {
-      if (process.platform === 'darwin') return await checkMacForUpdate({ openDownloadPage: openMacDownloadPage });
-      if (process.platform === 'win32') return await checkWindowsForUpdate();
+      if (['darwin', 'win32'].includes(process.platform)) return await checkDesktopForUpdate();
       return { status: 'unavailable' };
     } catch (error) {
       console.warn('[updater] Check failed:', error?.message || error);
+      if (process.platform === 'darwin') {
+        try {
+          const fallback = await checkMacForUpdateFallback();
+          if (fallback.status === 'available') {
+            publishRequiredUpdate({ version: fallback.version, status: 'error', platform: 'darwin' });
+            loadRequiredReleaseNotes(fallback.releaseInfo);
+            return fallback;
+          }
+        } catch (fallbackError) {
+          console.warn('[updater] macOS fallback check failed:', fallbackError?.message || fallbackError);
+        }
+      }
       return { status: 'error', message: error instanceof Error ? error.message : String(error) };
     } finally {
       updateCheckPromise = null;
@@ -121,27 +363,16 @@ async function checkForUpdates({ openMacDownloadPage = false } = {}) {
 function scheduleUpdateChecks() {
   if (!app.isPackaged || process.platform === 'linux' || updateChecksScheduled) return;
   updateChecksScheduled = true;
-  const run = async () => {
-    const result = await checkForUpdates();
-    // 未签名 macOS 只能将用户带到发布页，因此在后台检测到新版后征求一次确认。
-    if (process.platform === 'darwin' && result.status === 'available') {
-      const choice = await dialog.showMessageBox(win, {
-        type: 'info',
-        buttons: ['打开下载页', '稍后'],
-        defaultId: 0,
-        cancelId: 1,
-        title: '发现 CoCode 新版本',
-        message: `CoCode ${result.version} 已可下载。`,
-        detail: '当前 macOS 版本未签名，需从下载页手动安装。',
-      });
-      if (choice.response === 0) await shell.openExternal(result.url || RELEASES_PAGE_URL);
-    }
-  };
-  setTimeout(() => { void run(); }, 10_000);
-  setInterval(() => { void run(); }, UPDATE_INTERVAL_MS);
+  void checkForUpdates();
+  setInterval(() => { void checkForUpdates(); }, UPDATE_INTERVAL_MS).unref();
 }
 
-ipcMain.handle('updates:check', () => checkForUpdates({ openMacDownloadPage: process.platform === 'darwin' }));
+ipcMain.handle('updates:check', async event => {
+  if(!isMainWindowSender(event))return {status:'unavailable'};
+  const ui=await checkUIUpdates(),shellResult=await checkForUpdates();
+  if(['ready','applying'].includes(ui.status)&&['up-to-date','development'].includes(shellResult.status))return {status:'ui-ready'};
+  return shellResult;
+});
 
 // 窗口原生背景 = 「加载页」：首帧渲染前用户看到的就是这块底色，必须跟深浅色。
 // 取值与前端 index.css 的 --bg 保持一致（浅 #f4f5f6 / 深 #0c0d10），转场无缝。
@@ -170,33 +401,44 @@ const winBackgroundFor = (dark) => (dark ? '#0c0d10' : '#f4f5f6');
  * before-input-event 都拦不住，只能从菜单模板上把这两个 role 去掉。
  * 其余标准快捷键（⌘Q 退出、⌘C/⌘V 剪贴板、⌘W 关窗、⌘M 最小化）全部保留。
  */
-function installApplicationMenu() {
-  const isMac = process.platform === 'darwin';
-  const template = [
-    ...(isMac ? [{ role: 'appMenu' }] : []),
-    { role: 'fileMenu' },
-    { role: 'editMenu' },
-    {
-      label: '视图',
-      submenu: [
-        { role: 'zoomIn' },
-        { role: 'zoomOut' },
-        { role: 'resetZoom' },
-        { type: 'separator' },
-        { role: 'togglefullscreen' },
-        // 有意不放 reload / forceReload / toggleDevTools —— 这正是本函数存在的理由
-      ],
+function installApplicationMenu(language = app.getLocale()) {
+  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenuTemplate({
+    language, isMac: process.platform === 'darwin',
+    send: action => { if (!requiredUpdate && win && !win.isDestroyed()) win.webContents.send('app:menu-command', action); },
+    checkUpdates: async () => {
+      const result = await checkForUpdates();
+      if (['available', 'downloading', 'ready'].includes(result.status)) return;
+      const selected = normalizeNativeLanguage(language);
+      const zh = selected === 'zh';
+      await dialog.showMessageBox(win, { type: result.status === 'error' ? 'warning' : 'info', title: 'Tora',
+		message: result.status === 'up-to-date' ? (zh ? '当前已是最新版本' : nativeText(selected, 'Tora is up to date'))
+		  : result.status === 'development' ? (zh ? '开发版本不检查更新' : nativeText(selected, 'Updates are disabled in development'))
+		  : (zh ? '暂时无法检查更新' : nativeText(selected, 'Unable to check for updates')),
+      });
     },
-    { role: 'windowMenu' },
-  ];
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+    openWebsite: () => openSafeExternal('https://cogniticteam.com'),
+    openDownloads: () => openSafeExternal(OFFICIAL_DOWNLOAD_URL),
+    openLogs: () => shell.openPath(app.getPath('logs')),
+    about: () => app.showAboutPanel(),
+  })));
 }
 
+ipcMain.on('app:language', (_event, language) => {
+  notificationLanguage = normalizeNativeLanguage(language);
+  installApplicationMenu(notificationLanguage);
+});
+app.setAboutPanelOptions({ applicationName: 'Tora', applicationVersion: app.getVersion() });
+
 async function createWindow() {
-  installApplicationMenu();
+  await initializeUIUpdates();
+  await uiController?.bootstrap();
+  notificationLanguage = normalizeNativeLanguage(app.getLocale());
+  installApplicationMenu(notificationLanguage);
+  scheduleUpdateChecks();
+  setDesktopAccessBlocked('account', '正在验证 Tora 账户');
 
   // Windows：设置 AppUserModelID，否则任务栏/通知归属到 electron.exe，
-  // 图标和「固定到任务栏」都不会按 CoCode 处理。
+  // 图标和「固定到任务栏」都不会按 Tora 处理。
   if (process.platform === 'win32') {
     app.setAppUserModelId('com.cocode.desktop');
   }
@@ -212,14 +454,15 @@ async function createWindow() {
   // 每次启动的 origin 都不同——RegionGate 的「已同意」记录、主题偏好、
   // 登录态等全部丢失，合规告知就会每次启动都重弹。
   // 3210 被占用（比如浏览器直连着 dev 服务）时退回随机端口，保证能启动。
-  let server;
-  try {
-    server = await startASAPIServer({ port: 3210 });
-  } catch (e) {
-    if (e?.code !== 'EADDRINUSE') throw e;
-    server = await startASAPIServer({ port: 0 });
+  if (!localServer) {
+    try {
+      localServer = await startASAPIServer({ port: 3210,uiResources:()=>uiUpdater?.resources() });
+    } catch (e) {
+      if (e?.code !== 'EADDRINUSE') throw e;
+      localServer = await startASAPIServer({ port: 0,uiResources:()=>uiUpdater?.resources() });
+    }
   }
-  const { port } = server.address();
+  const { port } = localServer.address();
   serverUrl = `http://127.0.0.1:${port}`;
 
   // 首选上次上报过的主题（用户固定的），没有缓存才跟系统。
@@ -229,22 +472,23 @@ async function createWindow() {
     height: 900,
     minWidth: 960,
     minHeight: 600,
-    title: 'CoCode',
+    title: 'Tora',
     // Windows/Linux 任务栏与窗口图标（macOS 走下面的 app.dock.setIcon）。
     // Windows 正式格式是 .ico（多尺寸内嵌），Linux 用 PNG。
     icon: process.platform === 'win32'
       ? join(__dirname, 'assets', 'icon.ico')
       : join(__dirname, 'assets', 'icon.png'),
     backgroundColor: winBackgroundFor(initialDark),
-    // macOS：隐藏标题栏，红绿灯保留并悬浮在应用内部左上角（由前端侧栏头部让位）
-    // 非 macOS 平台退回系统标题栏
+    // macOS 普通窗口隐藏系统标题栏，原生窗口按钮留在侧栏标题区。
     ...(process.platform === 'darwin'
-      ? { titleBarStyle: 'hidden', trafficLightPosition: { x: 16, y: 16 } }
+      ? { titleBarStyle: 'hidden', trafficLightPosition: { x: 16, y: 18 } }
       : {}),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // 隐藏或最小化时允许 Chromium 节流；模型生成和工具任务由主进程/core 继续运行。
+      backgroundThrottling: true,
       // 禁用 DevTools：屏蔽 F12 / Cmd+Opt+I / Ctrl+Shift+I 等快捷键，
       // 同时让 webContents.openDevTools() 调用失效（发布形态要求）。
       devTools: false,
@@ -256,25 +500,42 @@ async function createWindow() {
     }
   });
 
-  // 窗口状态桥：渲染层据此决定 CoCode 标题是否给红绿灯让位
-  ipcMain.on('win:is-maximized', (e) => { e.returnValue = win.isMaximized(); });
+  // 窗口状态桥：渲染层据此决定 Tora 标题是否给红绿灯让位
+  const windowIpc = createWindowIpc(ipcMain);
+  windowIpc.on('win:is-maximized', (e) => { e.returnValue = win.isMaximized(); });
+  windowIpc.on('win:is-fullscreen', (e) => { e.returnValue = win.isFullScreen(); });
+  const updateTitlebarState = () => {
+    const fullscreen = win.isFullScreen();
+    const expanded = win.isMaximized() || fullscreen;
+    if (process.platform === 'darwin' && !fullscreen) {
+      // 全屏时由系统接管按钮，避免重绘原生按钮造成额外标题栏占位。
+      win.setWindowButtonPosition({ x: 16, y: 18 });
+      win.setWindowButtonVisibility(true);
+    }
+    win.webContents.send('win:maximized-changed', expanded);
+  };
+  for (const event of ['maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) {
+    win.on(event, updateTitlebarState);
+  }
+  win.webContents.on('did-finish-load', updateTitlebarState);
 
   // 深浅色桥：渲染层主题就绪/变化时上报实际深浅，同步窗口原生背景（加载页底色）。
   // 同时持久化进 theme-cache.json，下次启动建窗直接用它（用户固定主题零偏差）。
   // 系统主题运行时切换也跟随 —— 但渲染层已上报过（用户固定了主题）则以渲染层为准。
-  ipcMain.on('win:set-background', (_e, isDark) => {
+  windowIpc.on('win:set-background', (_e, isDark) => {
     reportedDark = Boolean(isDark);
     win?.setBackgroundColor(winBackgroundFor(reportedDark));
     try { writeFileSync(THEME_CACHE_FILE(), JSON.stringify({ dark: reportedDark })); } catch { /* 只影响下次启动的初值，失败可忽略 */ }
   });
-  nativeTheme.on('updated', () => {
+  const updateNativeBackground = () => {
     win?.setBackgroundColor(winBackgroundFor(reportedDark ?? nativeTheme.shouldUseDarkColors));
-  });
+  };
+  nativeTheme.on('updated', updateNativeBackground);
 
 
   // 系统文件夹选择器（macOS NSOpenPanel / Windows IFileOpenDialog / Linux zenity）
   // 替代前端自定义目录浏览器：用户在原生对话框里选目录，无需翻页 + 上传 baseURL 后端代理
-  ipcMain.handle('dialog:open-folder', async () => {
+  windowIpc.handle('dialog:open-folder', async () => {
     const r = await dialog.showOpenDialog(win, {
       properties: ['openDirectory', 'createDirectory'],
       title: '选择文件夹',
@@ -286,15 +547,15 @@ async function createWindow() {
 
   // ---------------------------------------------------------------- 语音识别
   // GLM-ASR-2512 云端转写（智谱）：无需本地模型。
-  // 双通道：用户自配 Key 直连（BYOK，不耗积分）；无 Key 时用登录 token
-  // 走官方计费网关（按秒扣积分）。getSecure 在下方凭证存储块定义（函数提升）。
-  ipcMain.handle('voice:status', () => voiceStatus({ token: getSecure('token') }));
-  ipcMain.handle('voice:transcribe', (_e, samples) => transcribeSamples(samples, { token: getSecure('token') }));
+  // 双通道：用户自配 Key 时直连；无 Key 时用登录 token 走免费 Tora ASR。
+  // getSecure 在下方凭证存储块定义（函数提升）。
+  windowIpc.handle('voice:status', () => voiceStatus({ token: getSecure('token') }));
+  windowIpc.handle('voice:transcribe', (_e, samples) => transcribeSamples(samples, { token: getSecure('token') }));
 
   // ---------------------------------------------------------------- 提示词优化
   // DeepSeek deepseek-flash 改写输入框草稿（Key 从环境变量 DEEPSEEK_API_KEY
-  // 或 ~/.vega/.env 读取，不入库不进包；渲染层直连会被 CORS 拦截，故走主进程代理）。
-  ipcMain.handle('prompt-optimizer:run', (_e, text) => optimizePrompt(text));
+  // 或 ~/.tora/.env 读取，不入库不进包；渲染层直连会被 CORS 拦截，故走主进程代理）。
+  windowIpc.handle('prompt-optimizer:run', (_e, text) => optimizePrompt(text));
 
   // ---------------------------------------------------------------- 凭证安全存储
   // 登录令牌/邮箱/用户名用 safeStorage（macOS Keychain / Windows DPAPI /
@@ -303,6 +564,9 @@ async function createWindow() {
   const AUTH_FILE = join(app.getPath('userData'), 'auth-storage.json');
   const readAuthStore = () => { try { return existsSync(AUTH_FILE) ? JSON.parse(readFileSync(AUTH_FILE, 'utf8')) : {}; } catch { return {}; } };
   const writeAuthStore = (obj) => writeFileSync(AUTH_FILE, JSON.stringify(obj));
+  let authCommitFence=0,activeAuthCommit=null;
+  const authOperationId=id=>typeof id==='string'&&/^[0-9a-f-]{36}$/i.test(id);
+  const authCommitSender=event=>isMainWindowSender(event)&&event.senderFrame===win.webContents.mainFrame;
   function getSecure(key) {
     const enc = readAuthStore()[key];
     if (!enc) return null;
@@ -312,20 +576,72 @@ async function createWindow() {
     return enc; // 降级明文（无密钥环）
   }
   function setSecure(key, val) {
+    activeAuthCommit=null;authCommitFence++;
+    if (key === 'token' && val == null) disconnectCodex();
     const obj = readAuthStore();
     if (val == null) delete obj[key];
     else if (safeStorage.isEncryptionAvailable()) obj[key] = safeStorage.encryptString(val).toString('base64');
     else obj[key] = val;
     writeAuthStore(obj);
+    if (key === 'token') void refreshAccountAccess();
   }
+  async function refreshAccountAccess() {
+    const token = getSecure('token');
+    if (!token) { setDesktopAccessBlocked('account', '请先登录 Tora'); return { status: 'expired' }; }
+    try {
+      const response = await net.fetch('https://api.cogniticteam.com/auth/me', {
+        headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10000),
+      });
+      if (token !== getSecure('token')) return { status: 'stale' };
+      if (response.status === 401 && response.headers.get('content-type')?.includes('application/json')) {
+        setDesktopAccessBlocked('account', '登录已过期'); return { status: 'expired' };
+      }
+      if (!response.ok) return { status: 'unavailable' };
+      const account = await response.json();
+      if (token !== getSecure('token')) return { status: 'stale' };
+      setDesktopAccessBlocked('account', account.banned ? account.banReason || '账户已被封禁' : '');
+      return { status: account.banned ? 'banned' : 'ok' };
+    } catch { return { status: 'unavailable' }; /* 断网不覆盖已确认的限制状态。 */ }
+  }
+  windowIpc.handle('account:refresh', refreshAccountAccess);
+  void refreshAccountAccess();
   const KEYS = ['token', 'email', 'username'];
   for (const k of KEYS) {
     // get 同步（sendSync → returnValue）：前端与 localStorage.getItem 同步语义
-    ipcMain.on(`auth:get-${k}`, (e) => { e.returnValue = getSecure(k); });
+    windowIpc.on(`auth:get-${k}`, (e) => { e.returnValue = getSecure(k); });
     // set/del 异步（invoke）：写文件不阻塞渲染层
-    ipcMain.handle(`auth:set-${k}`, (_e, v) => setSecure(k, v));
-    ipcMain.handle(`auth:del-${k}`, () => setSecure(k, null));
+    windowIpc.handle(`auth:set-${k}`, (_e, v) => setSecure(k, v));
+    windowIpc.handle(`auth:del-${k}`, () => setSecure(k, null));
   }
+
+  // These new IPCs accept only the main window's main frame, never a webview/iframe.
+  windowIpc.on('auth:begin-profile',(event,id,expectedToken)=>{
+    event.returnValue=null;
+    if(!authCommitSender(event)||!authOperationId(id)||(expectedToken!==null&&(typeof expectedToken!=='string'||expectedToken.length>4096)))return;
+    if(getSecure('token')!==expectedToken)return;
+    const fence=++authCommitFence;
+    activeAuthCommit={id,fence,expectedToken};event.returnValue=fence;
+  });
+  windowIpc.on('auth:cancel-profile',(event,id,fence)=>{
+    event.returnValue=false;
+    if(!authCommitSender(event)||!activeAuthCommit||activeAuthCommit.id!==id||activeAuthCommit.fence!==fence)return;
+    activeAuthCommit=null;authCommitFence++;event.returnValue=true;
+  });
+  windowIpc.handle('auth:commit-profile',(event,id,fence,profile)=>{
+    if(!authCommitSender(event)||!activeAuthCommit||activeAuthCommit.id!==id||activeAuthCommit.fence!==fence||authCommitFence!==fence)return false;
+    const expectedToken=activeAuthCommit.expectedToken;
+    if(getSecure('token')!==expectedToken||!profile||typeof profile!=='object')return false;
+    const {token,email}=profile,username=profile.username??'';
+    if(typeof token!=='string'||!token||token.length>4096||typeof email!=='string'||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||typeof username!=='string'||username.length>128)return false;
+    const record=readAuthStore(),encrypted=safeStorage.isEncryptionAvailable();
+    for(const [key,value] of Object.entries({token,email,username}))record[key]=encrypted?safeStorage.encryptString(value).toString('base64'):value;
+    // No await between CAS and this one complete-record write: cancellation/new login
+    // is ordered before or after this persistence linearization point, never mid-profile.
+    writeAuthStore(record);
+    activeAuthCommit=null;authCommitFence++;
+    if(token!==expectedToken)void refreshAccountAccess();
+    return true;
+  });
 
   // 权限白名单：只放行麦克风/通知/全屏/指针锁/剪贴板写；其余（剪贴板读、
   // HID、USB、openExternal、摄像头等）一律拒绝，防止嵌入网页借宿主权限越权。
@@ -349,6 +665,7 @@ async function createWindow() {
     callback(ALLOWED_PERMISSIONS.has(permission));
   });
   // 同步校验：已授权权限的运行时查询也走白名单
+  configureFoliaSession(session.fromPartition(FOLIA_PARTITION));
   session.defaultSession.setPermissionCheckHandler((_wc, permission) =>
     ALLOWED_PERMISSIONS.has(permission)
   );
@@ -374,10 +691,11 @@ async function createWindow() {
           "script-src 'self' https://challenges.cloudflare.com; " +
           "style-src 'self' 'unsafe-inline'; " +
           "img-src 'self' data: blob: https:; " +
-          "connect-src 'self' https://cocode.ohfun.online https://challenges.cloudflare.com; " +
+          "connect-src 'self' https://api.cogniticteam.com wss://api.cogniticteam.com https://challenges.cloudflare.com; " +
           "media-src 'self' blob:; " +
           "font-src 'self' data:; " +
-          "object-src 'none'; frame-src https://challenges.cloudflare.com;",
+          "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; " +
+          `frame-src https://challenges.cloudflare.com ${FOLIA_ORIGIN};`,
         ],
       },
     });
@@ -389,33 +707,37 @@ async function createWindow() {
     delete webPreferences.preload;
     webPreferences.nodeIntegration = false;
     webPreferences.contextIsolation = true;
+    if (params.partition === FOLIA_PARTITION) {
+      webPreferences.sandbox = true;
+      if (!isFoliaDocument(params.src)) {event.preventDefault();return;}
+      webPreferences.preload = join(__dirname, 'folia-preload.cjs');
+    }
     // 内置浏览器的 <webview> 同样禁 DevTools（右键「检查」/ inspect 属性入口）
     webPreferences.devTools = false;
     const src = params.src || '';
     if (src && src !== 'about:blank' && !/^https?:/i.test(src)) event.preventDefault();
   });
 
-  // 外部链接走系统浏览器；站内路由留在窗口内
+  // 不让主窗口被页面或 XSS 导航到外站；外链交给系统浏览器，内部弹窗也不新开
+  // 带 Electron 能力的窗口。字符串 startsWith 会误把 127.0.0.1:3210.evil 当站内，
+  // 因而必须按 URL origin 比较。
+  win.webContents.on('will-navigate', (event, url) => {
+    if (isAppUrl(url, serverUrl)) return;
+    event.preventDefault();
+    void openSafeExternal(url);
+  });
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (!url.startsWith(serverUrl)) {
-      shell.openExternal(url);
-      return { action: 'deny' };
-    }
-    return { action: 'allow' };
+    if (!isAppUrl(url, serverUrl)) void openSafeExternal(url);
+    return { action: 'deny' };
   });
 
-  // 直接进应用，写入 localStorage 后刷新一次，让前端 hooks 拿到 baseURL。
-  // 替代之前的"先 /setup 注入再 loadURL('/')"——CoCode 不再有 Setup 页。
-  await win.loadURL(serverUrl + '/');
-  await win.webContents.executeJavaScript(
-    `localStorage.setItem('server_url', ${JSON.stringify(serverUrl)});` +
-    `localStorage.setItem('username', 'vega');true`
-  );
-  await win.webContents.reload();
-
-  attachBrowserDriver(win);
-  scheduleUpdateChecks();
+  // Register cleanup before loading: the user may close the window mid-load.
+  const createdWindow = win;
   win.on('closed', () => {
+    foliaController?.stop(); foliaController=null;
+    uiController?.close();
+    windowIpc.dispose();
+    nativeTheme.removeListener('updated', updateNativeBackground);
     win = null;
     // 驱动持有 win 引用；窗口没了必须摘掉，否则工具会对着一个销毁的
     // webContents 调 executeJavaScript（报错信息还很难懂）。
@@ -423,12 +745,30 @@ async function createWindow() {
     // 语音识别已改为云端 GLM-ASR（voice.js 无本地识别器），原
     // disposeVoiceRecognizer() 随 sherpa-onnx 一起移除，此处无需释放。
   });
+  // preload 在 React 执行前写入当前 origin，无需整页刷新和重复初始化。
+  try { await createdWindow.loadURL(serverUrl + '/'); }
+  catch (error) { if (win === createdWindow) throw error; }
+  if (win !== createdWindow) return;
+
+  // 仅供本地签名构建验收：无需账户或管理消息，不会在正常启动时弹出通知。
+  if (process.argv.includes('--tora-notification-self-test')) {
+    void showNativeMessageNotification().then(result => console.log('[notifications] Self-test:', result.status));
+  }
+  attachBrowserDriver(win);
+  scheduleUpdateChecks();
+  scheduleUIUpdates();
+}
+
+function ensureWindow() {
+  if (win) return Promise.resolve();
+  if (!windowCreation) windowCreation = createWindow().finally(() => { windowCreation = null; });
+  return windowCreation;
 }
 
 /**
  * 把 Browser 工具接到渲染层的内置浏览器上。
  *
- * 链路是两跳：主进程 → `executeJavaScript` 调渲染层的 `window.__cocodeBrowser` →
+ * 链路是两跳：主进程 → `executeJavaScript` 调渲染层的 `window.__toraBrowser` →
  * 面板里的 `<webview>`。之所以不把浏览器做成主进程的 WebContentsView：面板是
  * HTML 布局的一部分（可拖拽、可上下堆叠），让浏览器跟着 React 树走最省事，代价
  * 是中间多一跳转发。
@@ -439,8 +779,8 @@ async function createWindow() {
 function attachBrowserDriver(win) {
   const call = (action, params) =>
     win.webContents.executeJavaScript(
-      `(window.__cocodeBrowser
-         ? window.__cocodeBrowser.call(${JSON.stringify(action)}, ${JSON.stringify(params || {})})
+      `(window.__toraBrowser
+         ? window.__toraBrowser.call(${JSON.stringify(action)}, ${JSON.stringify(params || {})})
          : Promise.reject(new Error('__NO_BRIDGE__')))`,
       true
     );
@@ -454,7 +794,7 @@ function attachBrowserDriver(win) {
 
     // 面板还没开：请前端把它打开
     await win.webContents.executeJavaScript(
-      `window.dispatchEvent(new CustomEvent('cocode:open-panel', { detail: 'browser' }));true`,
+      `window.dispatchEvent(new CustomEvent('tora:open-panel', { detail: 'browser' }));true`,
       true
     );
 
@@ -488,6 +828,11 @@ if (!gotLock) {
   // 把 url 转给渲染层，由内置浏览器开成一个新的标签页。
   app.on('web-contents-created', (_event, contents) => {
     if (contents.getType() !== 'webview') return;
+    if (contents.session === session.fromPartition(FOLIA_PARTITION)) {
+      contents.on('will-navigate', (event,url) => {if(!isFoliaDocument(url))event.preventDefault();});
+      contents.setWindowOpenHandler(() => ({action:'deny'}));
+      return;
+    }
     contents.setWindowOpenHandler(({ url }) => {
       if (/^https?:/i.test(url) && win && !win.isDestroyed()) {
         win.webContents.send('browser:popup', url);
@@ -496,7 +841,27 @@ if (!gotLock) {
     });
   });
 
-  app.whenReady().then(createWindow);
+  app.whenReady().then(() => {
+    // OAuth secrets never cross the renderer bridge. Without OS encryption they stay in memory.
+    if (safeStorage.isEncryptionAvailable() && safeStorage.getSelectedStorageBackend?.() !== 'basic_text') {
+      setCodexStorage({
+        encrypt: text => safeStorage.encryptString(text).toString('base64'),
+        decrypt: text => safeStorage.decryptString(Buffer.from(text, 'base64')),
+      });
+    }
+    // 模型生成与命名使用和登录相同的网络栈，保留流式响应及取消信号。
+    // 不附带浏览器 Cookie；鉴权仅来自请求中显式设置的 API Key。
+    setModelFetcher((url, init) => net.fetch(url, {
+      ...init, credentials: 'omit', bypassCustomProtocolHandlers: true,
+    }));
+    // WebFetch/WebSearch 使用 Chromium 网络栈以继承系统代理；Node fetch 不会。
+    // URL 与逐跳 DNS 安全校验仍由 core/src/tools/web.js 在请求前执行。
+    // 不带内置浏览器的登录 Cookie，避免模型的网页读取继承用户会话。
+    setWebFetcher((url, init) => net.fetch(url, {
+      ...init, credentials: 'omit', bypassCustomProtocolHandlers: true,
+    }));
+    return ensureWindow();
+  });
   app.on('window-all-closed', () => process.platform !== 'darwin' && app.quit());
-  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+  app.on('activate', () => { if (!win) void ensureWindow().catch(error => console.error('[window]', error)); });
 }

@@ -1,4 +1,4 @@
-export { loadConfig, saveConfig, VEGA_DIR, CONFIG_PATH, SESSIONS_DIR } from './config.js';
+export { loadConfig, saveConfig, TORA_DIR, CONFIG_PATH, SESSIONS_DIR } from './config.js';
 export {
   createClient, chatCompletion, SYSTEM_PROMPT, normalizeUsage,
   getToolSupport, markToolUnsupported, markToolSupported, resetToolSupportCache, detectVision
@@ -26,7 +26,6 @@ export {
   semanticTools, searchTool, buildSemanticIndex, searchIndex, tokenize, indexStats
 } from './tools/semantic.js';
 export { loadHooks, runHooks, describeHooks, matcherMatches, HOOK_EVENTS } from './hooks.js';
-export { createTrace, listTraces, readTrace, renderTrace, gcTraces, traceStats, TRACES_DIR } from './trace.js';
 export { parseReactAction } from './react.js';
 export {
   loadProjectInstructions, loadProjectContext, buildSystemPrompt, renderProjectContext,

@@ -1,13 +1,13 @@
-// CoCode core 全链路测试（无需真实模型：mock fetch 模拟 SSE）
+// Tora core 全链路测试（无需真实模型：mock fetch 模拟 SSE）
 // 运行：node packages/core/test/run.js
 import { strict as assert } from 'node:assert';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync, statSync, readdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync, statSync, readdirSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-// 数据根重定向到临时目录：测试绝不读写用户真实的 ~/.vega（配置/会话/检查点）。
+// 数据根重定向到临时目录：测试绝不读写用户真实的 ~/.tora（配置/会话/检查点）。
 // 必须在 import 任何 core 模块之前设置。
-process.env.COCODE_HOME = mkdtempSync(join(tmpdir(), 'cocode-home-'));
+process.env.TORA_HOME = mkdtempSync(join(tmpdir(), 'tora-home-'));
 
 const CORE = '../src/';
 const {
@@ -21,6 +21,8 @@ const { loadConfig } = await import(CORE + 'config.js');
 const { loadProjectContext, buildSystemPrompt } = await import(CORE + 'prompt.js');
 const { sanitizeLoneSurrogates, chatCompletion } = await import(CORE + 'model.js');
 const { decidePermission } = await import(CORE + 'agent.js');
+const { createSessionRecord, loadSessionRecord, saveSessionRecord, saveForkSnapshot, forkSession } = await import(CORE + 'asapi/store.js');
+const { subscribe: subscribeRunEvents, pushCustomToLeaderBus } = await import(CORE + 'asapi/bridge.js');
 
 let passed = 0, failed = 0;
 async function test(name, fn) {
@@ -29,11 +31,11 @@ async function test(name, fn) {
 }
 
 console.log('--- 工具系统 ---');
-const tmp = mkdtempSync(join(tmpdir(), 'vega-test-'));
+const tmp = mkdtempSync(join(tmpdir(), 'tora-test-'));
 const ctx = { cwd: tmp, toolOutputLimit: 6000 };
 
 await test('Write 创建文件 / 覆盖时给出 diff 预览', async () => {
-  const r = await writeTool.execute({ path: 'a/hello.txt', content: 'hello vega\nline2' }, ctx);
+  const r = await writeTool.execute({ path: 'a/hello.txt', content: 'hello tora\nline2' }, ctx);
   assert.match(r.text, /已创建 a\/hello\.txt/);
   // 新建与覆盖是两条不同文案，覆盖时必须带 +/- 预览（"先看改动"的最低要求）
   await writeTool.execute({ path: 'a/other.txt', content: 'x\ny\nz' }, ctx);
@@ -48,15 +50,15 @@ await test('Write 创建文件 / 覆盖时给出 diff 预览', async () => {
 
 await test('Read 带行号读取', async () => {
   const r = await readTool.execute({ path: 'a/hello.txt' }, ctx);
-  assert.match(r, /1\thello vega/);
+  assert.match(r, /1\thello tora/);
   assert.match(r, /共 2 行/);
 });
 
 await test('Edit 精确替换（唯一匹配）', async () => {
-  const r = await editTool.execute({ path: 'a/hello.txt', old_string: 'hello vega', new_string: 'hello world vega' }, ctx);
+  const r = await editTool.execute({ path: 'a/hello.txt', old_string: 'hello tora', new_string: 'hello world tora' }, ctx);
   assert.match(r.text, /已修改/);
   const r2 = await readTool.execute({ path: 'a/hello.txt' }, ctx);
-  assert.match(r2, /hello world vega/);
+  assert.match(r2, /hello world tora/);
 });
 
 await test('Edit 非唯一报错', async () => {
@@ -99,15 +101,15 @@ await test('Glob 匹配', async () => {
 });
 
 await test('Grep 内容搜索', async () => {
-  writeFileSync(join(tmp, 'needle.txt'), 'here is vega-needle-42\nsecond line');
-  const r = await grepTool.execute({ pattern: 'vega-needle' }, ctx);
+  writeFileSync(join(tmp, 'needle.txt'), 'here is tora-needle-42\nsecond line');
+  const r = await grepTool.execute({ pattern: 'tora-needle' }, ctx);
   assert.match(r, /needle\.txt:1:/);
 });
 
 await test('Bash 执行与 exit_code', async () => {
-  const r = await bashTool.execute({ command: 'echo vega-ok && echo err >&2; exit 0' }, ctx);
+  const r = await bashTool.execute({ command: 'echo tora-ok && echo err >&2; exit 0' }, ctx);
   assert.match(r, /exit_code: 0/);
-  assert.match(r, /vega-ok/);
+  assert.match(r, /tora-ok/);
 });
 
 console.log('--- 路径沙箱 ---');
@@ -216,7 +218,7 @@ await test('chatCompletion 上送 body 不含 lone surrogate（端到端）', as
   globalThis.fetch = async (_u, init) => {
     capturedBody = init?.body;
     return new Response(
-      'data: {"choices":[{"delta":{"content":"OK"}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}\ndata: {"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1}}\ndata: [DONE]\n\n',
+      'data: {"choices":[{"delta":{"content":"OK"}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}\n\ndata: {"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1}}\n\ndata: [DONE]\n\n',
       { status: 200, headers: { 'content-type': 'text/event-stream' } },
     );
   };
@@ -242,11 +244,42 @@ await test('chatCompletion 上送 body 不含 lone surrogate（端到端）', as
   assert.ok(capturedBody.includes('\ufffd'), '应至少出现一个 U+FFFD');
 });
 
+await test('deepseek-flash 将用户图片和工具截图都以 image_url 发给模型', async () => {
+  const { createClient, detectVision } = await import(CORE + 'model.js');
+  assert.equal(detectVision({ model: 'deepseek-flash' }), true);
+  assert.equal(detectVision({ model: 'deepseek/deepseek-flash' }), true);
+  assert.equal(detectVision({ model: 'deepseek-flash', vision: false }), false, '用户显式关闭视觉应优先');
+  assert.equal(detectVision({ model: 'deepseek-v4-pro' }), false);
+
+  const origFetch = globalThis.fetch;
+  let sent = null;
+  globalThis.fetch = async (_url, init) => {
+    sent = JSON.parse(init.body);
+    return sse([{ content: '看到图片了' }]);
+  };
+  try {
+    const client = createClient({ baseURL: 'https://api.deepseek.com/v1', apiKey: 'test', model: 'deepseek-flash', thinking: false });
+    assert.equal(client.vision, true);
+    await chatCompletion(client, { messages: [
+      { role: 'user', content: [{ type: 'text', text: '描述图片' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,cG5n' } }] },
+      { role: 'tool', tool_call_id: 'tool-1', content: [{ type: 'text', text: '截图' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,cG5n' } }] },
+    ] });
+    assert.equal(sent.messages[0].content[1].image_url.url, 'data:image/png;base64,cG5n');
+    assert.equal(sent.messages[1].content[1].image_url.url, 'data:image/png;base64,cG5n', '工具截图不能在发送前被剥离');
+
+    const textOnly = createClient({ baseURL: 'https://api.deepseek.com/v1', apiKey: 'test', model: 'deepseek-flash', vision: false, thinking: false });
+    await chatCompletion(textOnly, { messages: [
+      { role: 'tool', tool_call_id: 'tool-1', content: [{ type: 'text', text: '截图' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,cG5n' } }] },
+    ] });
+    assert.equal(sent.messages[0].content.length, 1, '显式关闭视觉时仍须剥离工具截图');
+  } finally { globalThis.fetch = origFetch; }
+});
+
 console.log('--- Agent 循环（mock SSE）---');
 function sse(chunks) {
   const events = chunks.map((c) => ({ choices: [{ delta: c }], usage: { prompt_tokens: 10, completion_tokens: 5 } }));
   events.push({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 5 } });
-  const payload = 'data: ' + events.map((e) => JSON.stringify(e)).join('\ndata: ') + '\ndata: [DONE]\n\n';
+  const payload = events.map(e => `data: ${JSON.stringify(e)}\n\n`).join('') + 'data: [DONE]\n\n';
   return new Response(payload, { status: 200, headers: { 'content-type': 'text/event-stream' } });
 }
 await test('Agent 两轮：工具调用 → 总结', async () => {
@@ -276,6 +309,160 @@ await test('Agent 两轮：工具调用 → 总结', async () => {
     assert.equal(messages.at(-1).content, '任务完成：执行了 echo hi');
     assert.equal(done.totalUsage.prompt_tokens, 20);
   } finally { globalThis.fetch = origFetch; }
+});
+
+await test('默认未选工作目录：本地工具必须拒绝，不能隐式扩展到家目录', async () => {
+  const origFetch = globalThis.fetch;
+  let call = 0;
+  globalThis.fetch = async () => {
+    call++;
+    if (call === 1) {
+      return sse([{ tool_calls: [{ index: 0, id: 'no-cwd-bash', function: { name: 'Bash', arguments: '{"command":"echo must-not-run"}' } }] }]);
+    }
+    return sse([{ content: '请先选择工作目录。' }]);
+  };
+  try {
+    const cfg = { ...loadConfig(), apiKey: 'test', model: 'mock', baseURL: 'http://mock' };
+    assert.equal(cfg.defaultScopeFullDisk, false, '安全默认值不得给未选目录的会话家目录权限');
+    const events = [];
+    for await (const ev of runAgent({ cfg, messages: [{ role: 'user', content: '执行命令' }], permissionMode: 'bypass' })) events.push(ev);
+    const result = events.find((ev) => ev.type === 'tool-result');
+    assert.equal(result?.ok, false);
+    assert.match(result?.result || '', /未选择工作目录/);
+    assert.equal(events.find((ev) => ev.type === 'done')?.reason, 'completed');
+  } finally { globalThis.fetch = origFetch; }
+});
+
+await test('交付审查：仅在有写入或执行动作后运行，并把通过结果公开为事件', async () => {
+  const origFetch = globalThis.fetch;
+  let call = 0;
+  globalThis.fetch = async () => {
+    call++;
+    if (call === 1) return sse([{ tool_calls: [{ index: 0, id: 'review-tool', function: { name: 'Write', arguments: '{"path":"review-output.txt","content":"changed"}' } }] }]);
+    if (call === 2) return sse([{ content: '修改完成并已验证。' }]);
+    return sse([{ content: JSON.stringify({ passed: true, issues: [], reason: '工具执行和交付说明完整' }) }]);
+  };
+  try {
+    const cfg = {
+      ...loadConfig(), apiKey: 'test', model: 'mock', baseURL: 'http://mock',
+      review: { enabled: true, max_rounds: 1, min_turns: 1, only_after_mutation: true, checklist: ['是否验证变更？'] }
+    };
+    const events = [];
+    for await (const ev of runAgent({ cfg, cwd: tmp, messages: [{ role: 'user', content: '执行命令后交付' }], permissionMode: 'bypass' })) events.push(ev);
+    assert.equal(call, 3, `应在正常收尾后再调用一次 critic；events=${JSON.stringify(events.filter((e) => e.type.startsWith('review-') || e.type === 'error'))}`);
+    assert.ok(events.some((e) => e.type === 'review-start' && !e.skipped));
+    assert.ok(events.some((e) => e.type === 'review-result' && e.passed));
+    assert.equal(events.find((e) => e.type === 'done')?.reason, 'completed');
+  } finally { globalThis.fetch = origFetch; }
+});
+
+await test('交付审查：失败工具必须标为 FAIL，并驱动返工后重新审查', async () => {
+  const origFetch = globalThis.fetch;
+  let call = 0;
+  let criticSawFailure = false;
+  let criticRequest = '';
+  const outputPath = 'review-recovery-output.txt';
+  globalThis.fetch = async (_url, init) => {
+    call++;
+    if (call === 1) return sse([{ tool_calls: [{ index: 0, id: 'failed-write', function: { name: 'Write', arguments: '{"path":"../outside-review.txt","content":"bad"}' } }] }]);
+    if (call === 2) return sse([{ content: '已经完成。' }]);
+    if (call === 3) {
+      const request = JSON.parse(init.body);
+      criticRequest = JSON.stringify(request.messages);
+      criticSawFailure = request.messages.some((m) => String(m.content).includes('[tool-result] Write → FAIL'));
+      return sse([{ content: JSON.stringify({ passed: false, issues: ['写入失败，请重试'], reason: '未交付' }) }]);
+    }
+    if (call === 4) return sse([{ tool_calls: [{ index: 0, id: 'repaired-write', function: { name: 'Write', arguments: JSON.stringify({ path: outputPath, content: 'repaired' }) } }] }]);
+    if (call === 5) return sse([{ content: '已修复并写入。' }]);
+    return sse([{ content: JSON.stringify({ passed: true, issues: [], reason: '重新写入成功' }) }]);
+  };
+  try {
+    const cfg = {
+      ...loadConfig(), apiKey: 'test', model: 'mock', baseURL: 'http://mock',
+      review: { enabled: true, max_rounds: 1, min_turns: 1, only_after_mutation: true, checklist: ['写入是否成功？'] }
+    };
+    const events = [];
+    for await (const ev of runAgent({ cfg, cwd: tmp, messages: [{ role: 'user', content: '写入文件' }], permissionMode: 'bypass' })) events.push(ev);
+    assert.equal(call, 6);
+    assert.equal(criticSawFailure, true, `审查轨迹应明确标记失败工具：${criticRequest.slice(-1200)}`);
+    assert.ok(events.some((ev) => ev.type === 'review-redo'));
+    assert.ok(events.some((ev) => ev.type === 'review-result' && ev.passed));
+    assert.equal(readFileSync(join(tmp, outputPath), 'utf8'), 'repaired');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+await test('模型服务失败以 error 和 done(error) 结束，不冒充完成', async () => {
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: { message: 'mock unavailable' } }), { status: 503, headers: { 'content-type': 'application/json' } });
+  try {
+    const cfg = { ...loadConfig(), apiKey: 'test', model: 'mock', baseURL: 'http://mock' };
+    const events = [];
+    for await (const ev of runAgent({ cfg, cwd: tmp, messages: [{ role: 'user', content: '修复代码' }], permissionMode: 'bypass' })) events.push(ev);
+    assert.ok(events.some((ev) => ev.type === 'error' && ev.error), JSON.stringify(events));
+    assert.equal(events.at(-1)?.type, 'done');
+    assert.equal(events.at(-1)?.reason, 'error');
+  } finally { globalThis.fetch = origFetch; }
+});
+
+await test('Bash 非零退出码在事件和审查上下文中保持失败状态', async () => {
+  const origFetch = globalThis.fetch;
+  let call = 0;
+  let criticSawFailure = false;
+  globalThis.fetch = async (_url, init) => {
+    call++;
+    if (call === 1) return sse([{ tool_calls: [{ index: 0, id: 'failed-bash', function: { name: 'Bash', arguments: JSON.stringify({ command: 'node -e "process.exit(7)"' }) } }] }]);
+    if (call === 2) return sse([{ content: '测试已经通过。' }]);
+    const request = JSON.parse(init.body);
+    criticSawFailure = request.messages.some((m) => String(m.content).includes('[tool-result] Bash → FAIL'));
+    return sse([{ content: JSON.stringify({ passed: true, issues: [], reason: '测试状态已核对' }) }]);
+  };
+  try {
+    const cfg = {
+      ...loadConfig(), apiKey: 'test', model: 'mock', baseURL: 'http://mock',
+      review: { enabled: true, max_rounds: 0, min_turns: 1, only_after_mutation: true, checklist: ['测试是否通过？'] }
+    };
+    const messages = [{ role: 'user', content: '运行验证命令' }];
+    const events = [];
+    for await (const ev of runAgent({ cfg, cwd: tmp, messages, permissionMode: 'bypass' })) events.push(ev);
+    assert.equal(events.find((ev) => ev.type === 'tool-result')?.ok, false);
+    assert.equal(messages.find((m) => m.role === 'tool')?.tool_state, 'error');
+    assert.equal(criticSawFailure, true);
+  } finally { globalThis.fetch = origFetch; }
+});
+
+await test('CLI 模型连接失败返回非零退出码', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const cli = fileURLToPath(new URL('../../cli/src/index.js', import.meta.url));
+  const result = spawnSync(process.execPath, [cli, '执行测试任务'], {
+    cwd: tmp,
+    env: { ...process.env, TORA_BASE_URL: 'http://127.0.0.1:1/v1', TORA_API_KEY: 'test', TORA_MODEL: 'mock' },
+    encoding: 'utf8', timeout: 15_000,
+  });
+  assert.equal(result.status, 1, `CLI 不应把模型错误报告为成功：${result.stdout}\n${result.stderr}`);
+});
+
+await test('CLI 一次性任务将完整用户指令送入模型请求', async () => {
+  const { runOneShot } = await import('../../cli/src/repl.js');
+  const previousFetch = globalThis.fetch;
+  const previousCwd = process.cwd();
+  let request = null;
+  globalThis.fetch = async (_url, init) => {
+    request = JSON.parse(init.body);
+    return sse([{ content: '已收到任务' }]);
+  };
+  try {
+    process.chdir(tmp);
+    const task = '修复 parsePort：非法输入返回 null，不要只分析项目';
+    await runOneShot({ ...loadConfig(), apiKey: 'test', model: 'mock', baseURL: 'http://mock', injectProjectContext: false }, task);
+    assert.ok(request?.messages?.some((message) => message.role === 'user' && message.content === task),
+      '一次性 CLI 必须把位置参数中的完整任务作为 user 消息发送');
+  } finally {
+    process.chdir(previousCwd);
+    globalThis.fetch = previousFetch;
+  }
 });
 
 await test('上下文自动压缩：超预算触发 compact，历史被摘要但消息仍可持久化', async () => {
@@ -366,6 +553,12 @@ await test('工具名归一化：snake_case 与大小写写法等价', async () 
   assert.equal(toolCategory('bash'), 'execute');
 });
 
+await test('未知权限模式安全回退：读可用，写入必须确认', () => {
+  assert.equal(beh('typo-mode', 'Read', { path: 'a.txt' }), 'allow');
+  assert.equal(beh('typo-mode', 'Write', { path: 'a.txt', content: 'x' }), 'ask');
+  assert.equal(beh('typo-mode', 'Bash', { command: 'npm test' }), 'ask');
+});
+
 await test('bypass 全放行（含 execute）', () => {
   assert.equal(beh('bypass', 'read_file'), 'allow');
   assert.equal(beh('bypass', 'bash'), 'allow');
@@ -441,10 +634,58 @@ await test('允许清单：allow 规则命中即放行，deny 规则优先级最
   const allowNpm = [{ tool_name: 'Bash', rule_content: 'npm install', behavior: 'allow', source: 'userSettings' }];
   assert.equal(beh('default', 'Bash', { command: 'npm install express' }, allowNpm), 'allow');
   assert.equal(beh('default', 'Bash', { command: 'npm uninstall express' }, allowNpm), 'ask');
+  assert.equal(beh('default', 'Bash', { command: 'npm install; printf changed' }, allowNpm), 'ask', '复合命令不能借前缀放行');
+  assert.equal(beh('default', 'Bash', { command: 'printf npm install' }, allowNpm), 'ask', '命令出现在参数中不能放行');
+  assert.equal(beh('default', 'Bash', { command: 'npm install $(printf x)' }, allowNpm), 'ask', '命令替换不能借规则放行');
+  assert.equal(beh('default', 'Bash', { command: 'npm install "@scope/pkg"' }, allowNpm), 'allow', '普通引号参数仍可放行');
 
   const denyEnv = [{ tool_name: 'Read', rule_content: '**/.env', behavior: 'deny', source: 'userSettings' }];
   assert.equal(beh('bypass', 'Read', { path: '/w/.env' }, denyEnv), 'deny');
   assert.equal(beh('bypass', 'Read', { path: '/w/app.js' }, denyEnv), 'allow');
+});
+
+await test('macOS Bash 沙箱：允许工作目录写入，拒绝相邻目录写入', async () => {
+  if (process.platform !== 'darwin') return;
+  const root = mkdtempSync(join(tmpdir(), 'tora-shell-root-'));
+  const outside = mkdtempSync(join(tmpdir(), 'tora-shell-outside-'));
+  const insideFile = join(root, 'inside.txt');
+  const outsideFile = join(outside, 'outside.txt');
+  try {
+    const result = await bashTool.execute({
+      command: `printf inside > ${JSON.stringify(insideFile)}; printf outside > ${JSON.stringify(outsideFile)}`,
+      timeout: 10000
+    }, { cwd: root, sandboxRoots: [root], permissionMode: 'default', persistentShell: false, toolOutputLimit: 2000 });
+    assert.match(result, /operation not permitted|Operation not permitted/);
+    assert.equal(readFileSync(insideFile, 'utf8'), 'inside');
+    assert.equal(existsSync(outsideFile), false);
+    symlinkSync(outside, join(root, 'escape'));
+    const symlinkWrite = await bashTool.execute({
+      command: `printf unsafe > ${JSON.stringify(join(root, 'escape', 'through-link.txt'))}`,
+      timeout: 10000
+    }, { cwd: root, sandboxRoots: [root], permissionMode: 'default', persistentShell: false, toolOutputLimit: 2000 });
+    assert.match(symlinkWrite, /operation not permitted|Operation not permitted/);
+    assert.equal(existsSync(join(outside, 'through-link.txt')), false);
+    mkdirSync(join(root, '.git'));
+    const gitWrite = await bashTool.execute({
+      command: `printf unsafe > ${JSON.stringify(join(root, '.git', 'config'))}`,
+      timeout: 10000
+    }, { cwd: root, sandboxRoots: [root], permissionMode: 'default', persistentShell: false, toolOutputLimit: 2000 });
+    assert.match(gitWrite, /operation not permitted|Operation not permitted/);
+    assert.equal(existsSync(join(root, '.git', 'config')), false);
+    const network = await bashTool.execute({
+      command: "node -e 'require(\"net\").createServer().on(\"error\",e=>{console.log(e.code);process.exit(2)}).listen(0)'",
+      timeout: 10000
+    }, { cwd: root, sandboxRoots: [root], permissionMode: 'default', persistentShell: false, shellNetworkAccess: false, toolOutputLimit: 2000 });
+    assert.match(network, /EPERM|EACCES/, '默认 Bash 沙箱也应阻断网络监听');
+    const allowedNetwork = await bashTool.execute({
+      command: "node -e 'require(\"net\").createServer().listen(0,function(){console.log(\"LISTENING\");this.close()})'",
+      timeout: 10000
+    }, { cwd: root, sandboxRoots: [root], permissionMode: 'default', persistentShell: false, shellNetworkAccess: true, toolOutputLimit: 2000 });
+    assert.match(allowedNetwork, /exit_code: 0[\s\S]*LISTENING/, '用户显式开启网络后沙箱应允许网络监听');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
 });
 
 await test('suggestedRules：询问时顺带给出一份可一键固化的规则', () => {
@@ -496,6 +737,28 @@ await test('没有 ask 通道时，ask 降级为 deny 而不是静默放行', as
     assert.match(tr.result, /确认|权限/);
     assert.ok(!existsSync(join(tmp, 'nope.txt')), '文件不应被创建');
   } finally { globalThis.fetch = origFetch; }
+});
+
+await test('Computer 已获会话同意后仍遵守用户显式 deny 规则', async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => ++calls === 1
+    ? sse([{ tool_calls: [{ index: 0, id: 'computer-denied', function: { name: 'Computer', arguments: JSON.stringify({ action: 'invalid' }) } }] }])
+    : sse([{ content: '已停止' }]);
+  try {
+    const cfg = { ...loadConfig(), apiKey: 'test', model: 'mock', baseURL: 'http://mock' };
+    const events = [];
+    for await (const event of runAgent({
+      cfg, cwd: tmp, messages: [{ role: 'user', content: '不要使用电脑控制' }],
+      permissionMode: 'bypass', computerConsent: { granted: true },
+      permissionRules: [{ tool_name: 'Computer', rule_content: '', behavior: 'deny', source: 'userSettings' }]
+    })) events.push(event);
+    const result = events.find((event) => event.type === 'tool-result');
+    assert.equal(result?.ok, false);
+    assert.match(result?.result, /用户禁用规则/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 await test('HITL：有 ask 通道时挂起等待用户答复，答复后才执行', async () => {
@@ -635,16 +898,17 @@ await test('runAgent explore 模式下 bash 被权限策略拒绝', async () => 
 console.log('--- 安全基元（路径之外的另两条底线）---');
 await test('子进程环境净化：密钥类变量被剥离，PATH/HOME 等保留', async () => {
   const { buildChildEnv } = await import(CORE + 'security.js');
+  const { LEGACY_ENV_PREFIX } = await import(CORE + 'legacy-migration.js');
   const env = buildChildEnv({
     PATH: '/usr/bin', HOME: '/tmp', LANG: 'zh_CN.UTF-8',
-    VEGA_API_KEY: 'sk-x', COCODE_API_KEY: 'sk-y', MY_TOKEN: 't',
+    [`${LEGACY_ENV_PREFIX}_API_KEY`]: 'sk-x', TORA_API_KEY: 'sk-y', MY_TOKEN: 't',
     AWS_SECRET_ACCESS_KEY: 's', DB_PASSWORD: 'p',
     NODE_OPTIONS: '--require=./evil.js'
   });
   assert.equal(env.PATH, '/usr/bin');
   assert.equal(env.HOME, '/tmp');
   assert.equal(env.LANG, 'zh_CN.UTF-8');
-  for (const k of ['VEGA_API_KEY', 'COCODE_API_KEY', 'MY_TOKEN', 'AWS_SECRET_ACCESS_KEY', 'DB_PASSWORD', 'NODE_OPTIONS']) {
+  for (const k of [`${LEGACY_ENV_PREFIX}_API_KEY`, 'TORA_API_KEY', 'MY_TOKEN', 'AWS_SECRET_ACCESS_KEY', 'DB_PASSWORD', 'NODE_OPTIONS']) {
     assert.ok(!(k in env), `${k} 不该出现在子进程环境里`);
   }
 });
@@ -660,9 +924,73 @@ await test('脱敏：登记密钥 + 常见形态在出站文本里被替换', as
 });
 
 console.log('--- 项目指令 / ReAct 降级 / 持久 shell / 新工具 ---');
-await test('项目指令：COCODE.md 注入 system prompt，自称与产品名统一为 CoCode', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'vega-prompt-'));
-  writeFileSync(join(dir, 'COCODE.md'), '本项目规则：禁止使用 any 类型。');
+await test('会话分支：重复回复文本仍按快照精确回到指定轮次', () => {
+  const record = createSessionRecord({ agent_id: 'test', toraCfg: loadConfig() });
+  record.display = [
+    { id: 'user-one', role: 'user', content: [{ type: 'text', text: '第一轮' }] },
+    { id: 'reply-one', role: 'assistant', content: [{ type: 'text', text: '相同回答' }] }
+  ];
+  record.internal = [{ role: 'user', content: '第一轮' }, { role: 'assistant', content: '相同回答' }];
+  record.state = { permission_mode: 'default', marker: 'first' };
+  record.config.cwd = '/first-workspace';
+  saveForkSnapshot(record, 'reply-one');
+  record.display.push(
+    { id: 'user-two', role: 'user', content: [{ type: 'text', text: '第二轮' }] },
+    { id: 'reply-two', role: 'assistant', content: [{ type: 'text', text: '相同回答' }] }
+  );
+  record.internal.push({ role: 'user', content: '第二轮' }, { role: 'assistant', content: '相同回答' });
+  record.state.marker = 'second';
+  record.config.cwd = '/second-workspace';
+  saveForkSnapshot(record, 'reply-two');
+  saveSessionRecord(record);
+  const fork = forkSession(record.id, { upto: 2 });
+  assert.ok(fork.id);
+  const branch = loadSessionRecord(fork.id);
+  assert.equal(branch.internal.length, 2);
+  assert.equal(branch.internal[0].content, '第一轮');
+  assert.equal(branch.state.marker, 'first');
+  assert.equal(branch.config.cwd, '/first-workspace');
+  assert.ok(forkSession(fork.id, { upto: 2 }).id, '分支后的旧轮次仍可继续分支');
+});
+await test('运行事件：游标重连仅补新事件，旧流游标触发历史重读', () => {
+  const sessionId = 'cursor-test';
+  const first = [];
+  const stopFirst = subscribeRunEvents(sessionId, (frame) => first.push(frame));
+  pushCustomToLeaderBus(sessionId, 'cursor-test', { step: 1 });
+  assert.equal(first.length, 1);
+  stopFirst();
+  const resumed = [];
+  let resumeStatus;
+  const stopResumed = subscribeRunEvents(sessionId, (frame) => resumed.push(frame), first[0].cursor, (status) => { resumeStatus = status; });
+  assert.equal(resumeStatus.mode, 'resume');
+  assert.equal(resumed.length, 0);
+  pushCustomToLeaderBus(sessionId, 'cursor-test', { step: 2 });
+  assert.equal(resumed.length, 1);
+  stopResumed();
+  const reset = [];
+  let resetStatus;
+  const stopReset = subscribeRunEvents(sessionId, (frame) => reset.push(frame), 'old-stream:1', (status) => { resetStatus = status; });
+  assert.equal(resetStatus.mode, 'reset');
+  assert.equal(reset.length, 2);
+  stopReset();
+});
+await test('项目指令：仓库根目录与子目录逐级叠加，子目录规则保留', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'tora-instructions-'));
+  const child = join(root, 'packages', 'feature');
+  mkdirSync(join(root, '.git'));
+  mkdirSync(child, { recursive: true });
+  writeFileSync(join(root, 'AGENTS.md'), '全局规则：检查已有改动。');
+  writeFileSync(join(child, 'AGENTS.md'), '本模块规则：运行专项检查。');
+  const context = await loadProjectContext(child, { repoMapInject: false, changesAware: false });
+  const prompt = buildSystemPrompt({ basePrompt: 'Tora', projectContext: context });
+  assert.ok(prompt.indexOf('全局规则') < prompt.indexOf('本模块规则'));
+  assert.match(prompt, /\.\.\/\.\.\/AGENTS\.md/);
+  assert.match(prompt, /本模块规则/);
+  rmSync(root, { recursive: true, force: true });
+});
+await test('项目指令：TORA.md 注入 system prompt，默认角色 Covey 与 Tora 品牌区分', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tora-prompt-'));
+  writeFileSync(join(dir, 'TORA.md'), '本项目规则：禁止使用 any 类型。');
   const origFetch = globalThis.fetch;
   let captured = null;
   globalThis.fetch = async (_u, init) => { captured = JSON.parse(init.body); return sse([{ content: 'ok' }]); };
@@ -673,8 +1001,9 @@ await test('项目指令：COCODE.md 注入 system prompt，自称与产品名�
   assert.ok(captured, 'fetch 未被调用');
   assert.equal(captured.messages[0].role, 'system');
   const sys = captured.messages[0].content;
-  assert.match(sys, /禁止使用 any 类型/, 'COCODE.md 的内容应被注入 system prompt');
-  assert.match(sys, /CoCode/, '提示词应统一为 CoCode');
+  assert.match(sys, /禁止使用 any 类型/, 'TORA.md 的内容应被注入 system prompt');
+  assert.match(sys, /Your name is "Covey"/, '默认角色应自称 Covey');
+  assert.match(sys, /Tora is the application/, 'Tora 应作为应用品牌而非角色名称');
   assert.ok(!/Corey/.test(sys), '不应再自称 Corey');
   rmSync(dir, { recursive: true, force: true });
 });
@@ -718,8 +1047,8 @@ await test('模型不支持 tool_calls → 自动降级为文本 ReAct 并继续
 await test('持久 shell：cd 与 export 跨调用保留（否则多步构建没法连写）', async () => {
   const sh = await bashTool.execute({ command: 'mkdir -p sub && cd sub', reset: true }, ctx);
   assert.match(sh, /exit_code: 0/);
-  await bashTool.execute({ command: 'export VEGA_TEST_FOO=bar' }, ctx);
-  const r = await bashTool.execute({ command: 'pwd; echo "FOO=$VEGA_TEST_FOO"' }, ctx);
+  await bashTool.execute({ command: 'export TORA_TEST_FOO=bar' }, ctx);
+  const r = await bashTool.execute({ command: 'pwd; echo "FOO=$TORA_TEST_FOO"' }, ctx);
   assert.match(r, /sub/, 'cd 应跨调用保留: ' + r);
   assert.match(r, /FOO=bar/, 'export 应跨调用保留: ' + r);
   // 输出里不该混进交互式提示符（oh-my-zsh / p10k 的噪声）
@@ -727,7 +1056,7 @@ await test('持久 shell：cd 与 export 跨调用保留（否则多步构建没
 });
 
 await test('RepoMap：几百 token 给出符号骨架，不必反复 glob', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'vega-map-'));
+  const dir = mkdtempSync(join(tmpdir(), 'tora-map-'));
   mkdirSync(join(dir, 'src'), { recursive: true });
   // 数据常量刻意不进骨架（否则骨架全是噪声、违背低 token 初衷），
   // 所以这里用箭头函数形式的常量来验证"模块级符号能被提取"
@@ -745,22 +1074,92 @@ await test('RepoMap：几百 token 给出符号骨架，不必反复 glob', asyn
 });
 
 await test('WebFetch：拒绝 file:// 之外协议，HTML 转纯文本', async () => {
-  const { webFetchTool, webSearchTool } = await import(CORE + 'tools/web.js');
+  const { webFetchTool, webSearchTool, setWebDnsLookup } = await import(CORE + 'tools/web.js');
   const bad = await webFetchTool.execute({ url: 'file:///etc/passwd' }, ctx);
   assert.match(bad, /已拒绝|http/);
   const origFetch = globalThis.fetch;
+  setWebDnsLookup(async () => [{ address: '93.184.216.34' }]);
   globalThis.fetch = async () => new Response('<html><head><title>标题X</title></head><body><h1>T</h1><p>Hi &amp; more</p><script>var a=1;</script></body></html>', { status: 200, headers: { 'content-type': 'text/html' } });
   try {
     const r = await webFetchTool.execute({ url: 'https://example.com/a' }, ctx);
     assert.match(r, /标题X/);
     assert.match(r, /Hi & more/);
     assert.ok(!/var a=1/.test(r), 'script 内容应被剥掉');
-  } finally { globalThis.fetch = origFetch; }
+  } finally { globalThis.fetch = origFetch; setWebDnsLookup(null); }
   assert.ok(webSearchTool?.name === 'WebSearch');
 });
 
+await test('WebFetch：阻止内网、私网 DNS 与跳转 SSRF', async () => {
+  const { webFetchTool, assertPublicHttpUrl, setWebFetcher, setWebDnsLookup } = await import(CORE + 'tools/web.js');
+  await assert.rejects(() => assertPublicHttpUrl('http://127.1/admin'), /已拒绝/);
+  await assert.rejects(() => assertPublicHttpUrl('http://[::1]/admin'), /已拒绝/);
+  await assert.rejects(() => assertPublicHttpUrl('http://198.18.1.120/'), /已拒绝/);
+
+  let calls = 0;
+  setWebDnsLookup(async (host) => {
+    if (host === 'private.example') return [{ address: '10.0.0.8' }];
+    return [{ address: '93.184.216.34' }];
+  });
+  try {
+    await assert.rejects(() => assertPublicHttpUrl('https://private.example/'), /已拒绝/);
+    setWebFetcher(async (_url, init) => {
+      calls++;
+      assert.equal(init.redirect, 'manual', '重定向必须由 WebFetch 自行逐跳校验');
+      return new Response(null, { status: 302, headers: { location: 'http://127.0.0.1:2375/containers/json' } });
+    });
+    const r = await webFetchTool.execute({ url: 'https://public.example/start' }, ctx);
+    assert.match(r, /已拒绝/);
+    assert.equal(calls, 1, '内网重定向目标不得发起第二次请求');
+  } finally {
+    setWebFetcher(null);
+    setWebDnsLookup(null);
+  }
+});
+
+await test('WebFetch：代理 Fake-IP 须经独立公网 DNS 校验，内网与校验失败仍拒绝', async () => {
+  const { webFetchTool, setWebFetcher, setWebDnsLookup } = await import(CORE + 'tools/web.js');
+  let targetCalls = 0;
+  setWebDnsLookup(async () => [{ address: '198.18.1.120' }]);
+  setWebFetcher(async (url, init) => {
+    if (String(url).startsWith('https://cloudflare-dns.com/dns-query?')) {
+      assert.equal(init.redirect, 'manual');
+      const query = new URL(url);
+      const host = query.searchParams.get('name');
+      const type = query.searchParams.get('type');
+      const address = host === 'private.example' ? '10.0.0.8' : '93.184.216.34';
+      return Response.json({ Status: 0, Answer: type === 'A' ? [{ type: 1, data: address }] : [] });
+    }
+    targetCalls++;
+    assert.equal(init.redirect, 'manual');
+    if (String(url) === 'https://public.example/redirect') {
+      return new Response(null, { status: 302, headers: { location: 'https://private.example/' } });
+    }
+    return new Response('<html><title>公网内容</title></html>', { headers: { 'content-type': 'text/html' } });
+  });
+  try {
+    const publicResult = await webFetchTool.execute({ url: 'https://public.example/' }, ctx);
+    assert.match(publicResult, /公网内容/);
+    assert.equal(targetCalls, 1);
+    const privateResult = await webFetchTool.execute({ url: 'https://private.example/' }, ctx);
+    assert.match(privateResult, /已拒绝解析到本机、私网或保留 IP/);
+    assert.equal(targetCalls, 1, '公网 DNS 回答为内网时不能请求目标');
+    const redirected = await webFetchTool.execute({ url: 'https://public.example/redirect' }, ctx);
+    assert.match(redirected, /已拒绝解析到本机、私网或保留 IP/);
+    assert.equal(targetCalls, 2, '跳转到经 Fake-IP 伪装的私网域名时不得发起第二次请求');
+
+    setWebFetcher(async (url) => {
+      if (String(url).startsWith('https://cloudflare-dns.com/dns-query?')) throw new Error('DNS offline');
+      targetCalls++;
+      throw new Error('目标不应被请求');
+    });
+    const unverified = await webFetchTool.execute({ url: 'https://public.example/' }, ctx);
+    assert.match(unverified, /无法独立核验.*安全中止/);
+    assert.equal(targetCalls, 2, '独立 DNS 失败时必须保持关闭');
+  } finally { setWebFetcher(null); setWebDnsLookup(null); }
+});
+
 await test('WebFetch：fetch failed 被翻译成可读原因（cause 链挖掘 + 错误码分类）', async () => {
-  const { webFetchTool, setWebFetcher } = await import(CORE + 'tools/web.js');
+  const { webFetchTool, setWebFetcher, setWebDnsLookup } = await import(CORE + 'tools/web.js');
   // 模拟 undici 的真实报错形态：表层 TypeError "fetch failed"，
   // 真正的原因（ENOTFOUND 等）藏在 e.cause 里。
   const cases = [
@@ -772,20 +1171,23 @@ await test('WebFetch：fetch failed 被翻译成可读原因（cause 链挖掘 +
     [{ name: 'TimeoutError' }, /未响应/],
     [{ message: 'weird failure' }, /weird failure/], // 无错误码时透出原始 message
   ];
-  for (const [thrown, pattern] of cases) {
-    const err = Object.assign(new TypeError('fetch failed'), thrown);
-    setWebFetcher(() => { throw err; });
-    try {
+  setWebDnsLookup(async () => [{ address: '93.184.216.34' }]);
+  try {
+    for (const [thrown, pattern] of cases) {
+      const err = Object.assign(new TypeError('fetch failed'), thrown);
+      setWebFetcher(() => { throw err; });
       const r = await webFetchTool.execute({ url: 'https://example.com/' }, ctx);
       assert.match(r, pattern, `错误 ${JSON.stringify(thrown)} 应得到可读解释`);
       assert.ok(!/undefined/.test(r));
-    } finally { setWebFetcher(null); }
-  }
+      setWebFetcher(null);
+    }
+  } finally { setWebFetcher(null); setWebDnsLookup(null); }
 });
 
 await test('WebFetch：注入的 fetcher 优先生效（桌面端走系统代理的通道）', async () => {
-  const { webFetchTool, setWebFetcher } = await import(CORE + 'tools/web.js');
+  const { webFetchTool, setWebFetcher, setWebDnsLookup } = await import(CORE + 'tools/web.js');
   let calledWith = null;
+  setWebDnsLookup(async () => [{ address: '93.184.216.34' }]);
   setWebFetcher(async (url, init) => {
     calledWith = { url: String(url), ua: init?.headers?.['user-agent'] };
     return new Response('<html><title>注入通道</title></html>', {
@@ -798,7 +1200,7 @@ await test('WebFetch：注入的 fetcher 优先生效（桌面端走系统代理
     assert.equal(calledWith.url, 'https://example.com/inject');
     // UA 必须是真实浏览器形态（站点按 UA 拒绝非浏览器流量是 fetch failed 高发原因）
     assert.match(calledWith.ua, /Chrome\/126/);
-  } finally { setWebFetcher(null); }
+  } finally { setWebFetcher(null); setWebDnsLookup(null); }
 });
 
 await test('Git 工具：拒绝白名单外子命令与破坏性 clean', async () => {
@@ -823,7 +1225,7 @@ await test('服务 API：config/sessions/chat(SSE)', async () => {
   const origFetch = globalThis.fetch;
   globalThis.fetch = async () => sse([{ content: '好的' }]);
   const realFetch = origFetch;
-  process.env.VEGA_API_KEY = 'test-key-for-server'; // 服务端 loadConfig 需要 key 才能进到模型调用
+  process.env.TORA_API_KEY = 'test-key-for-server'; // 服务端 loadConfig 需要 key 才能进到模型调用
   try {
     const srv = await startServer({ port: 0 });
     const { port } = srv.address();
@@ -869,7 +1271,7 @@ await test('服务 API：config/sessions/chat(SSE)', async () => {
 
     await realFetch(base + `/api/sessions/${session.id}`, { method: 'DELETE' });
     srv.close();
-  } finally { process.env.VEGA_API_KEY = ''; globalThis.fetch = origFetch; }
+  } finally { process.env.TORA_API_KEY = ''; globalThis.fetch = origFetch; }
 });
 
 
@@ -880,12 +1282,11 @@ console.log('--- LSP（本地索引层）---');
 const lsp = await import(CORE + 'tools/lsp.js');
 const semantic = await import(CORE + 'tools/semantic.js');
 const { loadHooks, runHooks, describeHooks, matcherMatches } = await import(CORE + 'hooks.js');
-const { createTrace, listTraces, renderTrace, readTrace } = await import(CORE + 'trace.js');
 const { recentChanges } = await import(CORE + 'prompt.js');
-const { VEGA_DIR } = await import(CORE + 'config.js');
+const { TORA_DIR } = await import(CORE + 'config.js');
 
 await test('符号索引：函数/类/箭头常量都被提取，局部变量不算符号', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cocode-idx-'));
+  const dir = mkdtempSync(join(tmpdir(), 'tora-idx-'));
   mkdirSync(join(dir, 'src'), { recursive: true });
   writeFileSync(join(dir, 'src', 'a.js'), [
     'export function alpha(x) {',
@@ -907,7 +1308,7 @@ await test('符号索引：函数/类/箭头常量都被提取，局部变量不
 });
 
 await test('跳定义 / 找引用：行号与文件都对得上', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cocode-idx2-'));
+  const dir = mkdtempSync(join(tmpdir(), 'tora-idx2-'));
   writeFileSync(join(dir, 'lib.js'), 'export function target() {\n  return 1;\n}\n');
   writeFileSync(join(dir, 'use.js'), 'import { target } from \'./lib.js\';\n\nconst x = target();\n');
   const defs = lsp.findDefinition(dir, 'target');
@@ -923,7 +1324,7 @@ await test('跳定义 / 找引用：行号与文件都对得上', () => {
 });
 
 await test('诊断：真问题报，噪声不报（跨行模板字符串不产生括号误报）', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cocode-diag-'));
+  const dir = mkdtempSync(join(tmpdir(), 'tora-diag-'));
   writeFileSync(join(dir, 'bad.js'), [
     'export function f() {',
     '  try { risky(); } catch (e) {}',      // 空 catch
@@ -954,7 +1355,7 @@ await test('分词：camelCase / snake_case 拆开，中文按二字切', () => 
 });
 
 await test('检索：整词优先，命中定义行（搜 findUserById 时不该被 user 淹没）', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cocode-sem-'));
+  const dir = mkdtempSync(join(tmpdir(), 'tora-sem-'));
   writeFileSync(join(dir, 'a.js'), 'export function findUserById(id) {\n  return id;\n}\n');
   writeFileSync(join(dir, 'b.js'), 'const user = 1;\nconst users = [user];\nconst name = \'user\';\n');
   const r = semantic.searchIndex(dir, 'findUserById', { limit: 5 });
@@ -966,7 +1367,7 @@ await test('检索：整词优先，命中定义行（搜 findUserById 时不该
 });
 
 await test('检索：中文能搜到中文注释', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cocode-sem2-'));
+  const dir = mkdtempSync(join(tmpdir(), 'tora-sem2-'));
   writeFileSync(join(dir, 'a.js'), '// 这里做失败重试，最多三次\nexport const n = 3;\n');
   const r = semantic.searchIndex(dir, '重试');
   assert.ok(r.hits.some((h) => h.file === 'a.js' && h.line === 1), '应命中中文注释行');
@@ -974,7 +1375,7 @@ await test('检索：中文能搜到中文注释', () => {
 });
 
 await test('查询没命中时给出可操作的下一步（而不是一句"没有结果"）', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cocode-sem3-'));
+  const dir = mkdtempSync(join(tmpdir(), 'tora-sem3-'));
   writeFileSync(join(dir, 'a.js'), 'export const x = 1;\n');
   const out = await semantic.searchTool.execute({ query: 'zzzz-not-there' }, { cwd: dir, sandboxRoots: [dir] });
   assert.match(out, /没有命中/);
@@ -995,7 +1396,7 @@ await test('matcher：* / 联合 / 前缀通配都对', () => {
 });
 
 await test('runHooks：钩子可以用 JSON 决策 deny，并能注入上下文', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cocode-hook-'));
+  const dir = mkdtempSync(join(tmpdir(), 'tora-hook-'));
   // 用 node 起一个小脚本当钩子：读 stdin 的 JSON，按 tool_name 决定
   writeFileSync(join(dir, 'guard.js'), `
 let raw = '';
@@ -1009,8 +1410,8 @@ process.stdin.on('end', () => {
   }
 });
 `);
-  mkdirSync(join(VEGA_DIR), { recursive: true });
-  writeFileSync(join(VEGA_DIR, 'hooks.json'), JSON.stringify({
+  mkdirSync(join(TORA_DIR), { recursive: true });
+  writeFileSync(join(TORA_DIR, 'hooks.json'), JSON.stringify({
     hooks: { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: `"${process.execPath}" guard.js`, timeout: 10 }] }] }
   }));
   const cfg = { ...loadConfig(), trustProjectHooks: false };
@@ -1024,27 +1425,27 @@ process.stdin.on('end', () => {
   assert.equal(allowed.decision, null, '没决策就是不影响');
   assert.match(allowed.additionalContext, /当前是 Read/);
   rmSync(dir, { recursive: true, force: true });
-  rmSync(join(VEGA_DIR, 'hooks.json'), { force: true });
+  rmSync(join(TORA_DIR, 'hooks.json'), { force: true });
 });
 
 await test('runHooks：钩子以退出码 2 阻断，stderr 作为原因', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cocode-hook2-'));
-  mkdirSync(join(VEGA_DIR), { recursive: true });
-  writeFileSync(join(VEGA_DIR, 'hooks.json'), JSON.stringify({
+  const dir = mkdtempSync(join(tmpdir(), 'tora-hook2-'));
+  mkdirSync(join(TORA_DIR), { recursive: true });
+  writeFileSync(join(TORA_DIR, 'hooks.json'), JSON.stringify({
     UserPromptSubmit: [{ command: 'echo "别问了" >&2; exit 2' }]
   }));
   const r = await runHooks('UserPromptSubmit', { prompt: '你好' }, { cwd: dir, cfg: loadConfig() });
   assert.equal(r.decision, 'deny');
   assert.match(r.reason, /别问了/);
-  rmSync(join(VEGA_DIR, 'hooks.json'), { force: true });
+  rmSync(join(TORA_DIR, 'hooks.json'), { force: true });
   rmSync(dir, { recursive: true, force: true });
 });
 
 await test('项目级钩子默认不执行（clone 一个仓库不该等于任意代码执行）', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cocode-hook3-'));
-  mkdirSync(join(dir, '.cocode'), { recursive: true });
+  const dir = mkdtempSync(join(tmpdir(), 'tora-hook3-'));
+  mkdirSync(join(dir, '.tora'), { recursive: true });
   // 这个钩子会创建文件；若不信任却执行了，文件就会存在 —— 是最直接的证据
-  writeFileSync(join(dir, '.cocode', 'hooks.json'), JSON.stringify({
+  writeFileSync(join(dir, '.tora', 'hooks.json'), JSON.stringify({
     PreToolUse: [{ command: 'touch ' + join(dir, 'PWNED') }]
   }));
   const cfg = loadConfig();
@@ -1059,19 +1460,19 @@ await test('项目级钩子默认不执行（clone 一个仓库不该等于任�
 });
 
 await test('describeHooks：列出生效钩子与来源，坏 JSON 作为错误上报', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cocode-hook4-'));
-  mkdirSync(join(VEGA_DIR), { recursive: true });
-  writeFileSync(join(VEGA_DIR, 'hooks.json'), '{ 这不是 JSON');
+  const dir = mkdtempSync(join(tmpdir(), 'tora-hook4-'));
+  mkdirSync(join(TORA_DIR), { recursive: true });
+  writeFileSync(join(TORA_DIR, 'hooks.json'), '{ 这不是 JSON');
   const d = describeHooks(dir, loadConfig());
   assert.ok(d.errors.some((e) => /JSON/.test(e)), '坏配置要能被看见: ' + JSON.stringify(d.errors));
-  rmSync(join(VEGA_DIR, 'hooks.json'), { force: true });
+  rmSync(join(TORA_DIR, 'hooks.json'), { force: true });
   rmSync(dir, { recursive: true, force: true });
 });
 
 await test('Agent 循环：UserPromptSubmit 钩子 deny → 整轮被拦下且不进模型', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cocode-hook5-'));
-  mkdirSync(join(VEGA_DIR), { recursive: true });
-  writeFileSync(join(VEGA_DIR, 'hooks.json'), JSON.stringify({
+  const dir = mkdtempSync(join(tmpdir(), 'tora-hook5-'));
+  mkdirSync(join(TORA_DIR), { recursive: true });
+  writeFileSync(join(TORA_DIR, 'hooks.json'), JSON.stringify({
     UserPromptSubmit: [{ command: 'echo "{\\"decision\\":\\"deny\\",\\"reason\\":\\"今天不干活\\"}"' }]
   }));
   const origFetch = globalThis.fetch;
@@ -1089,15 +1490,15 @@ await test('Agent 循环：UserPromptSubmit 钩子 deny → 整轮被拦下且�
     assert.equal(calls, 0, '被拦下的轮次不该请求模型');
   } finally {
     globalThis.fetch = origFetch;
-    rmSync(join(VEGA_DIR, 'hooks.json'), { force: true });
+    rmSync(join(TORA_DIR, 'hooks.json'), { force: true });
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
 await test('Agent 循环：PreToolUse 钩子 deny → 工具不执行，模型收到的是「钩子拒绝」而不是「工具坏了」', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cocode-hook6-'));
-  mkdirSync(join(VEGA_DIR), { recursive: true });
-  writeFileSync(join(VEGA_DIR, 'hooks.json'), JSON.stringify({
+  const dir = mkdtempSync(join(tmpdir(), 'tora-hook6-'));
+  mkdirSync(join(TORA_DIR), { recursive: true });
+  writeFileSync(join(TORA_DIR, 'hooks.json'), JSON.stringify({
     PreToolUse: [{ matcher: 'Bash', command: 'echo "{\\"decision\\":\\"deny\\",\\"reason\\":\\"生产环境不能动\\"}"' }]
   }));
   const origFetch = globalThis.fetch;
@@ -1123,80 +1524,9 @@ await test('Agent 循环：PreToolUse 钩子 deny → 工具不执行，模型�
     assert.ok(!existsSync(join(dir, 'PWNED')), '被钩子拒绝的命令绝不能真的执行');
   } finally {
     globalThis.fetch = origFetch;
-    rmSync(join(VEGA_DIR, 'hooks.json'), { force: true });
+    rmSync(join(TORA_DIR, 'hooks.json'), { force: true });
     rmSync(dir, { recursive: true, force: true });
   }
-});
-
-// ─────────────────────────── 可观测性 ───────────────────────────
-
-console.log('--- 运行记录（trace）---');
-
-await test('trace：一次运行留下 request/response/tool/run-end，且能渲染成时间线', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cocode-trace-'));
-  const origFetch = globalThis.fetch;
-  let callIdx = 0;
-  globalThis.fetch = async () => {
-    callIdx++;
-    if (callIdx === 1) {
-      return sse([{ tool_calls: [{ index: 0, id: 'c1', function: { name: 'Bash', arguments: '{"command":"echo traced"}' } }] }]);
-    }
-    return sse([{ content: '搞定' }], { prompt_tokens: 10, completion_tokens: 2 });
-  };
-  try {
-    const cfg = { ...loadConfig(), apiKey: 'test', model: 'mock', baseURL: 'http://mock' };
-    const events = [];
-    for await (const e of runAgent({
-      cfg, cwd: dir, messages: [{ role: 'user', content: 'echo traced' }],
-      permissionMode: 'bypass', sessionId: 'trace-test-session'
-    })) events.push(e);
-
-    const list = listTraces({ sessionId: 'trace-test-session' });
-    assert.ok(list.length >= 1, '应有一条运行记录');
-    const t = list[0];
-    assert.equal(t.reason, 'completed');
-    assert.ok(t.tools >= 1, '应记录到工具调用');
-
-    const full = readTrace(t.id);
-    assert.ok(full.lines.some((l) => l.kind === 'request'), '要有请求记录');
-    assert.ok(full.lines.some((l) => l.kind === 'response'), '要有响应记录');
-    assert.ok(full.lines.some((l) => l.kind === 'tool' && l.name === 'Bash'), '要有工具记录');
-
-    const md = renderTrace(t.id);
-    assert.match(md, /# Trace /);
-    assert.match(md, /时间线/);
-    assert.match(md, /Bash/, '时间线里应出现工具名');
-  } finally {
-    globalThis.fetch = origFetch;
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-await test('trace：默认不记正文，但结构信息齐全（隐私与体积的取舍）', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cocode-trace2-'));
-  const trace = createTrace({ sessionId: 'trace-shape', cwd: dir, model: 'm', cfg: loadConfig() });
-  trace.request(1, { messages: [{ role: 'user', content: '这是很长的正文，不该被原样记下来' }], tools: [{ function: { name: 'Bash' } }] });
-  trace.end('completed');
-  const full = readTrace(trace.id);
-  const req = full.lines.find((l) => l.kind === 'request');
-  assert.ok(req.body.messageCount === 1);
-  assert.deepEqual(req.body.toolNames, ['Bash']);
-  assert.ok(!JSON.stringify(req.body).includes('不该被原样记下来'), '默认不该记正文');
-  assert.ok(req.body.chars > 0, '但要知道有多长');
-  rmSync(dir, { recursive: true, force: true });
-});
-
-await test('trace：请求体里的密钥被脱敏（即使开了全文记录）', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cocode-trace3-'));
-  const trace = createTrace({
-    sessionId: 'trace-redact', cwd: dir, model: 'm',
-    cfg: { ...loadConfig(), traceFullBody: true }
-  });
-  trace.request(1, { messages: [{ role: 'user', content: 'key 是 sk-abcdefghijklmnopqrstuvwxyz0123 别外传' }] });
-  trace.end('completed');
-  const md = JSON.stringify(readTrace(trace.id).lines);
-  assert.ok(!md.includes('sk-abcdefghijklmnopqrstuvwxyz0123'), '密钥不该以明文进 trace');
-  rmSync(dir, { recursive: true, force: true });
 });
 
 // ─────────────────────────── 变更感知上下文 ───────────────────────────
@@ -1204,7 +1534,7 @@ await test('trace：请求体里的密钥被脱敏（即使开了全文记录）
 console.log('--- 变更感知上下文 ---');
 
 await test('recentChanges：列出最近动过的文件，脏文件优先', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cocode-chg-'));
+  const dir = mkdtempSync(join(tmpdir(), 'tora-chg-'));
   writeFileSync(join(dir, 'tracked.js'), 'export const a = 1;\n');
   writeFileSync(join(dir, 'dirty.js'), 'export const b = 2;\n');
   const rows = recentChanges(dir, { dirty_files: ['dirty.js'] }, { limit: 5 });
@@ -1216,10 +1546,10 @@ await test('recentChanges：列出最近动过的文件，脏文件优先', () =
 });
 
 await test('系统提示词里出现「最近改动」段（模型才知道文件可能已经变了）', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cocode-chg2-'));
+  const dir = mkdtempSync(join(tmpdir(), 'tora-chg2-'));
   writeFileSync(join(dir, 'recent.js'), 'export const x = 1;\n');
   const ctx = await loadProjectContext(dir, loadConfig());
-  const p = buildSystemPrompt({ basePrompt: '你是 CoCode', projectContext: ctx });
+  const p = buildSystemPrompt({ basePrompt: '你是 Tora', projectContext: ctx });
   assert.match(p, /最近改动/);
   assert.match(p, /recent\.js/);
   rmSync(dir, { recursive: true, force: true });
@@ -1236,7 +1566,7 @@ await test('readGitInfo 返回前端的 GitStatus 全部字段（少一个字段
   // 环境守卫：git 不可用（如 Xcode 许可证未同意）时跳过，不把环境问题误报成代码回归
   try { execFileSync('git', ['--version'], { stdio: 'ignore' }); }
   catch { console.log('  ⏭ 跳过：系统 git 不可用（git --version 失败，检查 Xcode 许可证）'); return; }
-  const d = mkdtempSync(join(tmpdir(), 'cocode-gitfields-'));
+  const d = mkdtempSync(join(tmpdir(), 'tora-gitfields-'));
   const git = (...a) => execFileSync('git', a, { cwd: d, stdio: 'ignore' });
 
   git('init', '-q');
@@ -1307,11 +1637,11 @@ function findTsserver() {
   return null;
 }
 
-const TS_LS = process.env.COCODE_TS_LS || findBin('typescript-language-server');
-const TS_SERVER = process.env.COCODE_TSSERVER || findTsserver();
+const TS_LS = process.env.TORA_TS_LS || findBin('typescript-language-server');
+const TS_SERVER = process.env.TORA_TSSERVER || findTsserver();
 
 await test('LSP 不可用时：回退到本地索引，并把失败原因说清楚（不静默）', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cocode-lsp-fail-'));
+  const dir = mkdtempSync(join(tmpdir(), 'tora-lsp-fail-'));
   writeFileSync(join(dir, 'a.js'), 'export function broken() {}\n');
   const out = await lsp.lspTool.execute(
     { action: 'definition', name: 'broken', file: 'a.js' },
@@ -1324,7 +1654,7 @@ await test('LSP 不可用时：回退到本地索引，并把失败原因说清�
 
 if (TS_LS && TS_SERVER) {
   await test('LSP：definition / references / hover 真的走 stdio JSON-RPC', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'cocode-lsp-live-'));
+    const dir = mkdtempSync(join(tmpdir(), 'tora-lsp-live-'));
     mkdirSync(join(dir, 'src'), { recursive: true });
     writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({
       compilerOptions: { target: 'ES2020', module: 'ESNext', moduleResolution: 'node', strict: true },
@@ -1373,7 +1703,7 @@ if (TS_LS && TS_SERVER) {
   });
 } else {
   console.log('  ⊘ 跳过真 LSP 用例：未找到 typescript-language-server 或 tsserver.js');
-  console.log(`    （COCODE_TS_LS / COCODE_TSSERVER 可显式指定；当前 TS_LS=${TS_LS || 'null'}）`);
+  console.log(`    （TORA_TS_LS / TORA_TSSERVER 可显式指定；当前 TS_LS=${TS_LS || 'null'}）`);
 }
 
 
@@ -1545,6 +1875,37 @@ await test('Browser：screenshot 返回图像（多模态），坏数据要如�
   }
 });
 
+await test('Browser 截图经 Agent 工具结果送达 deepseek-flash 模型请求', async () => {
+  browserMod.setBrowserDriver(async (action) =>
+    action === 'screenshot'
+      ? { data_url: 'data:image/png;base64,cG5n', url: 'https://example.com/', title: '示例站点' }
+      : {});
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (_url, init) => {
+    requests.push(JSON.parse(init.body));
+    return requests.length === 1
+      ? sse([{ tool_calls: [{ index: 0, id: 'shot-1', type: 'function', function: { name: 'Browser', arguments: '{"action":"screenshot"}' } }] }])
+      : sse([{ content: '我已看到工具返回的截图' }]);
+  };
+  try {
+    const cfg = {
+      ...loadConfig(), baseURL: 'https://api.deepseek.com/v1', apiKey: 'test',
+      model: 'deepseek-flash', thinking: false, review: { enabled: false }, maxTurns: 2,
+    };
+    const events = [];
+    for await (const event of runAgent({ cfg, cwd: tmp, messages: [{ role: 'user', content: '查看当前网页截图' }], permissionMode: 'bypass' })) events.push(event);
+    assert.equal(requests.length, 2, '截图后应带工具结果再次请求模型');
+    const tool = requests[1].messages.find((message) => message.role === 'tool' && message.tool_call_id === 'shot-1');
+    assert.ok(tool, '第二轮必须包含浏览器工具结果');
+    assert.equal(tool.content.find((part) => part.type === 'image_url')?.image_url.url, 'data:image/png;base64,cG5n');
+    assert.ok(events.some((event) => event.type === 'done' && event.reason === 'completed'));
+  } finally {
+    globalThis.fetch = originalFetch;
+    browserMod.clearBrowserDriver();
+  }
+});
+
 await test('Browser：导航算「读」、点击/输入算「写」（决定默认权限下要不要问）', () => {
   const { toolCategory } = builtin;
   assert.equal(toolCategory('Browser', { action: 'open' }), 'read');
@@ -1612,26 +1973,29 @@ await test('Task 工具族：坏 id、非法状态、依赖环都给可操作的
   await tasksMod.taskCreate.execute({ subject: 'B' }, ctx);
 
   const missing = await tasksMod.taskUpdate.execute({ taskId: 'T9', state: 'done' }, ctx);
-  assert.match(missing, /没有任务 T9/);
-  assert.match(missing, /现有：T1、T2/, '要列出可用的 id');
+  assert.equal(missing.ok, false);
+  assert.match(missing.text, /没有任务 T9/);
+  assert.match(missing.text, /现有：T1、T2/, '要列出可用的 id');
 
   const badState = await tasksMod.taskUpdate.execute({ taskId: 'T1', state: 'done' }, ctx);
-  assert.match(badState, /非法状态/);
+  assert.match(badState.text, /非法状态/);
 
   await tasksMod.taskUpdate.execute({ taskId: 'T1', addBlockedBy: ['T2'] }, ctx);
   const cycle = await tasksMod.taskUpdate.execute({ taskId: 'T2', addBlockedBy: ['T1'] }, ctx);
-  assert.match(cycle, /循环依赖/, 'A←B 且 B←A 会永远无法开工');
+  assert.match(cycle.text, /循环依赖/, 'A←B 且 B←A 会永远无法开工');
 
   const self = await tasksMod.taskUpdate.execute({ taskId: 'T1', addBlockedBy: ['T1'] }, ctx);
-  assert.match(self, /自己/);
+  assert.match(self.text, /自己/);
 });
 
 await test('Task 工具族：没有会话状态通道时如实说不可用（不假装成功）', async () => {
   const out = await tasksMod.taskCreate.execute({ subject: 'X' }, {});
-  assert.match(out, /不可用/);
-  assert.match(out, /会话状态通道/);
+  assert.equal(out.ok, false);
+  assert.match(out.text, /不可用/);
+  assert.match(out.text, /会话状态通道/);
   const listed = await tasksMod.taskList.execute({}, {});
-  assert.match(listed, /不可用/);
+  assert.equal(listed.ok, false);
+  assert.match(listed.text, /不可用/);
 });
 
 await test('Task 工具：权限分类与注册（Create/Update 是写，Get/List 是读）', () => {
@@ -1680,7 +2044,7 @@ process.stdin.on('data', (c) => {
 }
 
 await test('MCP：握手→列工具→调用 全链路（真实子进程）', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'vega-mcp-'));
+  const dir = mkdtempSync(join(tmpdir(), 'tora-mcp-'));
   const serverPath = writeFakeMcpServer(dir);
   const cfg = { mcpServers: { fake: { command: process.execPath, args: [serverPath] } } };
   try {
@@ -1709,7 +2073,8 @@ await test('MCP：服务器不存在时给占位工具 + 如实报错，不假�
     assert.equal(tools.length, 1);
     assert.equal(tools[0].name, 'mcp__broken__unavailable');
     const out = await tools[0].execute({}, {});
-    assert.match(String(out), /不可用/);
+    assert.equal(out.ok, false);
+    assert.match(out.text, /不可用/);
     const status = await mcpMod.mcpStatus(cfg);
     assert.equal(status[0].status, 'error');
     assert.ok(status[0].error, '要带失败原因');
@@ -1789,6 +2154,18 @@ await test('Subagent：递归拦截与必填校验', async () => {
 
 await test('Subagent：主运行不注册 Subagent（防递归），子运行同样没有', () => {
   assert.ok(builtin.builtinTools.every((t) => t.name !== 'Subagent'), 'Subagent 不在 builtinTools（由 agent.js 按深度挂载）');
+});
+
+// ---------- Team worker 目录隔离 ----------
+const teamMod = await import(CORE + 'tools/team.js');
+
+await test('Team：可写 worker 默认 worktree，只有显式 shared 才允许共享写入目录', () => {
+  assert.deepEqual(teamMod.resolveWorkerIsolation('explore', 'auto'), { ok: true, isolation: 'shared' });
+  assert.deepEqual(teamMod.resolveWorkerIsolation('accept_edits', 'auto'), { ok: true, isolation: 'worktree' });
+  assert.deepEqual(teamMod.resolveWorkerIsolation('bypass', 'auto'), { ok: true, isolation: 'worktree' });
+  assert.deepEqual(teamMod.resolveWorkerIsolation('accept_edits', 'shared'), { ok: true, isolation: 'shared' });
+  assert.deepEqual(teamMod.resolveWorkerIsolation('explore', 'worktree'), { ok: true, isolation: 'worktree' });
+  assert.equal(teamMod.resolveWorkerIsolation('accept_edits', 'unsafe').ok, false);
 });
 
 // ---------- 深度思考（reasoning） ----------
@@ -2015,7 +2392,7 @@ await test('asapi API：用不存在的 agent_id 建会话 → 404，不产出�
 });
 
 // ---------- Memory（存储 / 注入 / 路由 / 提炼） ----------
-// memory.js 是独立入口（自带 COCODE_HOME 重定向 + fetch mock + process.exit），
+// memory.js 是独立入口（自带 TORA_HOME 重定向 + fetch mock + process.exit），
 // 用子进程聚合：隔离它对全局状态的改动，exit code 直接判定全绿与否。
 {
   console.log('--- Memory（子进程聚合：存储/注入/路由/提炼）---');
@@ -2042,7 +2419,7 @@ await test('createTerminal/write/subscribe：回显、replay、exit 收口、幂
     tick();
   });
 
-  assert.ok(T.writeTerminal(info.id, 'echo hi-mod-$((6*7))\n'), 'write 应成功');
+  assert.ok(T.writeTerminal(info.id, 'echo hi-mod-$((6*7))\r'), 'xterm Enter 的 CR 应被转换为 shell 换行');
   assert.ok(await waitFor(() => events.some((e) => e.type === 'data' && e.data.includes('hi-mod-42')), 8000),
     '订阅者应收到回显');
   assert.ok(T.replayTerminal(info.id).history.includes('hi-mod-42'), 'replay 应包含历史输出');
@@ -2066,10 +2443,40 @@ await test('createTerminal/write/subscribe：回显、replay、exit 收口、幂
   unsub();
 });
 
+await test('终端未选工作区时从主目录启动，Ctrl+C 中断命令后保留 shell', async () => {
+  const { homedir } = await import('node:os');
+  const { existsSync } = await import('node:fs');
+  const shell = existsSync('/bin/zsh') ? '/bin/zsh' : existsSync('/bin/bash') ? '/bin/bash' : null;
+  if (!shell || process.platform === 'win32') return;
+  const T = await import(CORE + 'asapi/terminal.js');
+  const info = T.createTerminal({ shell });
+  const events = [];
+  const unsub = T.subscribeTerminal(info.id, (event) => events.push(event));
+  const waitFor = async (needle, ms = 4000) => {
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline) {
+      if (events.some((event) => event.type === 'data' && event.data.includes(needle))) return true;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    return false;
+  };
+  try {
+    assert.equal(info.cwd, homedir());
+    assert.ok(T.writeTerminal(info.id, 'echo INTERRUPT_READY; sleep 10\n'));
+    assert.ok(await waitFor('INTERRUPT_READY'), '前台命令应已开始');
+    assert.ok(T.interruptTerminal(info.id), 'Ctrl+C 应发送到整个终端进程组');
+    assert.ok(T.writeTerminal(info.id, 'echo AFTER_INTERRUPT\n'));
+    assert.ok(await waitFor('AFTER_INTERRUPT'), '中断后同一个 shell 应继续接受命令');
+  } finally {
+    unsub();
+    T.killTerminal(info.id);
+  }
+});
+
 console.log('\n--- Git 深度集成（分支/工作树/暂存/提交/日志）---');
 
-await test('cocode-git：分支增删切 + 工作树增删 + 暂存/提交/日志 全链路', async () => {
-  const G = await import(CORE + 'tools/cocode-git.js');
+await test('tora-git：分支增删切 + 工作树增删 + 暂存/提交/日志 全链路', async () => {
+  const G = await import(CORE + 'tools/tora-git.js');
   const { execFileSync } = await import('node:child_process');
   const { mkdtempSync, writeFileSync, rmSync, readdirSync } = await import('node:fs');
   const { join } = await import('node:path');
@@ -2078,7 +2485,7 @@ await test('cocode-git：分支增删切 + 工作树增删 + 暂存/提交/日�
   try { execFileSync('git', ['--version'], { stdio: 'ignore' }); }
   catch { console.log('  ⏭ 跳过：系统 git 不可用'); return; }
 
-  const repo = mkdtempSync(join(tmpdir(), 'cocode-git-'));
+  const repo = mkdtempSync(join(tmpdir(), 'tora-git-'));
   const git = (...a) => execFileSync('git', a, { cwd: repo, stdio: 'ignore' });
   git('init', '-q', '-b', 'main');
   git('config', 'user.email', 't@t');
@@ -2105,7 +2512,7 @@ await test('cocode-git：分支增删切 + 工作树增删 + 暂存/提交/日�
   assert.ok(br.branches.find((b) => b.name === 'feat')?.current, 'feat 应是当前');
 
   // 4) 工作树：在 repo 旁边建一个 wt，检出新分支 dev
-  const wtPath = join(repo, '..', 'cocode-git-wt-dev');
+  const wtPath = join(repo, '..', 'tora-git-wt-dev');
   rmSync(wtPath, { recursive: true, force: true });
   const wt = await G.createWorktree(repo, wtPath, 'dev');
   assert.ok(wt.ok, 'createWorktree 应成功: ' + (wt.error || ''));
@@ -2135,8 +2542,10 @@ await test('cocode-git：分支增删切 + 工作树增删 + 暂存/提交/日�
   assert.ok(lg.ok);
   assert.ok(lg.commits.some((c) => c.subject === 'add g'), '日志应有 add g 提交');
 
-  // 7) 删除分支（切回 main 后删 feat）
-  await G.switchBranch(repo, 'main');
+  // 7) 安全删除分支：未合并提交应被保护，合并后才允许删除。
+  assert.ok((await G.switchBranch(repo, 'main')).ok, 'switchBranch main');
+  assert.equal((await G.deleteBranch(repo, 'feat')).ok, false, '未合并的 feat 不应被删除');
+  git('merge', '--ff-only', 'feat');
   assert.ok((await G.deleteBranch(repo, 'feat')).ok, 'deleteBranch feat');
 
   rmSync(repo, { recursive: true, force: true });
@@ -2151,7 +2560,7 @@ await test('检查点时间线：snapshot 链 parent 正确；restore 后再快�
   const { join } = await import('node:path');
   const { tmpdir } = await import('node:os');
   const sid = 'test-timeline-' + Date.now();
-  const d = mkdtempSync(join(tmpdir(), 'cocode-cp-'));
+  const d = mkdtempSync(join(tmpdir(), 'tora-cp-'));
 
   // 1) 连续两次快照：节点 2 的 parent 应是节点 1
   writeFileSync(join(d, 'a.txt'), '1');
@@ -2189,8 +2598,8 @@ await test('automations：create/list/update/delete + notify 队列消费式读�
   // 清场（用空数组覆盖，不删文件以免影响其它测试环境）
   const fs = await import('node:fs');
   const { join } = await import('node:path');
-  const { VEGA_DIR } = await import(CORE + 'config.js');
-  const path = join(VEGA_DIR, 'automations.json');
+  const { TORA_DIR } = await import(CORE + 'config.js');
+  const path = join(TORA_DIR, 'automations.json');
   const backup = fs.existsSync(path) ? fs.readFileSync(path, 'utf8') : null;
   try {
     if (fs.existsSync(path)) fs.unlinkSync(path);
@@ -2201,6 +2610,11 @@ await test('automations：create/list/update/delete + notify 队列消费式读�
     assert.equal(r.event, 'Stop');
     const list = A.listAutomations();
     assert.ok(list.some((x) => x.id === r.id), 'list 应包含新规则');
+
+    // 非法规则不得落盘；否则下一次 Agent 触发时才报错，定位成本会很高。
+    const invalid = A.createAutomation({ name: 'bad', event: 'Stop', actions: [{ type: 'shell', command: 'echo bad' }] });
+    assert.equal(invalid.ok, false);
+    assert.equal(A.listAutomations().length, 1, '非法规则不应写入存储');
 
     // 2) update（enabled 关掉）
     const u = A.updateAutomation(r.id, { enabled: false });
@@ -2213,12 +2627,83 @@ await test('automations：create/list/update/delete + notify 队列消费式读�
     assert.equal(n.length, 2, '应收到 2 条通知');
     assert.equal(A.drainNotifications('sess-1').length, 0, 'drain 后队列清空');
 
-    // 4) delete
+    // 4) 命令自动化使用脱敏环境，非零退出码必须如实失败并通知，而非静默吞掉。
+    process.env.TORA_AUTOMATION_SECRET = 'do-not-leak';
+    const commandRule = A.createAutomation({
+      name: 'safe-command', event: 'Stop',
+      actions: [{ type: 'command', command: 'test -z "$TORA_AUTOMATION_SECRET"' }]
+    });
+    const safeRuns = await A.runAutomations('Stop', {}, { cwd: tmp, sessionId: 'sess-safe' });
+    assert.ok(safeRuns.some((x) => x.rule_id === commandRule.id && x.ok), '密钥环境变量必须不传给自动化子进程');
+    const failRule = A.createAutomation({ name: 'failed-command', event: 'Stop', actions: [{ type: 'command', command: 'exit 7' }] });
+    const failedRuns = await A.runAutomations('Stop', {}, { cwd: tmp, sessionId: 'sess-fail' });
+    assert.ok(failedRuns.some((x) => x.rule_id === failRule.id && x.ok === false && x.code === 7), '非零退出码不能伪装成功');
+    assert.match(A.drainNotifications('sess-fail')[0]?.message || '', /failed-command.*命令失败/);
+    delete process.env.TORA_AUTOMATION_SECRET;
+
+    // 5) delete
     A.deleteAutomation(r.id);
+    A.deleteAutomation(commandRule.id);
+    A.deleteAutomation(failRule.id);
     assert.equal(A.listAutomations().length, 0, 'delete 后列表为空');
   } finally {
     if (backup !== null) fs.writeFileSync(path, backup);
     else if (fs.existsSync(path)) fs.unlinkSync(path);
+  }
+});
+
+console.log('\n--- 定时任务（cron + 时区 + 去重触发）---');
+
+await test('schedules：cron 语义、时区换算与同一分钟恰好触发一次', async () => {
+  const S = await import(CORE + 'asapi/schedules.js');
+  const fs = await import('node:fs');
+  const { join } = await import('node:path');
+  const { TORA_DIR } = await import(CORE + 'config.js');
+  const schedulesPath = join(TORA_DIR, 'schedules.json');
+  const runsPath = join(TORA_DIR, 'schedule-runs.json');
+  const backups = new Map([
+    [schedulesPath, fs.existsSync(schedulesPath) ? fs.readFileSync(schedulesPath, 'utf8') : null],
+    [runsPath, fs.existsSync(runsPath) ? fs.readFileSync(runsPath, 'utf8') : null],
+  ]);
+  try {
+    // cron 的「日期 + 星期」均受限时取或，符合标准 cron；非法表达式绝不能入库。
+    S.validateCron('*/15 8-18 * * 1-5');
+    assert.throws(() => S.validateCron('61 * * * *'), /超出范围/);
+    assert.equal(S.cronMatches('0 9 1 * 1', { minute: 0, hour: 9, day: 8, month: 1, dow: 1 }), true);
+    assert.equal(S.cronMatches('0 9 1 * 1', { minute: 0, hour: 9, day: 8, month: 1, dow: 2 }), false);
+
+    // 2026-01-01 00:00 UTC = 上海 08:00；非法时区要稳定回退 UTC。
+    const now = new Date('2026-01-01T00:00:00.000Z');
+    assert.deepEqual(
+      S.tzParts(now, 'Asia/Shanghai'),
+      { year: 2026, month: 1, day: 1, hour: 8, minute: 0, dow: 4 },
+    );
+    assert.equal(S.tzParts(now, 'not/a-timezone').hour, 0);
+
+    for (const path of backups.keys()) if (fs.existsSync(path)) fs.unlinkSync(path);
+    const schedule = S.createSchedule({
+      name: '调度测试', agent_id: 'agent-test', timezone: 'UTC',
+      cron_expression: '* * * * *', chat_model_config: { model: 'mock' },
+    });
+    let fired = 0;
+    S.setScheduleFireHandler(async (record) => {
+      fired++;
+      assert.equal(record.id, schedule.id);
+      return 'session-scheduled';
+    });
+    const first = await S.evaluateSchedules(now);
+    const second = await S.evaluateSchedules(now);
+    assert.equal(first.length, 1, '匹配分钟应触发一次');
+    assert.equal(second.length, 0, '同一分钟重评估不得重复触发');
+    assert.equal(fired, 1);
+    assert.equal(S.listRuns(schedule.id)[0]?.session_id, 'session-scheduled');
+    assert.throws(() => S.updateSchedule(schedule.id, { cron_expression: 'bad cron' }), /5 段/);
+  } finally {
+    S.setScheduleFireHandler(null);
+    for (const [path, content] of backups) {
+      if (content !== null) fs.writeFileSync(path, content);
+      else if (fs.existsSync(path)) fs.unlinkSync(path);
+    }
   }
 });
 
@@ -2228,8 +2713,8 @@ await test('mcp-workshop：add/list/update/remove + 模板列表', async () => {
   const W = await import(CORE + 'tools/mcp-workshop.js');
   const fs = await import('node:fs');
   const { join } = await import('node:path');
-  const { VEGA_DIR } = await import(CORE + 'config.js');
-  const path = join(VEGA_DIR, 'config.json');
+  const { TORA_DIR } = await import(CORE + 'config.js');
+  const path = join(TORA_DIR, 'config.json');
   const backup = fs.existsSync(path) ? fs.readFileSync(path, 'utf8') : null;
   try {
     // 备份后清空 mcpServers
@@ -2261,6 +2746,28 @@ await test('mcp-workshop：add/list/update/remove + 模板列表', async () => {
     if (backup !== null) fs.writeFileSync(path, backup);
     else if (fs.existsSync(path)) fs.unlinkSync(path);
   }
+});
+
+await test('Agent 不再生成运行记录或交付报告目录', () => {
+  assert.equal(existsSync(join(TORA_DIR, 'traces')), false);
+  assert.equal(existsSync(join(TORA_DIR, 'deliveries')), false);
+});
+
+await test('累计 Token 里程碑：跨档排队、确认持久化且不重复提醒', async () => {
+  const U = await import(CORE + 'asapi/usage-store.js');
+  U.usageStoreMerge('2026-09-28', { tokens: 99_500 });
+  assert.deepEqual(U.usageMilestoneStatus().pending, [], '已有用量只设基线');
+  U.recordUsage({ tokens: 500 });
+  assert.deepEqual(U.usageMilestoneStatus().pending, [100_000]);
+  assert.equal(U.acknowledgeUsageMilestone(100_000), true);
+  assert.deepEqual(U.usageMilestoneStatus().pending, []);
+  U.recordUsage({ tokens: 9_999_900_000 });
+  assert.deepEqual(U.usageMilestoneStatus().pending, U.TOKEN_MILESTONES.slice(1));
+  U.recordUsage({ tokens: 1 });
+  assert.deepEqual(U.usageMilestoneStatus().pending, U.TOKEN_MILESTONES.slice(1), '同一档不可重复排队');
+  assert.equal(U.acknowledgeUsageMilestone(123), null);
+  const saved = JSON.parse(readFileSync(join(TORA_DIR, 'usage', 'daily.json'), 'utf8'));
+  assert.ok(saved.__tokenMilestones.acknowledged.includes(100_000));
 });
 
 rmSync(tmp, { recursive: true, force: true });

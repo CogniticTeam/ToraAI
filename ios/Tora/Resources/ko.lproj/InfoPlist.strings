@@ -1,0 +1,4 @@
+/* Static app localization; edit via the localization manifest and translation data. */
+"NSCameraUsageDescription" = "사진을 촬영하여 선택한 모델에 채팅 첨부 파일로 보내는 데 사용됩니다.";
+"NSMicrophoneUsageDescription" = "길게 눌러 말하면 녹음이 DeepSeek로 바로 전송되어 변환됩니다. 손을 떼면 전송되고, 위로 밀면 취소됩니다.";
+"NSPhotoLibraryAddUsageDescription" = "선택한 이미지를 사진 보관함에 저장하는 데 사용됩니다。";

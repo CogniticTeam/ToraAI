@@ -1,18 +1,22 @@
-// ASAPI 存储：agents / credentials / sessions（~/.vega/asapi/）
+// ASAPI 存储：agents / credentials / sessions（~/.tora/asapi/）
 // sessions 双轨存储：internal（OpenAI 格式，供 runAgent/压缩治理）+ display（agentscope Msg[]，供前端）
-import { readFileSync, writeFileSync, readdirSync, unlinkSync, mkdirSync, existsSync, statSync, renameSync } from 'node:fs';
+import { readFileSync, writeFileSync, readdirSync, unlinkSync, mkdirSync, existsSync, statSync, renameSync, copyFileSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { loadConfig, saveConfig, VEGA_DIR } from '../config.js';
+import { gzipSync, gunzipSync } from 'node:zlib';
+import { loadConfig, saveConfig, TORA_DIR } from '../config.js';
+import { projectSessionEvents, readSessionEvents, sessionEventPath } from './session-events.js';
+import { LEGACY_AGENT_NAME, PREVIOUS_AGENT_NAME } from '../legacy-migration.js';
 // 规则里的工具名必须归一化到 PascalCase，否则 decidePermission 查表时
 // 对不上（用户从 UI 存 "bash"，agent 里问的是 "Bash"）。builtin.js 不反向
 // 依赖 asapi，不存在循环引用。
 import { canonicalToolName } from '../tools/builtin.js';
 
-export const ASAPI_DIR = join(VEGA_DIR, 'asapi');
+export const ASAPI_DIR = join(TORA_DIR, 'asapi');
 const AGENTS_PATH = join(ASAPI_DIR, 'agents.json');
 const CREDS_PATH = join(ASAPI_DIR, 'credentials.json');
 const SESSIONS_DIR = join(ASAPI_DIR, 'sessions');
+const FORK_SNAPSHOTS_DIR = join(ASAPI_DIR, 'fork-snapshots');
 const RECENTS_PATH = join(ASAPI_DIR, 'workspace-recents.json');
 const SKILLS_PATH = join(ASAPI_DIR, 'skills.json');
 
@@ -57,38 +61,68 @@ function writeJson(path, data) {
 }
 
 // ---------- Agents ----------
+function defaultAgent() {
+  return {
+    id: uid(), created_at: now(), updated_at: now(), user_id: 'local',
+    editable: false, builtin: 'covey', role_version: 2,
+    data: {
+      name: 'Covey', avatar: null, personality: '', chat_model_config: null, system_prompt: '',
+      context_config: { trigger_ratio: 0.8, reserve_ratio: 0.2, tool_result_limit: 6000 },
+      react_config: { max_iters: 40, stop_on_reject: true },
+      review_config: { enabled: false, max_rounds: 1, min_tool_calls: 1, only_after_mutation: true },
+      invite_config: { invitable: false, invite_description: null },
+    },
+  };
+}
+
 export function listAgents() {
   let agents = readJson(AGENTS_PATH, null);
-  if (!agents) {
-    // 首次使用自动创建默认 Agent
-    const id = uid();
-    agents = [{
-      id,
-      created_at: now(),
-      updated_at: now(),
-      user_id: 'local',
-      editable: true,
-      data: {
-        name: 'Corey',
-        system_prompt: '', // 空 = 使用 vega 内置紧凑系统提示词
-        context_config: { trigger_ratio: 0.8, reserve_ratio: 0.2, tool_result_limit: 6000 },
-        react_config: { max_iters: 40, stop_on_reject: true },
-        invite_config: { invitable: false, invite_description: null }
-      }
-    }];
-    writeJson(AGENTS_PATH, agents);
-  } else {
-    // 迁移：历史默认 Agent（名为 Vega 旧代号 / 或 CoCode 旧默认）→ 统一改名 Corey
-    let migrated = false;
-    for (const a of agents) {
-      if (a.user_id === 'local' && (a.data?.name === 'Vega' || a.data?.name === 'CoCode') && !a.data.system_prompt) {
-        a.data.name = 'Corey';
-        a.updated_at = now();
-        migrated = true;
-      }
-    }
-    if (migrated) writeJson(AGENTS_PATH, agents);
+  let migrated = false;
+  if (!agents?.length) {
+    agents = [defaultAgent()];
+    migrated = true;
   }
+  if (!agents.some(agent => agent.builtin === 'covey')) {
+    const first = agents[0];
+    // 旧版无来源标记，仅迁移未定制的预置角色，避免锁定同名自建角色。
+    if (first.user_id === 'local' && ['Corey', 'Covey', LEGACY_AGENT_NAME, PREVIOUS_AGENT_NAME, 'Tora'].includes(first.data?.name)
+      && !first.data.system_prompt && !first.data.personality && !first.data.avatar) {
+      first.builtin = 'covey';
+      first.data.name = 'Covey';
+      first.editable = false;
+      first.updated_at = now();
+    } else agents.unshift(defaultAgent());
+    migrated = true;
+  }
+  for (const agent of agents) {
+    if (agent.builtin === 'covey' && (agent.editable !== false || agent.data.name !== 'Covey')) {
+      agent.editable = false;
+      agent.data.name = 'Covey';
+      migrated = true;
+    }
+    if (typeof agent.data.name !== 'string' || !agent.data.name.trim()) {
+      agent.data.name = 'Agent';
+      migrated = true;
+    }
+    if (agent.data.system_prompt !== undefined && typeof agent.data.system_prompt !== 'string') {
+      agent.data.system_prompt = '';
+      migrated = true;
+    }
+    if (agent.role_version !== 2) {
+      agent.role_version = 2;
+      migrated = true;
+    }
+    if (!agent.data.review_config) {
+      agent.data.review_config = { enabled: false, max_rounds: 1, min_tool_calls: 1, only_after_mutation: true };
+      migrated = true;
+    }
+  }
+  const builtinIndex = agents.findIndex(agent => agent.builtin === 'covey');
+  if (builtinIndex > 0) {
+    agents.unshift(...agents.splice(builtinIndex, 1));
+    migrated = true;
+  }
+  if (migrated) writeJson(AGENTS_PATH, agents);
   return agents;
 }
 
@@ -99,12 +133,16 @@ export function getAgent(id) {
 export function createAgent(data) {
   const agents = listAgents();
   const agent = {
-    id: uid(), created_at: now(), updated_at: now(), user_id: 'local', editable: true,
+    id: uid(), created_at: now(), updated_at: now(), user_id: 'local', editable: true, role_version: 2,
     data: {
       name: data.name || 'Agent',
+      avatar: data.avatar || null,
+      personality: data.personality || '',
+      chat_model_config: data.chat_model_config ? structuredClone(data.chat_model_config) : null,
       system_prompt: data.system_prompt || '',
       context_config: { trigger_ratio: 0.8, reserve_ratio: 0.2, tool_result_limit: 6000, ...(data.context_config || {}) },
       react_config: { max_iters: 40, stop_on_reject: true, ...(data.react_config || {}) },
+      review_config: { enabled: false, max_rounds: 1, min_tool_calls: 1, only_after_mutation: true, ...(data.review_config || {}) },
       invite_config: { invitable: false, invite_description: null, ...(data.invite_config || {}) }
     }
   };
@@ -117,9 +155,12 @@ export function updateAgent(id, patch) {
   const agents = listAgents();
   const i = agents.findIndex((a) => a.id === id);
   if (i < 0) return null;
+  if (!agents[i].editable) throw Object.assign(new Error('角色为只读'), { status: 403 });
   const data = { ...agents[i].data };
-  for (const k of ['name', 'system_prompt']) if (patch[k] !== undefined) data[k] = patch[k];
-  for (const k of ['context_config', 'react_config', 'invite_config']) {
+  for (const k of ['name', 'system_prompt', 'avatar', 'personality', 'chat_model_config']) {
+    if (patch[k] !== undefined) data[k] = structuredClone(patch[k]);
+  }
+  for (const k of ['context_config', 'react_config', 'review_config', 'invite_config']) {
     if (patch[k] !== undefined) data[k] = { ...data[k], ...patch[k] };
   }
   agents[i] = { ...agents[i], data, updated_at: now() };
@@ -128,7 +169,9 @@ export function updateAgent(id, patch) {
 }
 
 export function deleteAgent(id) {
-  const agents = listAgents().filter((a) => a.id !== id);
+  const current = listAgents();
+  if (current.some(agent => agent.id === id && !agent.editable)) throw Object.assign(new Error('角色为只读'), { status: 403 });
+  const agents = current.filter((a) => a.id !== id);
   writeJson(AGENTS_PATH, agents);
   // 该 agent 的会话一并删除
   for (const s of listSessionRecords().filter((s) => s.agent_id === id)) deleteSession(s.id);
@@ -371,16 +414,38 @@ function sessionPath(id) {
   return join(SESSIONS_DIR, `${id}.json`);
 }
 
+function forkSnapshotPath(sessionId, replyId) {
+  sessionPath(sessionId); // 与会话文件共用 ID 校验
+  if (!/^[\w-]+$/.test(replyId)) throw new Error('非法回复 ID');
+  return join(FORK_SNAPSHOTS_DIR, sessionId, `${replyId}.json.gz`);
+}
+
+/** 完成一轮后保存真实模型上下文与任务状态；压缩历史不再破坏旧轮次的分支边界。 */
+export function saveForkSnapshot(session, replyId) {
+  const target = forkSnapshotPath(session.id, replyId);
+  mkdirSync(join(FORK_SNAPSHOTS_DIR, session.id), { recursive: true, mode: 0o700 });
+  const temp = `${target}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temp, gzipSync(JSON.stringify({ internal: session.internal, state: session.state, config: session.config })), { mode: 0o600 });
+    renameSync(temp, target);
+  } catch (error) { rmSync(temp, { force: true }); throw error; }
+}
+
+function loadForkSnapshot(sessionId, replyId) {
+  try { return JSON.parse(gunzipSync(readFileSync(forkSnapshotPath(sessionId, replyId))).toString('utf8')); }
+  catch { return null; }
+}
+
 export function defaultModelConfig(cfg) {
   return {
     type: 'openai_compatible',
-    credential_id: '', // 空 = 直接用 ~/.vega/config.json（CLI 同源配置）
+    credential_id: '', // 空 = 直接用 ~/.tora/config.json（CLI 同源配置）
     model: cfg.model,
     parameters: {}
   };
 }
 
-export function createSessionRecord({ agent_id, chat_model_config, fallback_chat_model_config, vegaCfg, workspace_id, cwd, origin, team_id }) {
+export function createSessionRecord({ agent_id, chat_model_config, fallback_chat_model_config, toraCfg, workspace_id, cwd, origin, team_id }) {
   mkdirSync(SESSIONS_DIR, { recursive: true });
   const id = uid();
   const t = now();
@@ -392,7 +457,7 @@ export function createSessionRecord({ agent_id, chat_model_config, fallback_chat
     config: {
       name: '',
       naming: { auto: true },
-      chat_model_config: chat_model_config || defaultModelConfig(vegaCfg),
+      chat_model_config: structuredClone(chat_model_config || getAgent(agent_id)?.data.chat_model_config || defaultModelConfig(toraCfg)),
       fallback_chat_model_config: fallback_chat_model_config || null,
       tts_model_config: null,
       knowledge_config: null,
@@ -404,7 +469,7 @@ export function createSessionRecord({ agent_id, chat_model_config, fallback_chat
     // 于是干脆默认放行。现在确认卡片链路已经打通，default 才是合理默认值
     // —— 用户在模式选择器里随时可以放宽到 accept_edits / bypass。
     state: { permission_mode: 'default' },
-    // vega 内部：OpenAI 格式消息（供 runAgent），display 为 agentscope Msg[]
+    // tora 内部：OpenAI 格式消息（供 runAgent），display 为 agentscope Msg[]
     internal: [],
     display: []
   };
@@ -416,7 +481,7 @@ export function listSessionRecords() {
   if (!existsSync(SESSIONS_DIR)) return [];
   return readdirSync(SESSIONS_DIR)
     .filter((f) => f.endsWith('.json'))
-    .map((f) => { try { return JSON.parse(readFileSync(join(SESSIONS_DIR, f), 'utf8')); } catch { return null; } })
+    .map((f) => loadSessionRecord(f.slice(0, -'.json'.length)))
     .filter(Boolean)
     .sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
 }
@@ -424,10 +489,35 @@ export function listSessionRecords() {
 export function loadSessionRecord(id) {
   const p = sessionPath(id);
   if (!existsSync(p)) return null;
-  try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return null; }
+  let record;
+  try {
+    record = JSON.parse(readFileSync(p, 'utf8'));
+  } catch { return null; }
+  try {
+    const { events, nextOffset } = readSessionEvents(id, record.__journal_offset || 0);
+    projectSessionEvents(record, events);
+    record.__journal_offset = nextOffset;
+    return record;
+  } catch (error) {
+    console.warn(`[store] 会话 ${id} 事件日志读取失败，使用 JSON 快照: ${error?.message || error}`);
+    return record;
+  }
 }
 
 export function saveSessionRecord(record) {
+  try {
+    const { events, nextOffset } = readSessionEvents(record.id, record.__journal_offset || 0);
+    projectSessionEvents(record, events);
+    record.__journal_offset = nextOffset;
+  } catch (error) {
+    // Keep the damaged log for manual recovery, then let the intact JSON
+    // snapshot become the new baseline instead of making the session unwritable.
+    const path = sessionEventPath(record.id);
+    const backup = `${path}.corrupt-${Date.now()}`;
+    if (existsSync(path)) renameSync(path, backup);
+    record.__journal_offset = 0;
+    console.warn(`[store] 会话 ${record.id} 事件日志损坏，已隔离为 ${basename(backup)}: ${error?.message || error}`);
+  }
   record.updated_at = now();
   writeJson(sessionPath(record.id), record);
   return record;
@@ -436,12 +526,15 @@ export function saveSessionRecord(record) {
 export function deleteSession(id) {
   const p = sessionPath(id);
   if (existsSync(p)) unlinkSync(p);
+  const journal = sessionEventPath(id);
+  if (existsSync(journal)) unlinkSync(journal);
+  rmSync(join(FORK_SNAPSHOTS_DIR, id), { recursive: true, force: true });
   return true;
 }
 
 // ---------- 会话检索 / 分支 / 导出 ----------
 //
-// 会话原本是 ~/.vega/asapi/sessions/*.json 平铺文件：没有索引、不能搜索、
+// 会话原本是 ~/.tora/asapi/sessions/*.json 平铺文件：没有索引、不能搜索、
 // 不能从某一轮 fork 重来。这里补上最小可用的三件事（零依赖，直接扫目录；
 // 单个用户几十~几百个会话的量级下，扫描比维护索引更省事也更不容易不一致）。
 
@@ -495,37 +588,47 @@ export function forkSession(id, { upto, name } = {}) {
   if (!src) return null;
   const display = Array.isArray(src.display) ? src.display : [];
   const internal = Array.isArray(src.internal) ? src.internal : [];
-  const keep = Number.isFinite(upto) ? Math.max(0, Math.min(upto, display.length)) : display.length;
+  const keep = Number.isFinite(upto) ? Math.max(0, Math.min(Math.floor(upto), display.length)) : display.length;
 
-  // internal 与 display 不是一一对应（隐式上下文、压缩都会错位），所以按
-  // "保留最后 N 条 assistant 回复之后的边界"来截断内部历史：从 display 里
-  // 找出被保留的最后一条 assistant 的文本，在 internal 里定位到它就截断。
-  let internalEnd = internal.length;
+  let snapshot = null;
   if (keep < display.length) {
-    const lastKept = [...display.slice(0, keep)].reverse().find((m) => m.role === 'assistant');
-    const marker = lastKept ? displayTextOf({ display: [lastKept] }).trim().slice(0, 60) : '';
-    if (marker) {
-      for (let i = internal.length - 1; i >= 0; i--) {
-        if (String(internal[i].content ?? '').includes(marker)) { internalEnd = i + 1; break; }
-      }
-    } else {
-      internalEnd = 0;
+    if (keep > 0 && display[keep - 1]?.role !== 'assistant') {
+      return { error: '只能从已完成的助手回复处分支，请选中该轮回复。' };
+    }
+    snapshot = keep === 0 ? { internal: [], state: { permission_mode: 'default' } }
+      : loadForkSnapshot(id, display[keep - 1].id);
+    if (!snapshot || !Array.isArray(snapshot.internal)) {
+      return { error: '该历史轮次没有精确上下文快照，无法安全地从此处创建分支。' };
     }
   }
 
+  const sourceConfig = snapshot?.config ?? src.config;
   const record = createSessionRecord({
     agent_id: src.agent_id,
-    chat_model_config: src.config?.chat_model_config || null,
-    fallback_chat_model_config: src.config?.fallback_chat_model_config || null,
-    vegaCfg: loadConfig(),
-    cwd: src.config?.cwd || null,
+    chat_model_config: sourceConfig?.chat_model_config || null,
+    fallback_chat_model_config: sourceConfig?.fallback_chat_model_config || null,
+    toraCfg: loadConfig(),
+    cwd: sourceConfig?.cwd || null,
   });
   record.config.name = name || `${src.config?.name || '会话'}（分支）`;
   record.config.naming = { auto: false };
-  record.state = { ...(src.state || {}) };
+  record.state = { ...(snapshot?.state ?? src.state ?? {}) };
   record.display = display.slice(0, keep).map((m) => JSON.parse(JSON.stringify(m)));
-  record.internal = internal.slice(0, internalEnd).map((m) => JSON.parse(JSON.stringify(m)));
-  saveSessionRecord(record);
+  record.internal = (snapshot?.internal ?? internal).map((m) => JSON.parse(JSON.stringify(m)));
+  try {
+    saveSessionRecord(record);
+    for (const message of record.display) {
+      if (message.role !== 'assistant' || !message.id) continue;
+      const source = forkSnapshotPath(id, message.id);
+      if (!existsSync(source)) continue;
+      const target = forkSnapshotPath(record.id, message.id);
+      mkdirSync(join(FORK_SNAPSHOTS_DIR, record.id), { recursive: true, mode: 0o700 });
+      copyFileSync(source, target);
+    }
+  } catch (error) {
+    deleteSession(record.id);
+    return { error: `复制分支快照失败：${error?.message || String(error)}` };
+  }
   return { id: record.id, name: record.config.name, messages: record.display.length };
 }
 
@@ -564,7 +667,7 @@ export function exportSession(id, format = 'md') {
 }
 
 // ---------- 权限规则（允许清单）----------
-// ConfirmCard 的 suggested_rules 结构 → 落盘到 ~/.vega/config.json 的
+// ConfirmCard 的 suggested_rules 结构 → 落盘到 ~/.tora/config.json 的
 // permissionRules，由 agent.js 的 decidePermission 查表。这样"这条命令以后
 // 都别问我"才是真的持久有效，而不是只在当前这一轮的内存里。
 
@@ -624,6 +727,7 @@ export function clearPermissionRules() {
       if (f.endsWith('.json')) { try { unlinkSync(join(SESSIONS_DIR, f)); } catch { /* 忽略单个失败 */ } }
     }
   }
+  rmSync(FORK_SNAPSHOTS_DIR, { recursive: true, force: true });
   const credentials = listCredentials().length;
   if (existsSync(CREDS_PATH)) { try { unlinkSync(CREDS_PATH); } catch { /* 忽略 */ } }
   const agents = listAgents().length;

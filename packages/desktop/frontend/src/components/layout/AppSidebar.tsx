@@ -1,22 +1,26 @@
-import { motion } from 'framer-motion';
 import {
 	BookText,
 	BotMessageSquare,
 	CalendarClock,
-	Coins,
-	Crown,
+	Cat,
 	Globe,
 	ChevronUp,
 	Languages,
+	LogOut,
+	Mail,
+	Music2,
 	Settings,
+	Vote,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
+import { toast } from 'sonner';
 
-import { agentApi, sessionApi } from '@/api';
-import { SettingsDialog } from '@/components/dialog/SettingsDialog';
-import { SubscriptionDialog } from '@/components/dialog/SubscriptionDialog';
+import { useAccountPresence } from '@/components/auth/AccountPresence';
+import { ApplicationModeSwitcher } from '@/components/layout/ApplicationModeSwitcher';
+import { NavHighlight } from '@/components/layout/NavHighlight';
 import { SessionListSection } from '@/components/layout/SessionListSection';
+import { FIRST_RUN_CLOSE_SETTINGS_EVENT, FIRST_RUN_SETTINGS_CLOSED_EVENT } from '@/components/onboarding/constants';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import {
 	DropdownMenu,
@@ -36,43 +40,101 @@ import {
 	SidebarMenuButton,
 	SidebarMenuItem,
 } from '@/components/ui/sidebar';
-import { useCreditsBalance } from '@/hooks/useCreditsBalance';
-import i18n from '@/i18n';
+import { useMacFullscreen } from '@/hooks/useMacFullscreen';
+import { disableCatgirlLanguagePack } from '@/i18n';
 import { useTranslation } from '@/i18n/useI18n';
-import { OPEN_SETTINGS_EVENT, OPEN_SUBSCRIPTION_EVENT, type SettingsSection } from '@/lib/openSettings';
+import { catgirlCopy, useCatgirlSettings } from '@/lib/catgirl';
+import { normalizeSettingsSection, OPEN_SETTINGS_EVENT, type SettingsSection } from '@/lib/openSettings';
+import { signOutAccount } from '@/utils/authLogout';
 import { getEmail, getToken, getUsername } from '@/utils/authStore';
 import { cloudFetch } from '@/utils/modelSync';
+const MessagesDialog = lazy(async () => ({ default: (await import('@/components/dialog/MessagesDialog')).MessagesDialog }));
+const LanguageDialog = lazy(async () => ({ default: (await import('@/components/dialog/LanguageDialog')).LanguageDialog }));
+const SessionImportDialog = lazy(async () => ({ default: (await import('@/components/dialog/SessionImportDialog')).SessionImportDialog }));
 
-// 共享 layoutId 让两个互斥激活项的指示条在切换时连续滑动（spring 物理感）
-const NAV_INDICATOR_LAYOUT_ID = 'cocode-sidebar-nav-indicator';
-
-function NavIndicator({ visible }: { visible: boolean }) {
-	if (!visible) return null;
-	return (
-		<motion.span
-			layoutId={NAV_INDICATOR_LAYOUT_ID}
-			className="pointer-events-none absolute inset-y-1.5 left-0 w-[3px] rounded-[1px] bg-primary"
-			transition={{ type: 'spring', stiffness: 380, damping: 30, mass: 0.6 }}
-		/>
-	);
+interface ToraWindowBridge {
+	platform?: string;
+	hasNativeTitlebar?: boolean;
+	isMaximized(): boolean;
+	isFullScreen?(): boolean;
+	onMaximizeChange(cb: (expanded: boolean) => void): (() => void) | void;
+	onOpenMessagesFromNotification?: (cb: () => void) => () => void;
 }
+
+function getWindowBridge(): ToraWindowBridge | undefined {
+	return (window as unknown as { toraWindow?: ToraWindowBridge }).toraWindow;
+}
+
+// 设置是用户触发的模态层；首屏任务页不预载它，缩短已登录用户的可交互时间。
+const SettingsDialog = lazy(async () => ({
+	default: (await import('@/components/dialog/SettingsDialog')).SettingsDialog,
+}));
 
 export function AppSidebar() {
 	const navigate = useNavigate();
 	const location = useLocation();
-	const { t } = useTranslation();
+	const newTaskActive = /^\/(?:chat|tochat)(?:\/[\w-]+)?\/?$/.test(location.pathname);
+	const { t, i18n } = useTranslation();
+	const { installed: catgirlInstalled } = useCatgirlSettings();
+	const [catgirlBusy, setCatgirlBusy] = useState(false);
+	const catgirlLabels = catgirlCopy(i18n.language);
+	const disableCatgirl = async () => {
+		if (catgirlBusy) return;
+		setCatgirlBusy(true);
+		try { await disableCatgirlLanguagePack(); }
+		catch { toast.error(catgirlLabels.disableError); }
+		finally { setCatgirlBusy(false); }
+	};
+	const accountMenuRef = useRef<HTMLButtonElement | null>(null);
 	const [settingsOpen, setSettingsOpen] = useState(false);
+	const [messagesOpen, setMessagesOpen] = useState(false);
+	const [languageOpen, setLanguageOpen] = useState(false);
+	const [importOpen, setImportOpen] = useState(false);
+	useEffect(() => getWindowBridge()?.onOpenMessagesFromNotification?.(() => setMessagesOpen(true)), []);
+	const { unread } = useAccountPresence();
 	const [settingsTab, setSettingsTab] = useState<SettingsSection>('general');
-	const [subscriptionOpen, setSubscriptionOpen] = useState(false);
-	const [accountName, setAccountName] = useState(() => getUsername() || getEmail()?.split('@')[0] || 'CoCode');
+	const handleSettingsOpenChange = useCallback((open: boolean) => {
+		setSettingsOpen(open);
+		if (!open) window.dispatchEvent(new Event(FIRST_RUN_SETTINGS_CLOSED_EVENT));
+	}, []);
+	useEffect(() => {
+		const close = () => handleSettingsOpenChange(false);
+		window.addEventListener(FIRST_RUN_CLOSE_SETTINGS_EVENT, close);
+		return () => window.removeEventListener(FIRST_RUN_CLOSE_SETTINGS_EVENT, close);
+	}, [handleSettingsOpenChange]);
+	const [accountName, setAccountName] = useState(() => getUsername() || getEmail()?.split('@')[0] || 'Tora');
 	const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
-	// 侧边栏积分余额：拉取 + 登录态/积分变动事件 + 轮询（见 useCreditsBalance）
-	const { signedIn, credits } = useCreditsBalance();
+	const [pollsEnabled, setPollsEnabled] = useState(() => localStorage.getItem('tora_polls_enabled') !== '0');
+	const [pollEntryVisible, setPollEntryVisible] = useState(() => localStorage.getItem('tora_poll_entry_visible') !== '0');
+	useEffect(() => {
+		let alive = true;
+		const refresh = async () => {
+			try {
+				const response = await cloudFetch('/polls/config');
+				if (!response.ok) return;
+				const body = await response.json() as { enabled?: boolean; entryVisible?: boolean };
+				if (!alive) return;
+				if (typeof body.enabled === 'boolean') {
+					setPollsEnabled(body.enabled);
+					localStorage.setItem('tora_polls_enabled', body.enabled ? '1' : '0');
+				}
+				if (typeof body.entryVisible === 'boolean') {
+					setPollEntryVisible(body.entryVisible);
+					localStorage.setItem('tora_poll_entry_visible', body.entryVisible ? '1' : '0');
+				}
+			} catch { /* 离线沿用最近一次设置 */ }
+		};
+		void refresh();
+		const timer = window.setInterval(() => void refresh(), 30000);
+		window.addEventListener('tora-auth-changed', refresh);
+		window.addEventListener('focus', refresh);
+		return () => { alive = false; window.clearInterval(timer); window.removeEventListener('tora-auth-changed', refresh); window.removeEventListener('focus', refresh); };
+	}, []);
 
 	// 全局事件桥：任意页面 openSettings('model') → 此处打开设置窗口并定位板块
 	useEffect(() => {
 		const handler = (e: Event) => {
-			setSettingsTab((e as CustomEvent<SettingsSection>).detail ?? 'general');
+			setSettingsTab(normalizeSettingsSection((e as CustomEvent<unknown>).detail));
 			setSettingsOpen(true);
 		};
 		window.addEventListener(OPEN_SETTINGS_EVENT, handler);
@@ -82,7 +144,7 @@ export function AppSidebar() {
 	useEffect(() => {
 		let alive = true;
 		const loadAccount = async () => {
-			const fallbackName = getUsername() || getEmail()?.split('@')[0] || 'CoCode';
+			const fallbackName = getUsername() || getEmail()?.split('@')[0] || 'Tora';
 			setAccountName(fallbackName);
 			const token = getToken();
 			if (!token) {
@@ -106,71 +168,41 @@ export function AppSidebar() {
 		};
 		const syncAccount = () => void loadAccount();
 		void loadAccount();
-		window.addEventListener('cocode-auth-changed', syncAccount);
+		window.addEventListener('tora-auth-changed', syncAccount);
 		return () => {
 			alive = false;
-			window.removeEventListener('cocode-auth-changed', syncAccount);
+			window.removeEventListener('tora-auth-changed', syncAccount);
 		};
 	}, []);
 
-	// 全局事件桥：账户页「查看套餐 / 去兑换积分」→ 打开订阅窗口
-	useEffect(() => {
-		const handler = () => setSubscriptionOpen(true);
-		window.addEventListener(OPEN_SUBSCRIPTION_EVENT, handler);
-		return () => window.removeEventListener(OPEN_SUBSCRIPTION_EVENT, handler);
-	}, []);
-
-	// 「新任务」自动建会话：
-	// - 已在某会话里 → 仅回到 /chat（空态，由用户从列表挑选或再点新任务）；
-	// - 不在任何会话里（空态页/其它页面）→ 直接创建新会话并跳进去，
-	//   免去"点了新任务还得手动点进会话"的一步。
-	// agent 未定（URL 无 agentId）时用记住的 agent，再退回第一个 agent。
-	const handleNewTask = useCallback(async () => {
-		const inSession = /^\/chat\/[\w-]+\/[\w-]+/.test(location.pathname);
-		if (inSession) {
-			navigate('/chat');
+	// 新任务只进入草稿页，首次发送再建会话。裸 /chat 用于恢复上次会话，
+	// 所以从其它页面新建时明确携带意图，避免恢复逻辑把用户送回旧会话。
+	const handleNewTask = useCallback(() => {
+		if (location.pathname.startsWith('/tochat')) {
+			const agentId = location.pathname.split('/')[2];
+			const task = new URLSearchParams(location.search).get('task') === 'work' ? 'work' : 'chat';
+			navigate(`${agentId ? `/tochat/${agentId}` : '/tochat'}?task=${task}`);
 			return;
 		}
-		const remembered =
-			localStorage.getItem('chat_last_agent') ??
-			(location.pathname.match(/^\/chat\/([\w-]+)/)?.[1] ?? null);
-		try {
-			const agents = await agentApi.list();
-			const agentId =
-				(remembered && agents.agents.some((a) => a.id === remembered) ? remembered : null) ??
-				agents.agents[0]?.id;
-			if (!agentId) {
-				navigate('/chat');
-				return;
-			}
-			const res = await sessionApi.create({ agent_id: agentId });
-			navigate(`/chat/${agentId}/${res.session_id}`);
-		} catch {
-			// 建会话失败（网络/无 agent）：退回老路径，让 ChatPage 自行恢复
-			navigate('/chat');
-		}
-	}, [location.pathname, navigate]);
+		const agentId = location.pathname.match(/^\/chat\/([\w-]+)/)?.[1];
+		navigate(agentId ? `/chat/${agentId}` : '/chat?new=1');
+	}, [location.pathname, location.search, navigate]);
 
-	// 无边框窗口：最大化/全屏时 macOS 红绿灯自动隐藏，CoCode 靠左；普通窗口让位红绿灯。
-	// Electron 由 preload 桥（window.cocodeWindow）提供状态；浏览器环境无红绿灯，直接靠左。
-	interface CocodeWindowBridge {
-		isMaximized(): boolean;
-		onMaximizeChange(cb: (maximized: boolean) => void): void;
-	}
-	const getWindowBridge = (): CocodeWindowBridge | undefined =>
-		(window as unknown as { cocodeWindow?: CocodeWindowBridge }).cocodeWindow;
-	const [lightedPinned, setLightedPinned] = useState(!!getWindowBridge());
+	// Logo 在全屏中仍显示；只有普通 macOS 窗口需要给原生按钮让位。
+	const fullscreen = useMacFullscreen();
+	const nativeTitlebar = getWindowBridge()?.hasNativeTitlebar === true;
+
 	useEffect(() => {
-		const bridge = getWindowBridge();
-		if (!bridge) return;
-		setLightedPinned(!bridge.isMaximized());
-		bridge.onMaximizeChange((maxed: boolean) => setLightedPinned(!maxed));
-	}, []);
-
-	const handleToggleLanguage = () => {
-		const next = i18n.language.startsWith('zh') ? 'en' : 'zh';
-		i18n.changeLanguage(next);
-	};
+		const bridge = (window as unknown as { toraWindow?: { onMenuCommand?: (cb: (action: string) => void) => () => void } }).toraWindow;
+		return bridge?.onMenuCommand?.(action => {
+			if (action === 'new-task') void handleNewTask();
+			if (action === 'messages') setMessagesOpen(true);
+			if (action === 'settings' || action === 'models') { setSettingsTab(action === 'models' ? 'model' : 'general'); setSettingsOpen(true); }
+			if (action === 'browser') navigate('/browser');
+			if (action === 'automations') navigate('/schedule');
+			if (action === 'skills') navigate('/skill');
+		});
+	}, [handleNewTask, navigate]);
 
 	return (
 		// 展开态导航栏：256px (w-64，与 sidebar.tsx 的 SIDEBAR_WIDTH 一致)。
@@ -178,7 +210,7 @@ export function AppSidebar() {
 		// 最小宽度 24rem + 面板列 20rem，窄窗口下几乎没有余量，故收窄 64px 让位。
 		// 会话名本身是 truncate 的，且默认展开态下最多 6~8 个汉字就够分辨，
 		// 收窄后仍可用。collapsible="none" 保证永不折叠。
-		// 仅保留 新任务、自动化、Skill 中心 与 浏览器 四个入口（频道/凭证/知识库/MCP 已隐藏，
+		// 保留 新任务、自动化、Skill 中心、浏览器与可由管理员关闭的投票入口（频道/凭证/知识库/MCP 已隐藏，
 		// 对应路由与页面仍可用，只是不在导航展示）。
 		// 「自动化」复用已有的 /schedule 路由与页面（定时任务/自动化任务）。
 		// 「浏览器」是全屏内置浏览器入口，复用 /browser 路由页（常驻 webview，见 BrowserPanel）。
@@ -188,40 +220,34 @@ export function AppSidebar() {
 		// 内部再靠 app-no-drag 逐块"挖洞"在 Electron 里并不可靠（尤其
 		// SidebarContent 还带 overflow-auto，Chromium 不支持滚动区当拖拽区），
 		// 会表现为侧栏按钮点不动。窗口拖动有标题条 + 主内容区顶栏两处足够。
-		<Sidebar collapsible="none" className="w-72! border-r border-sidebar-border bg-sidebar">
-			<SidebarHeader>
-				{/* 无边框窗口：此条为窗口拖拽区。普通窗口 pl-20 让位悬浮红绿灯；最大化（红绿灯隐藏）或浏览器 pl-4 靠左 */}
-				<div className={`app-drag flex h-11 items-center gap-2 transition-[padding] ${lightedPinned ? 'pl-20' : 'pl-4'}`}>
+		<Sidebar collapsible="none" className="w-72! border-r-0 bg-sidebar">
+			{!nativeTitlebar && <SidebarHeader className="h-12 shrink-0 p-0">
+				<div data-testid="sidebar-brand" className={`app-drag flex h-12 items-center gap-2 pe-4 ${getWindowBridge()?.platform === 'darwin' && !fullscreen ? 'ps-24' : 'ps-4'}`}>
 					<img src="/icon.png" alt="" width={20} height={20} draggable={false} className="size-5 shrink-0 rounded-[5px] grayscale" />
-					<span className="text-base font-semibold tracking-tight text-foreground">CoCode</span>
+					<span className="text-base font-semibold tracking-tight text-foreground">Tora</span>
 				</div>
-			</SidebarHeader>
+			</SidebarHeader>}
 			<SidebarContent>
+				<ApplicationModeSwitcher />
 				<SidebarGroup>
 					<SidebarGroupContent>
 						<SidebarMenu>
-							<SidebarMenuItem key={'chat'}>
-								<NavIndicator
-									visible={
-										location.pathname === '/chat' ||
-										location.pathname.startsWith('/chat/')
-									}
-								/>
+							<SidebarMenuItem key={'chat'} className="nav-highlight-host">
+								<NavHighlight active={newTaskActive} />
 								<SidebarMenuButton
-									isActive={
-										location.pathname === '/chat' ||
-										location.pathname.startsWith('/chat/')
-									}
+									isActive={newTaskActive}
+									data-testid="new-conversation"
 									onClick={() => void handleNewTask()}
 								>
 									<BotMessageSquare />
-									<span>{t('common.new-task')}</span>
+									<span>{t(location.pathname.startsWith('/tochat') ? 'chat.newConversation' : 'common.new-task')}</span>
 								</SidebarMenuButton>
 							</SidebarMenuItem>
 							{/* 自动化：复用已有的 /schedule 路由（定时任务），置于 新任务 与 技能中心 之间 */}
-							<SidebarMenuItem key={'automation'}>
-								<NavIndicator visible={location.pathname.startsWith('/schedule')} />
+							<SidebarMenuItem key={'automation'} className="nav-highlight-host">
+								<NavHighlight active={location.pathname.startsWith('/schedule')} />
 								<SidebarMenuButton
+									id="tour-automation-nav"
 									isActive={location.pathname.startsWith('/schedule')}
 									onClick={() => navigate('/schedule')}
 								>
@@ -229,9 +255,10 @@ export function AppSidebar() {
 									<span>{t('common.automation')}</span>
 								</SidebarMenuButton>
 							</SidebarMenuItem>
-							<SidebarMenuItem>
-								<NavIndicator visible={location.pathname.startsWith('/skill')} />
+							<SidebarMenuItem className="nav-highlight-host">
+								<NavHighlight active={location.pathname.startsWith('/skill')} />
 								<SidebarMenuButton
+									id="tour-skills-nav"
 									isActive={location.pathname.startsWith('/skill')}
 									onClick={() => navigate('/skill')}
 								>
@@ -240,26 +267,40 @@ export function AppSidebar() {
 								</SidebarMenuButton>
 							</SidebarMenuItem>
 							{/* 浏览器：全屏内置浏览器，置于 技能中心 之下 */}
-							<SidebarMenuItem key={'browser'}>
-								<NavIndicator visible={location.pathname.startsWith('/browser')} />
+							<SidebarMenuItem key={'browser'} className="nav-highlight-host">
+								<NavHighlight active={location.pathname.startsWith('/browser')} />
 								<SidebarMenuButton
+									id="tour-browser-nav"
 									isActive={location.pathname.startsWith('/browser')}
-									onClick={() => navigate('/browser')}
+									onClick={() => navigate('/browser',{state:{browserReturnTo:location.pathname.startsWith('/browser')?(location.state as {browserReturnTo?:string}|null)?.browserReturnTo:location.pathname+location.search}})}
 								>
 									<Globe />
 									<span>{t('common.browser')}</span>
 								</SidebarMenuButton>
 							</SidebarMenuItem>
+							<SidebarMenuItem key="music" className="nav-highlight-host">
+								<NavHighlight active={location.pathname==='/music'} />
+								<SidebarMenuButton data-testid="music-navigation" isActive={location.pathname==='/music'} onClick={()=>navigate('/music')}>
+									<Music2 /><span>{t('common.music')}</span>
+								</SidebarMenuButton>
+							</SidebarMenuItem>
+							{pollsEnabled && pollEntryVisible && <SidebarMenuItem key={'polls'} className="nav-highlight-host">
+								<NavHighlight active={location.pathname.startsWith('/polls')} />
+								<SidebarMenuButton isActive={location.pathname.startsWith('/polls')} onClick={() => navigate('/polls')}>
+									<Vote />
+									<span>{t('common.polls')}</span>
+								</SidebarMenuButton>
+							</SidebarMenuItem>}
 						</SidebarMenu>
 					</SidebarGroupContent>
 				</SidebarGroup>
-				{/* 历史会话：菜单项之下（CoCode 定制，自聊天页侧栏迁入） */}
+				{/* 历史会话：菜单项之下（Tora 定制，自聊天页侧栏迁入） */}
 				<SessionListSection />
 			</SidebarContent>
 			<SidebarFooter className="p-2">
 				<DropdownMenu>
 					<DropdownMenuTrigger asChild>
-						<SidebarMenuButton className="h-10 rounded-rect px-2">
+						<SidebarMenuButton ref={accountMenuRef} data-testid="account-menu-trigger" className="h-10 rounded-rect px-2">
 							<Avatar className="size-6 rounded-full">
 								<AvatarImage src={avatarUrl ?? undefined} alt={accountName} />
 								<AvatarFallback className="rounded-full bg-foreground text-[11px] text-background">
@@ -270,7 +311,11 @@ export function AppSidebar() {
 							<ChevronUp className="size-4 text-muted-foreground" />
 						</SidebarMenuButton>
 					</DropdownMenuTrigger>
-					<DropdownMenuContent side="top" align="start" className="w-52 p-1">
+					<DropdownMenuContent side="top" align="start" className="tora-account-menu w-64 p-1">
+						<DropdownMenuItem className="py-1 text-[13px]" onClick={() => setMessagesOpen(true)}>
+							<Mail /><span className="flex-1">{t('inbox.title')}</span>
+							{unread > 0 && <span className="text-xs text-muted-foreground">{unread}</span>}
+						</DropdownMenuItem>
 						<DropdownMenuItem
 							className="py-1 text-[13px]"
 							onClick={() => {
@@ -281,37 +326,39 @@ export function AppSidebar() {
 							<Settings />
 							<span>{t('common.settings')}</span>
 						</DropdownMenuItem>
-						<DropdownMenuItem className="py-1 text-[13px]" onClick={() => setSubscriptionOpen(true)}>
-							<Crown />
-							<span>{t('common.subscription')}</span>
-						</DropdownMenuItem>
-						<DropdownMenuItem className="py-1 text-[13px]" onClick={() => setSubscriptionOpen(true)}>
-							<Coins />
-							<span className="flex-1">{t('subscription.credits')}</span>
-							<span className="tabular-nums text-xs text-muted-foreground">
-								{signedIn ? (credits === null ? '--' : credits.toLocaleString()) : '--'}
-							</span>
-						</DropdownMenuItem>
-						<DropdownMenuSeparator />
-						<DropdownMenuItem className="py-1 text-[13px]" onClick={handleToggleLanguage}>
+						<DropdownMenuItem className="py-1 text-[13px]" onClick={() => setLanguageOpen(true)}>
 							<Languages />
-							<span>
-								{i18n.language.startsWith('zh')
-									? t('common.switchToEn')
-									: t('common.switchToZh')}
-							</span>
+							<span>{t('settings.general.language.title')}</span>
+						</DropdownMenuItem>
+						{catgirlInstalled && <DropdownMenuItem className="py-1 text-[13px]"
+							data-testid="disable-catgirl-language-pack" disabled={catgirlBusy}
+							onSelect={() => void disableCatgirl()}>
+							<Cat /><span className="whitespace-normal">{catgirlBusy ? catgirlLabels.disabling : catgirlLabels.disable}</span>
+						</DropdownMenuItem>}
+						<DropdownMenuSeparator />
+						<DropdownMenuItem className="py-1 text-[13px]" data-testid="account-sign-out" onSelect={() => void signOutAccount().catch(() => toast.error(t('common.error')))}>
+							<LogOut />
+							<span>{t('settings.account.logout')}</span>
 						</DropdownMenuItem>
 					</DropdownMenuContent>
 				</DropdownMenu>
 			</SidebarFooter>
 			{/* key=settingsTab：同一 tab 重开时靠 open effect 复位；不同 tab 重挂载强制切换 */}
-			<SettingsDialog
-				key={settingsTab}
-				open={settingsOpen}
-				onOpenChange={setSettingsOpen}
-				initialTab={settingsTab}
-			/>
-			<SubscriptionDialog open={subscriptionOpen} onOpenChange={setSubscriptionOpen} />
+			{messagesOpen && <Suspense fallback={null}><MessagesDialog onClose={() => setMessagesOpen(false)} /></Suspense>}
+			{languageOpen && <Suspense fallback={null}><LanguageDialog onClose={() => setLanguageOpen(false)} /></Suspense>}
+			{importOpen && <Suspense fallback={null}><SessionImportDialog onClose={() => setImportOpen(false)} /></Suspense>}
+			{settingsOpen && (
+				<Suspense fallback={null}>
+					<SettingsDialog
+						key={settingsTab}
+						open={settingsOpen}
+						onOpenChange={handleSettingsOpenChange}
+						initialTab={settingsTab}
+						returnFocusRef={accountMenuRef}
+						onImportSessions={() => { handleSettingsOpenChange(false); setImportOpen(true); }}
+					/>
+				</Suspense>
+			)}
 		</Sidebar>
 	);
 }
