@@ -67,12 +67,11 @@ function timeGreetingKey(hour: number) {
 	return 'chat.greetingNight';
 }
 
-function Greeting({ text, mark = false }: { text: string; mark?: boolean }) {
+function Greeting({ text }: { text: string }) {
 	return <h1
 		data-chat-greeting
 		className="relative mx-auto max-w-full font-serif text-[clamp(1.75rem,2.5vw,2.375rem)] font-normal leading-[1.2] tracking-[-0.01em] text-balance text-foreground [overflow-wrap:anywhere] motion-safe:animate-fade-up"
 	>
-		{mark && <span aria-hidden className="covey-greeting-mark" />}
 		<span>{text}</span>
 	</h1>;
 }
@@ -466,7 +465,7 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 				// 空态标题保持纯文字。Electron 对文字背景裁剪的兼容渲染曾将
 				// 渐变标题错误绘制成整块白色矩形，因此不再依赖 background-clip。
 				<div className="relative flex w-full max-w-[46rem] flex-col items-center gap-3 px-4 text-center">
-					<Greeting key={greeting} text={greeting} mark={!greetingOverride && !projectName} />
+					<Greeting key={greeting} text={greeting} />
 				</div>
 			) : (
 				<MessageScrollerProvider autoScroll={false} defaultScrollPosition={'end'}>
@@ -561,7 +560,7 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 			    loading 只影响上方消息区（spinner 有 SPINNER_DELAY_MS 延迟，
 			    短窗几乎无感），输入区始终可用。 */}
 			{/* In a conversation the composer and the messages share the width chosen in settings; the new-chat page keeps it centered. */}
-			<div className={cn('relative mx-auto w-[calc(100%-var(--chat-gutter)*2)] pb-4', isEmpty ? 'max-w-[46rem]' : 'max-w-(--chat-max)')}>
+			<div className={cn('relative mx-auto w-[calc(100%-var(--chat-gutter)*2)] pb-1.5', isEmpty ? 'max-w-[46rem]' : 'max-w-(--chat-max)')}>
 					<FlipCard
 						visible={toConfirmedToolCalls.length > 0 || footerSlot !== null}
 						className="absolute bottom-full left-0 right-0 z-50 mx-auto mb-2 max-w-[46rem]"

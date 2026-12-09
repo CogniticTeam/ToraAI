@@ -1,12 +1,13 @@
 import {motion} from 'framer-motion';
-import {ArrowLeft,Eye,EyeOff,Languages,LoaderCircle,QrCode} from 'lucide-react';
+import {ArrowLeft,Camera,Eye,EyeOff,Languages,LoaderCircle,QrCode} from 'lucide-react';
 import {lazy,Suspense,useEffect,useRef,useState} from 'react';
 
-import {Turnstile,type TurnstileHandle} from './Turnstile';
 import {DesktopProviderButtons,DesktopQRLogin,type QRProvider} from './DesktopQRLogin';
+import {Turnstile,type TurnstileHandle} from './Turnstile';
 import {useMotionSettings} from '@/hooks/useMotionSettings';
 import {useTranslation} from '@/i18n/useI18n';
 import {AuthFlowError,authRequest,type AuthProfile} from '@/lib/authFlow';
+import {fileToAvatar} from '@/lib/avatarImage';
 import {getToken,type AuthCommitOperation} from '@/utils/authStore';
 import './login-surface.css';
 
@@ -31,12 +32,17 @@ export function AuthFlow({onAuthenticated}:{onAuthenticated:(profile:AuthProfile
  const[qrProvider,setQRProvider]=useState<QRProvider>();
  const[loginMethod,setLoginMethod]=useState<'password'|'code'>('password');
  const[account,setAccount]=useState(''),[password,setPassword]=useState(''),[code,setCode]=useState(''),[resetToken,setResetToken]=useState('');
- const[username,setUsername]=useState('');
+ const[username,setUsername]=useState(''),[avatar,setAvatar]=useState('');
+ const avatarInput=useRef<HTMLInputElement>(null);
  const[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null),[notice,setNotice]=useState<string|null>(null),[languageOpen,setLanguageOpen]=useState(false);
  const[proof,setProof]=useState(''),[cooldown,setCooldown]=useState(0);
  const cleanUsername=username.trim();
  const usernameValid=/^[\p{L}\p{N}_-]{2,32}$/u.test(cleanUsername);
- const canVerifyCode=code.length===6&&(intent!=='signup'||usernameValid);
+ const canVerifyCode=code.length===6&&(intent!=='signup'||(usernameValid&&!!avatar));
+ const pickAvatar=async(file:File|undefined)=>{
+  if(!file)return;
+  try{setAvatar(await fileToAvatar(file));setError(null);}catch{setError(copy('errors.invalid_avatar'));}
+ };
  const turnstile=useRef<TurnstileHandle>(null),pending=useRef<AbortController|null>(null);
  useEffect(()=>()=>{pending.current?.abort();pending.current=null;},[]);
  useEffect(()=>{if(cooldown<=0)return;const timer=window.setInterval(()=>setCooldown(value=>Math.max(0,value-1)),1000);return()=>window.clearInterval(timer);},[cooldown]);
@@ -46,7 +52,7 @@ export function AuthFlow({onAuthenticated}:{onAuthenticated:(profile:AuthProfile
   if(pending.current)return;const controller=new AbortController();pending.current=controller;setBusy(true);setError(null);
   try{await run(controller.signal);}catch(cause){if(!controller.signal.aborted)fail(cause);}finally{if(pending.current===controller){pending.current=null;setBusy(false);}}
  };
- const cancel=()=>{pending.current?.abort();pending.current=null;setBusy(false);setPassword('');setUsername('');setCode('');setResetToken('');move('entry');};
+ const cancel=()=>{pending.current?.abort();pending.current=null;setBusy(false);setPassword('');setUsername('');setAvatar('');setCode('');setResetToken('');move('entry');};
  const finish=async(profile:AuthProfile,signal:AbortSignal,initialToken:string|null)=>{
   if(signal.aborted||getToken()!==initialToken)throw new DOMException('Canceled','AbortError');
   if(typeof profile.token!=='string'||!profile.token||typeof profile.email!=='string')throw new AuthFlowError('request_failed');
@@ -80,9 +86,10 @@ export function AuthFlow({onAuthenticated}:{onAuthenticated:(profile:AuthProfile
   const initialToken=getToken();
   if(intent==='reset'){const result=await authRequest<{resetToken:string}>('/auth/reset-verify',{email:account.trim(),code},{signal});setResetToken(result.resetToken);setPassword('');move('resetPassword');return;}
   if(intent==='signup'&&!usernameValid)throw new AuthFlowError('invalid_username');
+  if(intent==='signup'&&!avatar)throw new AuthFlowError('avatar_required');
   const result=await authRequest<AuthProfile>(
    intent==='signup'?'/auth/signup':'/auth/email-login',
-   {email:account.trim(),code,...(intent==='signup'?{password,username:cleanUsername}:{})},
+   {email:account.trim(),code,...(intent==='signup'?{password,username:cleanUsername,avatar}:{})},
    {signal},
   );
   await finish(result,signal,initialToken);
@@ -107,6 +114,18 @@ export function AuthFlow({onAuthenticated}:{onAuthenticated:(profile:AuthProfile
      inputMode="numeric" autoComplete="one-time-code" maxLength={6}
      onKeyDown={event=>{if(event.key==='Enter'&&canVerifyCode&&!event.nativeEvent.isComposing)void verifyCode();}}/>
     {intent==='signup'&&<>
+     <div className="tora-auth-avatar">
+      <button type="button" className="tora-auth-avatar-pick" data-testid="signup-avatar" aria-label={copy(avatar?'avatarChange':'avatarChoose')} onClick={()=>avatarInput.current?.click()}>
+       {avatar?<img src={avatar} alt="" width={56} height={56}/>:<Camera aria-hidden="true"/>}
+      </button>
+      <div className="tora-auth-avatar-text">
+       <span>{copy('avatar')}</span>
+       <button type="button" className="tora-auth-link" onClick={()=>avatarInput.current?.click()}>{copy(avatar?'avatarChange':'avatarChoose')}</button>
+      </div>
+      <input ref={avatarInput} type="file" accept="image/png,image/jpeg,image/webp" hidden
+       onChange={event=>{const file=event.currentTarget.files?.[0];event.currentTarget.value='';void pickAvatar(file);}}/>
+     </div>
+     {!avatar&&<p className="tora-auth-password-rule">{copy('avatarRequired')}</p>}
      <AuthField label={copy('username')} value={username} onChange={setUsername} autoComplete="username"
       autoCapitalize="off" autoCorrect="off" aria-describedby="registration-username-rule"
       onKeyDown={event=>{if(event.key==='Enter'&&canVerifyCode&&!event.nativeEvent.isComposing)void verifyCode();}}/>

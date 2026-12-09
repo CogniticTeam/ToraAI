@@ -2431,7 +2431,9 @@
       "passkey_canceled": "已取消通行密钥验证。",
       "passkey_limit": "最多可添加 10 个通行密钥。",
       "passkey_not_found": "该通行密钥已不存在。",
-      "session_expired": "会话已过期，请重新登录。"
+      "session_expired": "会话已过期，请重新登录。",
+      "invalid_avatar": "头像格式不支持或图片过大，请换一张图片。",
+      "avatar_required": "注册需要上传一张头像。"
     },
     "browser": {
       "loading": "正在准备验证…",
@@ -2443,6 +2445,10 @@
       "failed": "通行密钥验证失败，请返回 Covey 重新开始。",
       "canceled": "已取消验证。你可以重试，或返回 Covey。",
       "unsupported": "此浏览器不支持通行密钥，请使用支持通行密钥的系统浏览器。"
-    }
+    },
+    "avatar": "头像",
+    "avatarChoose": "选择头像",
+    "avatarChange": "更换头像",
+    "avatarRequired": "注册需要上传一张头像。"
   }
 }

@@ -129,12 +129,14 @@ html[data-app-background='custom'] .app-stage {
 	background: color-mix(in oklab, var(--background) 92%, transparent) !important;
 }
 
-/* Sidebar rows: 32px, 14px text, gray hover and selection */
+/* Sidebar rows: Claude's compact list, 32px rows 2px apart, 14px text */
+[data-sidebar="menu"] { row-gap: 2px; }
 [data-sidebar="menu-button"] {
 	min-height: 2rem;
 	border-radius: 8px;
 	font-size: 14px;
 }
+[data-sidebar="menu"] [data-sidebar="menu-button"] { height: 2rem; padding-block: 0; }
 .nav-highlight-host > [data-sidebar="menu-button"]:hover { background: var(--row-hover); }
 [data-sidebar="menu-button"] > svg { width: 18px; height: 18px; stroke-width: 1.75; }
 [data-sidebar="group-label"] {
@@ -207,18 +209,18 @@ html[data-app-background='custom'] .app-stage {
 .composer-shell[data-composer-variant="capsule"][data-has-attachments="true"],
 .composer-shell[data-composer-variant="capsule"][data-notice-layout="stacked"] { border-radius: 20px; padding: 8px 8px 6px; }
 
-/* Send: clay square-ish button, quiet when empty */
+/* Send: a transparent icon button like the mic; gray wash on hover */
 .composer-shell .btn-brand,
 .dark .composer-shell .btn-brand {
 	width: 32px !important;
 	height: 32px !important;
 	border: 0;
 	border-radius: 11px !important;
-	background: var(--clay);
-	color: #fff;
+	background: transparent;
+	color: var(--foreground);
 	box-shadow: none;
 }
-.composer-shell .btn-brand:hover:not(:disabled) { background: #c6613f; filter: none; }
+.composer-shell .btn-brand:hover:not(:disabled) { background: var(--accent); filter: none; }
 /* Compact line: attach and mic match the 32px send button. */
 .composer-shell[data-composer-variant="capsule"] .composer-leading-controls > button,
 .composer-shell[data-composer-variant="capsule"] .composer-trailing-controls > button:not(.btn-brand) { width: 32px; height: 32px; }
@@ -254,15 +256,6 @@ html[data-app-background='custom'] .app-stage {
 	justify-content: center;
 	gap: 0.32em;
 	font-weight: 400;
-}
-.covey-greeting-mark {
-	display: inline-block;
-	width: 0.92em;
-	height: 0.92em;
-	flex: none;
-	background: var(--clay);
-	-webkit-mask: url("/tora-mark-transparent.png") center / contain no-repeat;
-	mask: url("/tora-mark-transparent.png") center / contain no-repeat;
 }
 
 [data-streamdown="link"] {

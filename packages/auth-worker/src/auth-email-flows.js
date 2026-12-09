@@ -37,6 +37,9 @@ export async function sendAccountDeletionCode(request,env,user){
 async function signUpWithEmail(env,email,body,password,helpers,ctx){
  const db=env.DB,username=registrationUsername(body.username);
  if(!username)return invalidUsername();
+ // Desktop sends a 128px JPEG picked at sign-up; checked like POST /auth/avatar.
+ const avatar=body.avatar==null||body.avatar===''?null:String(body.avatar);
+ if(avatar&&(!/^data:image\/(png|jpeg|webp);base64,/.test(avatar)||avatar.length>300_000))return authError('invalid_avatar','头像格式不支持或图片过大',422);
  const emailExists=()=>db.prepare('SELECT id FROM users WHERE email=?').bind(email).first();
  const nameExists=()=>db.prepare('SELECT id FROM users WHERE username=?').bind(username).first();
  if(await emailExists())return emailRegistered();
@@ -50,8 +53,8 @@ async function signUpWithEmail(env,email,body,password,helpers,ctx){
  let result;
  try{
   [result]=await db.batch([
-   db.prepare(`INSERT INTO users(email,salt,hash,created_at,username) SELECT ?,?,?,?,? FROM auth_email_codes WHERE ${match}`)
-    .bind(email,salt,hash,createdAt,username,...proofFields),
+   db.prepare(`INSERT INTO users(email,salt,hash,created_at,username,avatar) SELECT ?,?,?,?,?,? FROM auth_email_codes WHERE ${match}`)
+    .bind(email,salt,hash,createdAt,username,avatar,...proofFields),
    db.prepare(`DELETE FROM auth_email_codes WHERE ${match} AND changes()=1`).bind(...proofFields),
   ]);
  }catch(error){
@@ -62,7 +65,7 @@ async function signUpWithEmail(env,email,body,password,helpers,ctx){
  if(!result.meta.changes)return invalidCode();
  const token=await helpers.createSession(db,result.meta.last_row_id);
  ctx?.waitUntil(helpers.sendWelcomeEmail(env,email).catch(()=>{}));
- return authJSON(publicUser({email,username,created_at:createdAt},token));
+ return authJSON(publicUser({email,username,created_at:createdAt,avatar},token));
 }
 
 export async function handleAuthEmail(request,env,path,helpers,ctx){

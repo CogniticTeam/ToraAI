@@ -3,6 +3,7 @@
  * AccountManager retains avatar, password, email, sponsors and appeal controls.
  */
 import { authBaseURL as authApi } from '@/lib/toraService';
+
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { AtSign, Camera, ChevronRight, Eye, EyeOff, KeyRound, Loader2, LogOut } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -15,6 +16,7 @@ import {EnforcementPanel} from '@/components/auth/EnforcementPanel';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useTranslation } from '@/i18n/useI18n';
+import { fileToAvatar } from '@/lib/avatarImage';
 import { signOutAccount } from '@/utils/authLogout';
 import {
 	getToken, getEmail, getUsername,
@@ -39,30 +41,6 @@ async function authFetch(path: string, init?: RequestInit) {
 		await delEmail();
 	}
 	return res;
-}
-
-/** 图片文件 → 居中裁剪 128px JPEG dataURL（上限内的 worker 才收）。暂未接线（头像上传预留），导出以免 TS6133。 */
-export async function fileToAvatar(file: File): Promise<string> {
-	const url = URL.createObjectURL(file);
-	try {
-		const img = new Image();
-		await new Promise<void>((resolve, reject) => {
-			img.onload = () => resolve();
-			img.onerror = () => reject(new Error('图片无法读取'));
-			img.src = url;
-		});
-		const side = Math.min(img.naturalWidth, img.naturalHeight);
-		const canvas = document.createElement('canvas');
-		canvas.width = canvas.height = 128;
-		canvas.getContext('2d')!.drawImage(
-			img,
-			(img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side,
-			0, 0, 128, 128,
-		);
-		return canvas.toDataURL('image/jpeg', 0.85);
-	} finally {
-		URL.revokeObjectURL(url);
-	}
 }
 
 /** worker 返回的中文 detail → 当前语言文案（未知消息原样显示）。

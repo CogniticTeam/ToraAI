@@ -2431,7 +2431,9 @@
       "passkey_canceled": "Passkey verification was canceled.",
       "passkey_limit": "You can add up to 10 passkeys.",
       "passkey_not_found": "This passkey no longer exists.",
-      "session_expired": "Your session expired. Log in again."
+      "session_expired": "Your session expired. Log in again.",
+      "invalid_avatar": "That image can’t be used. Choose a smaller PNG, JPEG or WebP image.",
+      "avatar_required": "A profile photo is required to sign up."
     },
     "browser": {
       "loading": "Preparing verification…",
@@ -2443,6 +2445,10 @@
       "failed": "Passkey verification failed. Return to Covey and try again.",
       "canceled": "Verification canceled. Retry or return to Covey.",
       "unsupported": "This browser does not support passkeys. Use a compatible system browser."
-    }
+    },
+    "avatar": "Profile photo",
+    "avatarChoose": "Choose photo",
+    "avatarChange": "Change photo",
+    "avatarRequired": "A profile photo is required to sign up."
   }
 }
