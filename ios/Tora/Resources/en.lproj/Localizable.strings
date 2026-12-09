@@ -1122,3 +1122,9 @@
 "节日 Pro 权益将于 1 月 1 日 0:00（纽约时间）结束，订阅后可继续使用 Pro。" = "Holiday Pro ends January 1, 12:00 AM New York time. Subscribe to keep using Pro.";
 "您的账户已被暂停" = "Your account has been suspended";
 "我们对您的账户进行了检测，结果表明您可能违反了《AI 模型使用准则》。因此，我们已撤销您对 Covey 的访问权限。\n\n如果您需对我们的决定提出申诉，请将您的申诉邮件发送至 %1$@，我们将对您的账户信息进行重新审核。\n\n（注意，这是您唯一的一次申诉机会，若您后续再次违反我们的使用准则，我们的团队将不再对您的账户进行恢复）" = "We reviewed your account and found that you may have violated the AI Model Usage Policy. As a result, we have revoked your access to Covey.\n\nIf you'd like to appeal this decision, email your appeal to %1$@ and we'll review your account again.\n\n(Note: this is your only chance to appeal. If you violate our usage policy again later, our team won't restore your account.)";
+"头像" = "Profile photo";
+"选择头像" = "Choose photo";
+"更换头像" = "Change photo";
+"注册需要上传一张头像。" = "A profile photo is required to sign up.";
+"点按头像可更换。" = "Tap the photo to change it.";
+"头像格式不支持或图片过大，请换一张图片。" = "That image can’t be used. Choose a smaller PNG, JPEG or WebP image.";

@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 import UIKit
 
@@ -24,6 +25,9 @@ struct AuthenticationView: View {
     @State private var showHelp = false
     @State private var account = ""
     @State private var username = ""
+    @State private var signupAvatar: String?
+    @State private var avatarItem: PhotosPickerItem?
+    @State private var avatarLoading = false
     @State private var password = ""
     @State private var code = ""
     @State private var formCodeSent = false
@@ -100,6 +104,7 @@ struct AuthenticationView: View {
     private var passwordValid: Bool { (8...128).contains(password.count) }
     private var codeValid: Bool { code.utf8.count == 6 && code.utf8.allSatisfy { (48...57).contains($0) } }
     private var usernameValid: Bool { AuthInputPolicy.username(username) != nil }
+    private var avatarValid: Bool { signupAvatar != nil }
     private var passwordFocus: Field { passwordVisible ? .visiblePassword : .password }
     private var currentLoginCode: LoginCodeDelivery? {
         guard let loginCodeDelivery, loginCodeDelivery.context == formContext else { return nil }
@@ -116,9 +121,9 @@ struct AuthenticationView: View {
         if method == .password { return !cleanAccount.isEmpty && !password.isEmpty && password.count <= 128 }
         if method == .code { return emailValid && codeValid }
         if method == .federatedSignup {
-            return registration != nil && usernameValid && (!needsFederatedEmail || (emailValid && codeSent && codeValid))
+            return registration != nil && usernameValid && avatarValid && (!needsFederatedEmail || (emailValid && codeSent && codeValid))
         }
-        return emailValid && codeSent && codeValid && passwordValid && (method != .signup || usernameValid)
+        return emailValid && codeSent && codeValid && passwordValid && (method != .signup || (usernameValid && avatarValid))
     }
     private var canCloseAuthentication: Bool {
         model.isAuthenticated && !model.isSigningOut && model.sheet == .login
@@ -676,11 +681,11 @@ struct AuthenticationView: View {
                     .padding(.bottom, 16)
 
                 VStack(spacing: 12) {
-                    if method == .federatedSignup { usernameField }
+                    if method == .federatedSignup { avatarField; usernameField }
                     if method != .federatedSignup || offersFederatedEmail {
                         accountField
                     }
-                    if method == .signup { usernameField }
+                    if method == .signup { avatarField; usernameField }
                     if needsPassword { passwordField }
                     if needsCode { codeField }
                 }
@@ -774,6 +779,56 @@ struct AuthenticationView: View {
                     else if needsCode { focusedField = .code }
                 }
         }
+    }
+
+    /// Sign-up profile photo: required, sent as a 128 px JPEG with the registration.
+    private var avatarField: some View {
+        HStack(spacing: 14) {
+            PhotosPicker(selection: $avatarItem, matching: .images) {
+                ZStack {
+                    Circle().strokeBorder(ToraColor.stone.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: signupAvatar == nil ? [4, 3] : []))
+                    if let image = avatarPreview {
+                        Image(uiImage: image).resizable().scaledToFill().clipShape(Circle())
+                    } else if avatarLoading {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "camera").foregroundStyle(ToraColor.stone)
+                    }
+                }
+                .frame(width: 56, height: 56)
+                .contentShape(Circle())
+            }
+            .accessibilityLabel(L10n.text(signupAvatar == nil ? "选择头像" : "更换头像"))
+            .accessibilityIdentifier("registration-avatar")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.text("头像")).font(.subheadline.weight(.medium))
+                Text(L10n.text(signupAvatar == nil ? "注册需要上传一张头像。" : "点按头像可更换。"))
+                    .font(.footnote)
+                    .foregroundStyle(ToraColor.stone)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 4)
+        .onChange(of: avatarItem) { _, item in
+            guard let item else { return }
+            avatarLoading = true
+            Task {
+                let data = try? await item.loadTransferable(type: Data.self)
+                let encoded = data.flatMap(AvatarEncoder.dataURL(from:))
+                await MainActor.run {
+                    avatarLoading = false
+                    if let encoded { signupAvatar = encoded; notice = nil }
+                    else { notice = L10n.text("头像格式不支持或图片过大，请换一张图片。") }
+                }
+            }
+        }
+    }
+
+    private var avatarPreview: UIImage? {
+        guard let signupAvatar, let comma = signupAvatar.firstIndex(of: ","),
+              let data = Data(base64Encoded: String(signupAvatar[signupAvatar.index(after: comma)...])) else { return nil }
+        return UIImage(data: data)
     }
 
     private var usernameField: some View {
@@ -1151,6 +1206,8 @@ struct AuthenticationView: View {
         focusedField = nil
         quickAccount = nil
         username = ""
+        signupAvatar = nil
+        avatarItem = nil
         password = ""
         code = ""
         formCodeSent = false
@@ -1173,6 +1230,7 @@ struct AuthenticationView: View {
     private func submitApproved() {
         let context = formContext
         let submittedUsername = AuthInputPolicy.username(username)
+        let submittedAvatar = signupAvatar
         let submittedPassword = password
         let submittedCode = code
         perform {
@@ -1185,13 +1243,14 @@ struct AuthenticationView: View {
             case .code:
                 session = try await service.emailLogin(email: context.account, code: submittedCode)
             case .signup:
-                guard let submittedUsername else { throw CancellationError() }
-                session = try await service.signUp(email: context.account, username: submittedUsername, code: submittedCode, password: submittedPassword)
+                guard let submittedUsername, let submittedAvatar else { throw CancellationError() }
+                session = try await service.signUp(email: context.account, username: submittedUsername, avatar: submittedAvatar,
+                                                   code: submittedCode, password: submittedPassword)
             case .federatedSignup:
-                guard let submittedUsername, let registration, registration.identity == model.identityGeneration else {
+                guard let submittedUsername, let submittedAvatar, let registration, registration.identity == model.identityGeneration else {
                     throw CancellationError()
                 }
-                session = try await service.completeRegistration(registration.proof, username: submittedUsername,
+                session = try await service.completeRegistration(registration.proof, username: submittedUsername, avatar: submittedAvatar,
                                                                   email: context.account, code: submittedCode)
             case .reset:
                 try await service.resetPassword(email: context.account, code: submittedCode, password: submittedPassword)

@@ -67,6 +67,16 @@ async function verifierFor(env, environment = env.APP_STORE_ENVIRONMENT || 'Prod
   return verifiers.get(key);
 }
 
+// Sandbox server notifications carry data.environment = "Sandbox" and need the Sandbox verifier.
+function notificationEnvironment(signed, configured) {
+  if (configured !== 'Production') return configured;
+  try {
+    const claims = JSON.parse(Buffer.from(signed.split('.')[1], 'base64url').toString('utf8'));
+    if (claims?.data?.environment === 'Sandbox') return 'Sandbox';
+  } catch {}
+  return configured;
+}
+
 function clientVerificationEnvironment(signed, configured) {
   if (configured !== 'Production') return configured;
   // The unsigned claim only selects a verifier. No account data changes until Apple signature and ownership checks pass.
@@ -259,8 +269,8 @@ export async function handleAppStoreSubscriptions(request, env, user, { createVe
       return authJSON({ appAccountToken, subscription: await readActiveSubscription(env.DB, user.id) });
     }
     if (isNotification) {
-      const verifier = await createVerifier(env);
       const signedPayload = await signedBody(request, 'signedPayload');
+      const verifier = await createVerifier(env, notificationEnvironment(signedPayload, env.APP_STORE_ENVIRONMENT || 'Production'));
       const notification = await verifier.verifyAndDecodeNotification(signedPayload);
       if (notification.data?.signedTransactionInfo) {
         const transaction = await verifier.verifyAndDecodeTransaction(notification.data.signedTransactionInfo);
@@ -289,11 +299,9 @@ export async function handleAppStoreSubscriptions(request, env, user, { createVe
     }
     const plan = validateTransaction(transaction);
     if (!plan) return authError('unknown_store_product', '这笔 Apple 交易不属于 Tora 订阅。', 422);
-    if (configured === 'Production' && environment === 'Sandbox') {
-      await transactionOwner(env.DB, transaction, user.id);
-      console.info('[app-store] Sandbox purchase verified');
-      return authJSON({ok: true, sandboxPlan: plan.name, subscription: await readActiveSubscription(env.DB, user.id)});
-    }
+    // Sandbox purchases (App Review, TestFlight) are granted like production ones. They stay apart
+    // by environment and expire on Apple's accelerated sandbox schedule.
+    if (environment === 'Sandbox') console.info('[app-store] Sandbox purchase granted');
     stage = 'entitlement';
     await saveTransaction(env.DB, transaction, plan, user.id);
     publishSubscriptionChange(env, ctx, user.id);

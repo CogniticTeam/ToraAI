@@ -216,7 +216,7 @@ test('an invalid explicit production Apple ID fails before purchase', async t =>
   assert.equal((await binding.json()).code, 'app_store_unavailable');
 });
 
-test('a verified Sandbox receipt is acknowledged on Production without granting production credits', async t => {
+test('a verified Sandbox receipt is granted on Production, kept apart from production purchases', async t => {
   const f = setup(t);
   f.env.APP_STORE_ENVIRONMENT = Environment.PRODUCTION;
   const token = await f.getToken();
@@ -224,13 +224,15 @@ test('a verified Sandbox receipt is acknowledged on Production without granting 
   assert.equal((await f.submit(sandbox, secondUser)).status, 409);
   const confirmed = await f.submit(sandbox);
   assert.equal(confirmed.status, 200);
-  assert.equal((await confirmed.json()).sandboxPlan, 'Pro');
-  assert.equal((await readAgentQuota(f.DB, user.id)).subscription, null);
+  const body = await confirmed.json();
+  assert.equal(body.sandboxPlan, undefined);
+  assert.equal(body.subscription.planId, 'pro');
+  assert.equal((await readAgentQuota(f.DB, user.id)).subscription.source, 'app-store');
 
   const charged = {...sandbox, environment:Environment.PRODUCTION};
   const synced = await f.submit(charged);
   assert.equal(synced.status, 200);
   assert.equal((await synced.json()).subscription.planId, 'pro');
-  assert.equal((await readAgentQuota(f.DB, user.id)).subscription.source, 'app-store');
-  assert.equal(f.sql.prepare('SELECT count(*) n FROM app_store_subscription_transactions').get().n, 1);
+  assert.equal(f.sql.prepare('SELECT count(*) n FROM app_store_subscription_transactions').get().n, 2);
+  assert.deepEqual(f.sql.prepare('SELECT environment FROM app_store_subscription_transactions ORDER BY environment').all().map(r => r.environment), ['Production', 'Sandbox']);
 });

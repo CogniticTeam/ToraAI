@@ -7,3 +7,9 @@ web sign-up keep working; Desktop requires them. Validation runs before the emai
 Cut from the mail-link release. Deploy: copy the release, run `node patch.mjs bundle/index.js`,
 add a drop-in that points `TORA_WORKER_BUNDLE` and `ExecStart` at the copy, daemon-reload, restart.
 Rollback: remove the drop-in, daemon-reload, restart.
+
+## Step 2: web and provider registration
+
+`patch-register.mjs` (applied on top of `patch.mjs`) lets `/auth/register` (web) and
+`/auth/federated/register` (iOS and Desktop after Apple, Google, QQ or GitHub sign-in) store an
+optional `avatar` the same way.

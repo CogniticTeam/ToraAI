@@ -107,10 +107,11 @@ struct AuthService: Sendable {
         guard result.ok else { throw ChatError.invalidResponse("") }
     }
 
-    func completeRegistration(_ registration: FederatedRegistration, username: String,
+    func completeRegistration(_ registration: FederatedRegistration, username: String, avatar: String? = nil,
                               email: String = "", code: String = "") async throws -> AuthSession {
         guard registration.baseURL == baseURL else { throw CancellationError() }
         var values = ["registration_token": registration.token, "username": username]
+        if let avatar { values["avatar"] = avatar }
         if registration.requiresEmailVerification || (registration.allowsEmailVerification && !email.isEmpty) {
             values["email"] = email
             values["code"] = code
@@ -184,8 +185,10 @@ struct AuthService: Sendable {
         return try await session(token: result.token)
     }
 
-    func signUp(email: String, username: String, code: String, password: String) async throws -> AuthSession {
-        let result: TokenResponse = try await post("auth/signup", ["email": email, "username": username, "code": code, "password": password])
+    func signUp(email: String, username: String, avatar: String? = nil, code: String, password: String) async throws -> AuthSession {
+        var values = ["email": email, "username": username, "code": code, "password": password]
+        if let avatar { values["avatar"] = avatar }
+        let result: TokenResponse = try await post("auth/signup", values)
         return try await session(token: result.token)
     }
 
