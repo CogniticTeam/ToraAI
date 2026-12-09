@@ -1,11 +1,9 @@
-// MCP（Model Context Protocol）stdio 客户端：把外部工具服务器接进会话。
+// MCP transport for local stdio and remote Streamable HTTP tool servers.
 //
 // 配置在 `~/.tora/config.json` 的 `mcpServers`（与 Claude Desktop 同形）：
-//   { "fetch": { "command": "npx", "args": ["-y", "mcp-server-fetch"], "env": {} } }
+//   { "fetch": { "command": "uvx", "args": ["mcp-server-fetch"], "env": {} } }
 //
 // 设计取舍：
-//  · 只做 stdio 传输（子进程 + 换行分隔 JSON-RPC）。纯 Node 内建模块，core
-//    保持零依赖；HTTP/SSE 传输等有真实需求再补。
 //  · 进程**懒启动、常驻、空闲回收**：MCP 服务器往往有昂贵的初始化（下载、
 //    建索引），每轮重启太浪费；但常驻不回收会留一堆僵尸子进程。
 //  · 工具名 `mcp__<server>__<tool>`：跨服务器不冲突，模型一看前缀就知道来源。
@@ -15,7 +13,9 @@
 // buildChildEnv（剥密钥），不透传 API key 一类的东西。
 
 import { spawn } from 'node:child_process';
+import { loadConfig } from '../config.js';
 import { buildChildEnv } from '../security.js';
+import { McpHttpConnection, normalizeMcpEndpoint, normalizeMcpHeaders } from './mcp-http.js';
 
 const PROTOCOL_VERSION = '2024-11-05';
 const CLIENT_INFO = { name: 'tora', version: '1.0.0' };
@@ -42,19 +42,53 @@ function failedCall(text, error) {
 
 /** name → client（懒启动的常驻连接）。 */
 const clients = new Map();
+const configRevisions = new Map();
+const clientKey = (name, scope) => scope ? `${scope}\0${name}` : name;
+const runtimeSignature = ({ command, args, env, url, headers, enabled }) => JSON.stringify([command, args, env ?? {}, url, headers ?? {}, enabled !== false]);
 
 let nextRequestId = 1;
 
+export function normalizeMcpApplication(raw) {
+  if (typeof raw?.name !== 'string' || !raw.name.trim() || raw.name.trim().length > 80) return null;
+  const description = typeof raw.description === 'string' ? raw.description.trim() : '';
+  if (description.length > 500) return null;
+  let website = '';
+  if (raw.website) {
+    if (typeof raw.website !== 'string' || raw.website.length > 2048) return null;
+    try {
+      const url = new URL(raw.website);
+      if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return null;
+      website = url.href;
+    } catch { return null; }
+  }
+  return { name: raw.name.trim(), description, website };
+}
+
 export function normalizeMcpServers(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-  const out = {};
+  const entries = [];
   for (const [name, v] of Object.entries(raw).slice(0, 30)) {
     const key = String(name).trim();
     if (!key || !/^[A-Za-z0-9_-]+$/.test(key)) continue; // 会进工具名，收紧
-    if (!v || typeof v.command !== 'string' || !v.command.trim()) continue;
-    out[key] = {
+    if (!v || typeof v !== 'object') continue;
+    const application = normalizeMcpApplication(v.application);
+    const metadata = {
+      ...(typeof v.enabled === 'boolean' ? { enabled: v.enabled } : {}),
+      ...(application ? { application } : {}),
+    };
+    if (v.url !== undefined) {
+      const url = normalizeMcpEndpoint(v.url);
+      const headers = normalizeMcpHeaders(v.headers);
+      if (url && headers && !v.command && !v.env && (v.type == null || ['http', 'streamable-http'].includes(v.type))) {
+        entries.push([key, { url, headers, ...metadata }]);
+      }
+      continue;
+    }
+    if (typeof v.command !== 'string' || !v.command.trim() || (v.type && v.type !== 'stdio')) continue;
+    entries.push([key, {
       command: v.command.trim(),
       args: Array.isArray(v.args) ? v.args.slice(0, 20).map(String) : [],
+      ...metadata,
       ...(v.env && typeof v.env === 'object' && !Array.isArray(v.env)
         ? {
             env: Object.fromEntries(
@@ -64,21 +98,23 @@ export function normalizeMcpServers(raw) {
             )
           }
         : {})
-    };
+    }]);
   }
-  return out;
+  return Object.fromEntries(entries);
 }
 
 function serverDef(cfg, name) {
-  return normalizeMcpServers(cfg?.mcpServers)[name] ?? null;
+  const servers = normalizeMcpServers(cfg?.mcpServers);
+  return Object.hasOwn(servers, name) ? servers[name] : null;
 }
 
 // ---------------------------------------------------------------- 传输
 
 class McpConnection {
-  constructor(name, def) {
+  constructor(name, def, key) {
     this.name = name;
     this.def = def;
+    this.key = key;
     this.proc = null;
     this.pending = new Map(); // id → {resolve, reject}，两者均统一清理请求资源
     this.buffer = '';
@@ -251,18 +287,22 @@ class McpConnection {
       } catch { /* 已退出 */ }
       this.proc = null;
     }
-    if (clients.get(this.name) === this) clients.delete(this.name);
+    if (clients.get(this.key) === this) clients.delete(this.key);
   }
 }
 
 /** 按配置取（并按需启动）一台服务器的连接。 */
-async function connect(cfg, name, { timeoutMs = START_TIMEOUT_MS } = {}) {
+async function connect(cfg, name, { timeoutMs = START_TIMEOUT_MS, scope } = {}) {
   const def = serverDef(cfg, name);
   if (!def) throw new Error(`没有名为 "${name}" 的 MCP 服务器配置`);
-  let conn = clients.get(name);
-  if (!conn || !conn.proc) {
-    conn = new McpConnection(name, def);
-    clients.set(name, conn);
+  if (def.enabled === false) throw new Error(`MCP 服务器 "${name}" 已停用`);
+  const key = clientKey(name, scope);
+  let conn = clients.get(key);
+  if (!conn || (def.url ? !conn.alive : !conn.proc)) {
+    conn = def.url ? new McpHttpConnection(name, def, stopped => {
+      if (clients.get(key) === stopped) clients.delete(key);
+    }) : new McpConnection(name, def, key);
+    clients.set(key, conn);
   }
   if (!conn.tools) {
     let timer;
@@ -287,9 +327,19 @@ export function stopAllMcpClients() {
 }
 
 /** 按名停掉一台服务器的常驻连接（配置变更后调用，让下次握手用新配置）。 */
-export function stopMcpClient(name) {
-  const conn = clients.get(name);
+export function stopMcpClient(name, { scope } = {}) {
+  const conn = clients.get(clientKey(name, scope));
   if (conn) conn.stop();
+}
+
+/** Invalidate tools held by active turns when a saved server's runtime settings change. */
+export function invalidateChangedMcpClients(before, after) {
+  const next = normalizeMcpServers(after);
+  for (const [name, previous] of Object.entries(normalizeMcpServers(before))) {
+    if (Object.hasOwn(next, name) && runtimeSignature(previous) === runtimeSignature(next[name])) continue;
+    configRevisions.set(name, Symbol());
+    stopMcpClient(name);
+  }
 }
 for (const sig of ['exit', 'SIGINT', 'SIGTERM']) {
   process.on(sig, () => stopAllMcpClients());
@@ -327,16 +377,26 @@ function summarizeCallResult(result, limit) {
  *
  * @returns {Promise<Array<{name,description,parameters,execute}>>}
  */
-export async function buildMcpTools(cfg, { timeoutMs = 8000, signal } = {}) {
+export async function buildMcpTools(cfg, { timeoutMs = 8000, signal, scope } = {}) {
   if (signal?.aborted) return [];
   const servers = normalizeMcpServers(cfg?.mcpServers);
   const out = [];
   await Promise.all(
     Object.entries(servers).map(async ([name, def]) => {
+      if (def.enabled === false) return;
+      const key = clientKey(name, scope);
+      const revision = configRevisions.get(key);
+      const current = () => {
+        if (configRevisions.get(key) !== revision) return false;
+        if (!revision) return true;
+        const saved = serverDef(loadConfig(), name);
+        return Boolean(saved && runtimeSignature(saved) === runtimeSignature(def));
+      };
+      if (!current()) return;
       try {
-        const conn = await connect(cfg, name, { timeoutMs });
+        const conn = await connect(cfg, name, { timeoutMs, scope });
         // 握手由共用连接完成；当前构建取消后不再把工具交给调用方。
-        if (signal?.aborted) return;
+        if (signal?.aborted || !current()) return;
         for (const t of conn.tools ?? []) {
           if (!t?.name) continue;
           const toolName = `mcp__${sanitizeToolSegment(name)}__${sanitizeToolSegment(t.name)}`;
@@ -349,11 +409,13 @@ export async function buildMcpTools(cfg, { timeoutMs = 8000, signal } = {}) {
             description: `[MCP:${name}] ${t.description || t.name}`,
             parameters: schema,
             async execute(args, ctx = {}) {
-              const limit = ctx?.toolOutputLimit ?? 6000;
+              const limit = ctx.archiveToolOutput ? Infinity : (ctx.toolOutputLimit ?? 6000);
               let activeConn = conn;
               try {
                 if (ctx.signal?.aborted) throw abortedError();
-                activeConn = await connect(cfg, name);
+                if (!current()) return failedCall(`MCP 服务器 "${name}" 的配置已更改，请在下一轮重试`);
+                activeConn = await connect(cfg, name, { scope });
+                if (!current()) return failedCall(`MCP 服务器 "${name}" 的配置已更改，请在下一轮重试`);
                 const result = await activeConn.request('tools/call', {
                   name: t.name,
                   arguments: args ?? {}
@@ -370,7 +432,7 @@ export async function buildMcpTools(cfg, { timeoutMs = 8000, signal } = {}) {
           });
         }
       } catch (e) {
-        if (signal?.aborted) return;
+        if (signal?.aborted || !current()) return;
         // 单台服务器不可用：跳过。留一条状态查询的口子（mcpStatus）能看到原因。
         out.push({
           name: `mcp__${sanitizeToolSegment(name)}__unavailable`,
@@ -392,19 +454,19 @@ export async function mcpStatus(cfg, { timeoutMs = 8000 } = {}) {
   const servers = normalizeMcpServers(cfg?.mcpServers);
   return Promise.all(
     Object.entries(servers).map(async ([name, def]) => {
+      const info = { name, command: def.command ?? '', args: def.args ?? [], ...(def.url ? { url: def.url } : {}) };
+      if (def.enabled === false) return { ...info, status: 'disabled', tools: [] };
       try {
         const conn = await connect(cfg, name, { timeoutMs });
         return {
-          name,
-          command: def.command,
-          args: def.args ?? [],
+          ...info,
           status: 'ok',
           tools: conn.toolNames ?? []
         };
       } catch (e) {
         const conn = clients.get(name);
         const tail = conn?.stderrTail?.split('\n').filter(Boolean).slice(-3).join('\n');
-        return { name, command: def.command, args: def.args ?? [], status: 'error', error: e?.message || String(e), stderrTail: tail || null, tools: [] };
+        return { ...info, status: 'error', error: e?.message || String(e), stderrTail: tail || null, tools: [] };
       }
     })
   );

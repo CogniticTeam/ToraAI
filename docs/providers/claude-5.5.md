@@ -1,6 +1,6 @@
 # Claude 5.5 官方模型
 
-官方目录提供 `claude-opus-5-5`、`claude-sonnet-5-5`、`claude-haiku-5-5`，覆盖桌面 ToChat、ToCode 和官网 ToChat。三者共用 Worker Secret `SHULIUYUN_CLAUDE_API_KEY`，通过枢流云 `https://shuliuyun.com/v1/chat/completions` 调用。客户端与源码不包含密钥。
+官方目录提供 `claude-opus-5-5`、`claude-sonnet-5-5`、`claude-haiku-5-5`，覆盖桌面 Covey Chat、Covey Code 和官网 Covey Chat。三者共用 Worker Secret `SHULIUYUN_CLAUDE_API_KEY`，通过枢流云 `https://shuliuyun.com/v1/chat/completions` 调用。客户端与源码不包含密钥。
 
 `claude-opus-5` 不再出现在官方菜单，服务端在调用上游和预留额度前拒绝它。历史记录不删除，旧选择保留原名称并置为不可用，用户主动选择替代模型后才可继续，避免静默回退到 DeepSeek。旧费率仅保留供历史用量核对。
 
@@ -28,4 +28,4 @@
 
 按实际 `prompt_tokens`、`prompt_tokens_details.cached_tokens`、`completion_tokens` 结算。枢流云响应同时包含原生别名和规范字段时，规范字段优先，不能使用为零的 `output_tokens` 漏算输出。缓存从总输入中扣除，思考已包含在输出里，不重复收费。
 
-普通 ToChat 聊天不占用工作额度，工作模式与 ToCode 共用订阅池。截图未给出缓存写入或长上下文独立价格，本次按输入价覆盖缓存写入，未另加未确认的供应商分段价；可通过 `AGENT_CREDIT_RATES` 调整。
+普通 Covey Chat 聊天不占用工作额度，工作模式与 Covey Code 共用订阅池。截图未给出缓存写入或长上下文独立价格，本次按输入价覆盖缓存写入，未另加未确认的供应商分段价；可通过 `AGENT_CREDIT_RATES` 调整。

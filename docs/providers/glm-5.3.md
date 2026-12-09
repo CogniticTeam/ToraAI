@@ -1,6 +1,6 @@
 # GLM 5.3 官方模型
 
-通过枢流云 `https://shuliuyun.com/v1/chat/completions` 接入 `glm-5.3`，密钥只放在 Worker Secret `SHULIUYUN_GLM_API_KEY` 中。ToChat 普通聊天不消耗 Agent 额度，工作模式与 ToCode 使用共享订阅池。
+通过枢流云 `https://shuliuyun.com/v1/chat/completions` 接入 `glm-5.3`，密钥只放在 Worker Secret `SHULIUYUN_GLM_API_KEY` 中。Covey Chat 普通聊天不消耗 Agent 额度，工作模式与 Covey Code 使用共享订阅池。
 
 依据 [Z.ai GLM 5.3 文档](https://docs.z.ai/guides/llm/glm-5.3)，该模型仅支持文字，始终启用思考，提供 `low`、`high`、`max` 三档。发送 `thinking.type=enabled` 及顶层 `reasoning_effort`，保留工具调用和助手思考记录用于续接。桌面运行配置、模型卡、网站附件与 Worker 验证均限制为纯文本，避免通用视觉推断错误。
 

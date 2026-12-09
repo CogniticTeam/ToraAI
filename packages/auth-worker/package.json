@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@apple/app-store-server-library": "3.1.0",
     "@simplewebauthn/server": "14.0.2"
   }
 }

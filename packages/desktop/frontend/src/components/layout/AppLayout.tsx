@@ -1,32 +1,28 @@
 import { MotionConfig, motion } from 'framer-motion';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 
 import { hasFreshlyCreated } from '@/api/session';
+import { SubscriptionCelebrationNotice } from '@/components/dialog/SubscriptionCelebrationNotice';
 import { TokenMilestoneDialog } from '@/components/dialog/TokenMilestoneDialog';
 import { AppSidebar } from '@/components/layout/AppSidebar';
 import { FirstRunTour } from '@/components/onboarding/FirstRunTour';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 import { useMotionSettings } from '@/hooks/useMotionSettings';
 
-const MusicPlayer = lazy(() => import('@/pages/music'));
-
 const ROUTE_MOTION = {
-	off: { initial: { opacity: 1 }, duration: 0 },
-	gentle: { initial: { opacity: 0 }, duration: 0.28 },
-	standard: { initial: { opacity: 0 }, duration: 0.28 },
-	fast: { initial: { opacity: 0 }, duration: 0.18 },
+	off: { initial: { opacity: 1, y: 0 }, duration: 0 },
+	gentle: { initial: { opacity: 0, y: 6 }, duration: 0.3 },
+	standard: { initial: { opacity: 0, y: 6 }, duration: 0.24 },
+	fast: { initial: { opacity: 0, y: 4 }, duration: 0.16 },
 } as const;
 
 export function AppLayout() {
 	const location = useLocation();
-	const musicActive = location.pathname === '/music';
-	const [musicVisited,setMusicVisited] = useState(musicActive);
-	useEffect(() => {if(musicActive)setMusicVisited(true);},[musicActive]);
 	// Creating the first session changes only its URL, not the conversation.
 	// Remounting here discards the optimistic user message before /chat accepts it.
 	const [previous, setPrevious] = useState({ path: location.pathname, key: location.pathname });
-	const createdRoute = /^\/(chat|tochat)\/([^/]+)\/([^/]+)\/?$/.exec(location.pathname);
+	const createdRoute = /^\/(chat)\/([^/]+)\/([^/]+)\/?$/.exec(location.pathname);
 	const previousPath = previous.path.replace(/\/+$/, '');
 	const adoptsDraft = createdRoute && hasFreshlyCreated(createdRoute[3]) &&
 		(previousPath === `/${createdRoute[1]}/${createdRoute[2]}` || previousPath === `/${createdRoute[1]}`);
@@ -50,25 +46,25 @@ export function AppLayout() {
 			<MotionConfig reducedMotion={effective === 'off' ? 'always' : 'user'}>
 				<SidebarProvider>
 					<AppSidebar />
-					<SidebarInset className="flex-1 overflow-hidden bg-transparent p-2 ps-0">
+					<SidebarInset className="flex-1 overflow-hidden bg-transparent p-0">
 						{/* 始终只挂载一个 Outlet。退出页也会读取新路由，保留它会造成
-						   标题、输入框和订阅重复。首次建会话只接管地址，保留消息；其它切换与导航高亮同一时长交叉淡入。 */}
+						   标题、输入框和订阅重复。首次建会话只接管地址，保留消息；其它切换与导航高亮同步轻淡入。 */}
 						<motion.div
 							ref={contentRef}
 							key={routeKey}
 							data-app-route-content
 							tabIndex={-1}
 							initial={routeMotion.duration === 0 ? false : routeMotion.initial}
-							animate={{ opacity: 1 }}
+							animate={{ opacity: 1, y: 0 }}
 							transition={{ duration: routeMotion.duration, ease: [0.22, 1, 0.36, 1] }}
 							className="app-stage min-h-0 w-full flex-1 overflow-hidden outline-none"
 						>
 							<Outlet />
 						</motion.div>
-						{(musicActive||musicVisited)&&<Suspense fallback={null}><MusicPlayer active={musicActive}/></Suspense>}
 					</SidebarInset>
 					<FirstRunTour />
 					<TokenMilestoneDialog />
+					<SubscriptionCelebrationNotice />
 				</SidebarProvider>
 			</MotionConfig>
 		</div>

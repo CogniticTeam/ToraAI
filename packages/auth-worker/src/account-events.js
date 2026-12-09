@@ -58,7 +58,10 @@ export class AccountEvents {
       const sockets = userId == null ? this.ctx.getWebSockets() : this.ctx.getWebSockets(String(userId));
       let delivered = 0;
       for (const socket of sockets) {
-        try { socket.send(JSON.stringify(event)); delivered++; }
+        try {
+          if (event.platform && event.platform !== 'all' && socket.deserializeAttachment()?.platform !== event.platform) continue;
+          socket.send(JSON.stringify(event)); delivered++;
+        }
         catch { try { socket.close(1011, 'Reconnect'); } catch { /* 连接已关闭。 */ } }
       }
       return Response.json({ delivered });
@@ -70,7 +73,10 @@ export class AccountEvents {
     if (!userId) return new Response('Unauthorized', { status: 401 });
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1], [userId]);
-    pair[1].serializeAttachment({ expiresAt: Number(request.headers.get('X-Session-Expires')) });
+    pair[1].serializeAttachment({
+      expiresAt: Number(request.headers.get('X-Session-Expires')),
+      platform: request.headers.get('X-Message-Platform') || 'all',
+    });
     pair[1].send(JSON.stringify({ type: 'ready' }));
     return new Response(null, { status: 101, webSocket: pair[0] });
   }

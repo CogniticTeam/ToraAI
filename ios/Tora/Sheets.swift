@@ -11,12 +11,16 @@ struct SheetHost: View {
             destination
                 .toraPanel()
                 .toolbar {
-                    if sheet.showsRootClose(confirmationOwnsTrailing: confirmationOwnsTrailing) {
+                    if (sheet == .settings || sheet == .subscription) && sheet.showsRootClose(confirmationOwnsTrailing: confirmationOwnsTrailing) {
                         ToolbarItem(placement: .topBarTrailing) {
-                            Button {
-                                ToraHaptics.tap()
-                                model.sheet = nil
-                            } label: {
+                            Button(L10n.text("关闭"), systemImage: "xmark", action: close)
+                                .labelStyle(.iconOnly)
+                                .disabled(panelBusy || model.isStopping || model.isSigningOut)
+                                .accessibilityIdentifier("panel-close")
+                        }
+                    } else if sheet.showsRootClose(confirmationOwnsTrailing: confirmationOwnsTrailing) {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button(action: close) {
                                 Image(systemName: "xmark")
                             }
                             .buttonStyle(ChromeButtonStyle())
@@ -29,10 +33,16 @@ struct SheetHost: View {
                 }
         }
         .toraFeedback()
+        .workspaceSidebar(enabled: !panelBusy && !confirmationOwnsTrailing, sheet: sheet)
         .onPreferenceChange(ToraPanelBusyKey.self) { panelBusy = $0 }
         .onPreferenceChange(ToraPanelConfirmationKey.self) { confirmationOwnsTrailing = $0 }
         .interactiveDismissDisabled(panelBusy || model.isStopping || model.isSigningOut)
-        .adaptivePanel()
+        .background(ToraColor.paper.ignoresSafeArea())
+    }
+
+    private func close() {
+        ToraHaptics.tap()
+        model.sheet = nil
     }
 
     @ViewBuilder
@@ -41,9 +51,11 @@ struct SheetHost: View {
         case .history: SessionsView()
         case .models: ModelSelectionView()
         case .settings: SettingsView()
+        case .subscription: SubscriptionQuotaView(opensOffers: true)
         case .login: AuthenticationView()
         case .verification: TrialVerificationView()
         case .appleResult: AppleAssistanceResultView()
+        case .agents: MobileAgentsView()
         }
     }
 }
@@ -60,10 +72,11 @@ private struct ModelSelectionView: View {
     @State private var isVisible = false
     @State private var showsChatGPTManagement = false
 
-    private var availableModels: [ChatModel] { model.isImageWorkspace ? ImageGenerationModel.all.map(\.option) : model.models }
+    private var availableModels: [ChatModel] { model.models }
 
     var body: some View {
         List {
+
             thinkingControls
             if let notice {
                 Text(notice)
@@ -81,7 +94,7 @@ private struct ModelSelectionView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(L10n.text("暂无可用模型"))
                             .font(.subheadline.weight(.medium))
-                        Text(L10n.text("刷新账号目录，或在模型管理中添加自定义模型、连接 ChatGPT 账户。"))
+                        Text(L10n.text("刷新账号目录，或在模型管理中添加自定义模型。"))
                             .font(.footnote)
                             .foregroundStyle(ToraColor.stone)
                             .fixedSize(horizontal: false, vertical: true)
@@ -112,11 +125,13 @@ private struct ModelSelectionView: View {
                         model.sheet = .settings
                     }
                     .disabled(!canManageModels)
-                    Button(model.chatGPTStatus?.connected == true ? L10n.text("管理 ChatGPT 账户") : L10n.text("连接 ChatGPT 账户"), systemImage: "person.crop.circle.badge.checkmark") {
-                        ToraHaptics.tap()
-                        showsChatGPTManagement = true
+                    if model.hasManageableChatGPTAccount {
+                        Button(L10n.text("管理 ChatGPT 账户"), systemImage: "person.crop.circle.badge.checkmark") {
+                            ToraHaptics.tap()
+                            showsChatGPTManagement = true
+                        }
+                        .disabled(!canManageModels)
                     }
-                    .disabled(!canManageModels)
                     if model.needsVerification {
                         Button(L10n.text("完成账号验证"), systemImage: "checkmark.shield") {
                             ToraHaptics.tap()
@@ -125,7 +140,7 @@ private struct ModelSelectionView: View {
                         .disabled(accountActionUnavailable)
                     }
                     if !canUseAccount {
-                        Button(L10n.text("重新登录 Tora"), systemImage: "person.crop.circle") {
+                        Button(L10n.text("重新登录 Covey"), systemImage: "person.crop.circle") {
                             ToraHaptics.tap()
                             model.sheet = .login
                         }
@@ -156,6 +171,9 @@ private struct ModelSelectionView: View {
         }
         .onChange(of: model.owner) { _, _ in cancelTasks() }
         .onChange(of: model.canUseAccount) { _, allowed in if !allowed { cancelTasks() } }
+        .onChange(of: model.chatGPTStatus?.needsReauth == true || (model.conversation != nil && model.selectedModel == nil), initial: true) { _, unavailable in
+            if unavailable, canUseAccount { model.showError() }
+        }
         .task(id: model.owner) {
             guard canUseAccount else { return }
             await model.refreshChatGPTStatus()
@@ -164,10 +182,8 @@ private struct ModelSelectionView: View {
 
     private var notice: String? {
         if model.isGenerating { return L10n.text("请先停止当前回答，再切换模型。") }
-        if !canUseAccount { return L10n.text("请先登录 Tora 并确认账号连接。") }
-        if model.conversation != nil && model.selectedModel == nil { return L10n.text("此对话原来的模型已不可用，请选择一个新模型。不会自动替换。") }
+        if !canUseAccount { return L10n.text("请先登录 Covey 并确认账号连接。") }
         if model.needsVerification { return L10n.text("使用官方模型前需完成账号验证，可从模型操作菜单继续。") }
-        if model.chatGPTStatus?.needsReauth == true { return L10n.text("ChatGPT 授权已失效，可从模型操作菜单重新连接。") }
         return nil
     }
 
@@ -239,7 +255,7 @@ private struct ModelSelectionView: View {
 
     private func canChoose(_ option: ChatModel) -> Bool {
         guard canUseAccount, option.allowed, !accountActionUnavailable else { return false }
-        if option.source == .official { return model.isImageWorkspace || !model.needsVerification }
+        if option.source == .official { return !model.needsVerification }
         if option.source == .chatGPT { return model.chatGPTStatus?.connected == true && model.chatGPTStatus?.needsReauth != true }
         if option.source == .appleLocal { return model.appleCapabilities.localModel }
         if option.source == .appleCloud { return model.appleCapabilities.cloudModel }
@@ -302,8 +318,7 @@ private struct ModelSelectionView: View {
                 if choiceRequest == request { choiceRequest = nil; choosingID = nil; choosingTask = nil }
             }
             guard !Task.isCancelled, isVisible, canUseAccount, owner == model.owner, choiceRequest == request else { return }
-            if model.isImageWorkspace { await model.chooseImageModel(option.id) }
-            else { await model.chooseModel(option) }
+            await model.chooseModel(option)
         }
     }
 

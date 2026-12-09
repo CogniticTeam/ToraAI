@@ -8,7 +8,7 @@ actor ConversationStore {
         database = try ConversationDatabase.open(url: url)
     }
 
-    func list(owner: String, query: String = "", limit: Int = 100, offset: Int = 0) throws -> [ConversationSummary] {
+    func list(owner: String, query: String = "", limit: Int = 100, offset: Int = 0, pinnedOnly: Bool = false) throws -> [ConversationSummary] {
         let pattern = "%" + query
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "%", with: "\\%")
@@ -18,11 +18,16 @@ actor ConversationStore {
             SELECT id, title, preview, model_id, created_at, updated_at, revision
             FROM conversations
             WHERE owner = ? AND deleted = 0
-              AND (? = '' OR title LIKE ? ESCAPE '\\' OR preview LIKE ? ESCAPE '\\')
+              \(pinnedOnly ? "AND EXISTS(SELECT 1 FROM sidebar_pins AS p WHERE p.owner=conversations.owner AND p.conversation_id=conversations.id)" : "")
+              AND (? = '' OR title LIKE ? ESCAPE '\\' OR preview LIKE ? ESCAPE '\\'
+                   OR (? = 1 AND EXISTS(SELECT 1 FROM conversation_search WHERE owner = conversations.owner AND id = conversations.id AND text MATCH ?))
+                   OR (? = 0 AND CAST(body AS TEXT) LIKE ? ESCAPE '\\'))
             ORDER BY updated_at DESC, id ASC
             LIMIT ? OFFSET ?
             """,
-            [.text(owner), .text(query), .text(pattern), .text(pattern), .integer(max(0, limit)), .integer(max(0, offset))]
+            [.text(owner), .text(query), .text(pattern), .text(pattern), .integer(query.count >= 3 ? 1 : 0),
+             .text("\"" + query.replacingOccurrences(of: "\"", with: "\"\"") + "\""),
+             .integer(query.count >= 3 ? 1 : 0), .text(pattern), .integer(max(0, limit)), .integer(max(0, offset))]
         ) { statement in
             var summaries: [ConversationSummary] = []
             while try database.step(statement) {
@@ -40,6 +45,64 @@ actor ConversationStore {
                 ))
             }
             return summaries
+        }
+    }
+
+    func setPinned(_ pinned: Bool, id: UUID, owner: String) throws {
+        if pinned {
+            try database.execute("""
+                INSERT OR IGNORE INTO sidebar_pins(owner, conversation_id)
+                SELECT owner, id FROM conversations WHERE owner=? AND id=? AND deleted=0
+                """, [.text(owner), .text(id.uuidString)])
+        } else {
+            try database.execute("DELETE FROM sidebar_pins WHERE owner=? AND conversation_id=?", [.text(owner), .text(id.uuidString)])
+        }
+    }
+
+    func sidebarSearch(owner: String, query: SidebarSearchQuery, after: SidebarSearchCursor? = nil,
+                       limit: Int = 40) throws -> SidebarSearchPage {
+        guard query.showsResults, limit > 0 else { return SidebarSearchPage() }
+        let term = query.term
+        var criteria = ["c.owner=?", "c.deleted=0"]
+        var values: [ConversationDatabase.Value] = [.text(owner)]
+        if query.pinnedOnly {
+            criteria.append("EXISTS(SELECT 1 FROM sidebar_pins p WHERE p.owner=c.owner AND p.conversation_id=c.id)")
+        }
+        if !term.isEmpty {
+            // A trigram MATCH cannot represent a one- or two-character query.
+            // instr is literal, including %, _, quotes and backslashes.
+            let indexed = term.count >= 3
+            criteria.append("c.id IN (SELECT id FROM conversation_search WHERE owner=? AND " +
+                            (indexed ? "text MATCH ?)" : "instr(lower(text), lower(?))>0)"))
+            values += [.text(owner), .text(indexed ? "\"" + term.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : term)]
+        }
+        if let after {
+            criteria.append("(c.updated_at \(query.oldestFirst ? ">" : "<") ? OR (c.updated_at=? AND c.id>=?))")
+            values += [.number(after.updated), .number(after.updated), .text(after.conversation)]
+        }
+        let sql = """
+            SELECT c.id, c.updated_at, c.body FROM conversations c WHERE \(criteria.joined(separator: " AND "))
+            ORDER BY c.updated_at \(query.oldestFirst ? "ASC" : "DESC"), c.id ASC
+            """
+        return try database.statement(sql, values) { statement in
+            var page = SidebarSearchPage()
+            let decoder = JSONDecoder()
+            while try database.step(statement) {
+                try Task.checkCancellation()
+                let key = try database.text(statement, at: 0)
+                let updated = try database.number(statement, at: 1)
+                let conversation = try decoder.decode(Conversation.self, from: database.blob(statement, at: 2))
+                guard conversation.owner == owner, conversation.id.uuidString == key else { throw ChatError.storage }
+                let skip = after?.conversation == key && after?.updated == updated ? after?.item ?? 0 : 0
+                for (index, hit) in conversation.searchHits(for: query).enumerated().dropFirst(skip) {
+                    if page.hits.count == limit {
+                        page.next = SidebarSearchCursor(updated: updated, conversation: key, item: index)
+                        return page
+                    }
+                    page.hits.append(hit)
+                }
+            }
+            return page
         }
     }
 
@@ -138,6 +201,14 @@ actor ConversationStore {
         }
     }
 
+    func deletedIDs(owner: String) throws -> [UUID] {
+        try database.statement("SELECT id FROM conversations WHERE owner=? AND deleted=1", [.text(owner)]) { statement in
+            var result: [UUID] = []
+            while try database.step(statement) { if let id = UUID(uuidString: try database.text(statement, at: 0)) { result.append(id) } }
+            return result
+        }
+    }
+
     func clear(owner: String) throws {
         // Keep the IDs on disk: removing rows would allow an in-flight save to bring them back.
         try database.execute(
@@ -198,6 +269,7 @@ private final class ConversationDatabase {
                       try !database.step(statement) else { throw ChatError.storage }
             }
             try database.execute("PRAGMA synchronous = FULL")
+            try database.statement("PRAGMA secure_delete = ON") { _ = try database.step($0) }
             try database.transaction {
                 try database.execute("""
                     CREATE TABLE IF NOT EXISTS conversations (
@@ -223,6 +295,56 @@ private final class ConversationDatabase {
             // SQLite inherits the database's mode for sidecars; apply protection to existing ones as well.
             for path in [url.path + "-wal", url.path + "-shm"] where manager.fileExists(atPath: path) {
                 try manager.setAttributes(fileAttributes, ofItemAtPath: path)
+            }
+            try database.transaction {
+                try database.execute("CREATE VIRTUAL TABLE IF NOT EXISTS conversation_search USING fts5(owner UNINDEXED, id UNINDEXED, text, tokenize='trigram')")
+                try database.execute("CREATE TABLE IF NOT EXISTS local_metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+                try database.execute("CREATE TABLE IF NOT EXISTS sidebar_pins(owner TEXT NOT NULL, conversation_id TEXT NOT NULL, PRIMARY KEY(owner,conversation_id))")
+                try database.execute("""
+                    CREATE TRIGGER IF NOT EXISTS remove_deleted_sidebar_pin AFTER UPDATE OF deleted ON conversations
+                    WHEN new.deleted=1 BEGIN DELETE FROM sidebar_pins WHERE owner=new.owner AND conversation_id=new.id; END
+                    """)
+                let needsIndex = try database.statement("SELECT 1 FROM local_metadata WHERE key='sidebar_search_v2'") {
+                    try !database.step($0)
+                }
+                if needsIndex {
+                    // The index is derived from the conversation bodies. Rebuild and
+                    // switch both triggers together, including for pre-existing chats.
+                    func indexedText(_ row: String) -> String {
+                        let messages = "json_each(CAST(\(row).body AS TEXT),'$.messages') AS m"
+                        let visible = "json_extract(m.value,'$.role') IN ('user','assistant')"
+                        return """
+                            \(row).title || ' ' || COALESCE((SELECT group_concat(piece,' ') FROM (
+                                SELECT json_extract(m.value,'$.text') AS piece FROM \(messages) WHERE \(visible)
+                                UNION ALL SELECT json_extract(a.value,'$.name') FROM \(messages),
+                                    json_each(m.value,'$.attachments') AS a WHERE \(visible)
+                                UNION ALL SELECT COALESCE(json_extract(p.value,'$.title'),'') || ' ' || COALESCE(json_extract(p.value,'$.url'),'')
+                                    FROM \(messages), json_each(m.value,'$.citations') AS p WHERE \(visible)
+                            )), '')
+                            """
+                    }
+                    try database.execute("DROP TRIGGER IF EXISTS conversation_search_insert")
+                    try database.execute("DROP TRIGGER IF EXISTS conversation_search_update")
+                    try database.execute("DELETE FROM conversation_search")
+                    try database.execute("""
+                        INSERT INTO conversation_search(owner,id,text)
+                        SELECT c.owner,c.id,\(indexedText("c")) FROM conversations c WHERE c.deleted=0 AND json_valid(CAST(c.body AS TEXT))
+                        """)
+                    try database.execute("""
+                        CREATE TRIGGER conversation_search_insert AFTER INSERT ON conversations
+                        WHEN new.deleted=0 AND json_valid(CAST(new.body AS TEXT)) BEGIN
+                          INSERT INTO conversation_search(owner,id,text) VALUES(new.owner,new.id,\(indexedText("new")));
+                        END
+                        """)
+                    try database.execute("""
+                        CREATE TRIGGER conversation_search_update AFTER UPDATE ON conversations BEGIN
+                          DELETE FROM conversation_search WHERE owner=old.owner AND id=old.id;
+                          INSERT INTO conversation_search(owner,id,text)
+                          SELECT new.owner,new.id,\(indexedText("new")) WHERE new.deleted=0 AND json_valid(CAST(new.body AS TEXT));
+                        END
+                        """)
+                    try database.execute("INSERT OR IGNORE INTO local_metadata(key,value) VALUES('message_fts_v1','1'),('sidebar_search_v2','1')")
+                }
             }
             return database
         } catch {

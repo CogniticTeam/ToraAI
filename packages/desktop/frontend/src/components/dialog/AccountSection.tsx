@@ -2,6 +2,7 @@
  * AuthFlow owns sign-in/sign-up; cached profile data is never authentication.
  * AccountManager retains avatar, password, email, sponsors and appeal controls.
  */
+import { authBaseURL as authApi } from '@/lib/toraService';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { AtSign, Camera, ChevronRight, Eye, EyeOff, KeyRound, Loader2, LogOut } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -21,10 +22,7 @@ import {
 	delToken, delEmail,
 } from '@/utils/authStore';
 
-const DEFAULT_AUTH_API = 'https://api.cogniticteam.com';
-const API_KEY = 'tora_auth_api';
 
-const authApi = () => (localStorage.getItem(API_KEY) || DEFAULT_AUTH_API).replace(/\/+$/, '');
 
 /** 带 token 的 auth-worker 请求（401 时清掉本地凭证，视为已登出） */
 async function authFetch(path: string, init?: RequestInit) {
@@ -92,10 +90,14 @@ function localizeAuthError(detail: string, t: (key: string) => string): string {
 	return detail;
 }
 
-export function AccountSection({onAuthenticated,mode='settings'}:{mode?:'auth'|'settings';onAuthenticated?:(user:{email:string;createdAt?:string},commit:AuthCommitReceipt)=>void}) {
+export function AccountSection({ onAuthenticated, mode = 'settings', onNavigate }: {
+	mode?: 'auth' | 'settings';
+	onAuthenticated?: (user: { email: string; createdAt?: string }, commit: AuthCommitReceipt) => void;
+	onNavigate?: (section: 'quota' | 'subscription') => void;
+}) {
 	const [user,setUser]=useState<{email:string;username?:string|null;createdAt?:string;avatar?:string|null}|null>(()=>{
 		if(mode==='auth')return null;
-		const email=getEmail();return email&&getToken()?{email,username:getUsername()}:null;
+		return getToken()?{email:getEmail()??'',username:getUsername()}:null;
 	});
 	useEffect(()=>{
 		const initialToken=getToken();if(mode==='auth'||!initialToken)return;let alive=true;const controller=new AbortController();
@@ -105,7 +107,7 @@ export function AccountSection({onAuthenticated,mode='settings'}:{mode?:'auth'|'
 			if(alive&&commit.isCurrent())setUser({email:profile.email,username:profile.username,createdAt:profile.createdAt,avatar:profile.avatar??null});
 		}).catch(()=>{});return()=>{alive=false;controller.abort();};
 	},[mode]);
-	if(mode==='settings'&&user)return <AccountManager user={user} onEmailChanged={async email=>{await storeEmail(email);setUser(value=>value?{...value,email}:value);}} onAvatarChanged={avatar=>setUser(value=>value?{...value,avatar}:value)} onLogout={async()=>{await signOutAccount();setUser(null);}}/>;
+	if(mode==='settings'&&user)return <AccountManager user={user} onNavigate={onNavigate} onEmailChanged={async email=>{await storeEmail(email);setUser(value=>value?{...value,email}:value);}} onAvatarChanged={avatar=>setUser(value=>value?{...value,avatar}:value)} onLogout={async()=>{await signOutAccount();setUser(null);}}/>;
 	return <AuthFlow onAuthenticated={async(profile,operation)=>{
 		const commit=await commitAuthProfile(profile,operation);
 		if(!commit.isCurrent())return;
@@ -207,11 +209,13 @@ function AccountManager({
 	onEmailChanged,
 	onAvatarChanged,
 	onLogout,
+	onNavigate,
 }: {
 	user: { email: string; username?: string | null; createdAt?: string; avatar?: string | null };
 	onEmailChanged: (email: string) => void | Promise<void>;
 	onAvatarChanged?: (avatar: string | null) => void;
 	onLogout: () => void | Promise<void>;
+	onNavigate?: (section: 'quota' | 'subscription') => void;
 }) {
 	const { t } = useTranslation();
 	const [avatar, setAvatar] = useState(user.avatar ?? null);
@@ -374,7 +378,7 @@ function AccountManager({
 				{error && panel === 'none' && <div role="alert" className="mt-3 rounded-[8px] bg-destructive-soft px-3 py-2 text-xs text-destructive">{error}</div>}
 			</section>
 
-			<div className="mb-8"><AccountBenefits /></div>
+			<div className="mb-8"><AccountBenefits onNavigate={onNavigate} /></div>
 			<section aria-labelledby="account-security-heading" className="mb-8">
 				<h4 id="account-security-heading" className="mb-3 text-[13px] font-semibold">{t('settings.account.manager.securityTitle')}</h4>
 				<div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">

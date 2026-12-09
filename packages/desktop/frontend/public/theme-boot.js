@@ -17,7 +17,7 @@ const MOTION_MODE_KEY = 'tora.motion.mode';
 const MOTION_CLICK_KEY = 'tora.motion.click';
 const MOTION_PAGE_KEY = 'tora.motion.page';
 const MOTION_CHANGED_EVENT = 'tora:motion-changed';
-const BACKGROUND_OPTIONS = new Set(['lavender', 'mist', 'stone', 'midnight', 'none', 'custom']);
+const BACKGROUND_OPTIONS = new Set(['none', 'custom']);
 const readStored = (key) => {
 	try { return localStorage.getItem(key); } catch { return null; }
 };
@@ -31,7 +31,7 @@ const applyTheme = () => {
 	else useDark = darkQuery.matches;
 	document.documentElement.classList.toggle('dark', useDark);
 	// CSS 文件加载前的底色兜底（值与 index.css 的 --bg 一致）。
-	document.documentElement.style.background = useDark ? '#0c0d10' : '#f4f5f6';
+	document.documentElement.style.background = useDark ? '#151515' : '#f7f7f7';
 	// CSS 就位前让原生控件/滚动条也走对应配色。
 	document.documentElement.style.colorScheme = useDark ? 'dark' : 'light';
 	// 纠正主进程建窗时的猜测（跟系统），并让主进程记住本次主题。
@@ -42,7 +42,7 @@ const applyBackground = () => {
 	const saved = readStored(BACKGROUND_KEY);
 	const custom = readStored(CUSTOM_BACKGROUND_KEY);
 	const safeCustom = custom && custom.length <= 2500000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(custom);
-	const choice = BACKGROUND_OPTIONS.has(saved) ? saved : 'lavender';
+	const choice = BACKGROUND_OPTIONS.has(saved) ? saved : 'none';
 	root.dataset.appBackground = choice === 'custom' && !safeCustom ? 'none' : choice;
 	if (choice === 'custom' && safeCustom) root.style.setProperty('--app-custom-wallpaper', `url("${custom}")`);
 	else root.style.removeProperty('--app-custom-wallpaper');
@@ -55,9 +55,9 @@ const applyMotion = () => {
 	const pageEnabled = effective !== 'off' && readStored(MOTION_PAGE_KEY) !== '0';
 	const profiles = {
 		off: { duration: '0ms', scale: '1' },
-		gentle: { duration: '190ms', scale: '0.985' },
-		standard: { duration: '140ms', scale: '0.975' },
-		fast: { duration: '85ms', scale: '0.985' },
+		gentle: { duration: '170ms', scale: '0.99' },
+		standard: { duration: '120ms', scale: '0.985' },
+		fast: { duration: '80ms', scale: '0.99' },
 	};
 	const root = document.documentElement;
 	root.dataset.motion = effective;

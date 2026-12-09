@@ -162,7 +162,7 @@ function notifyTeamUpdated(ctx) {
 async function runWorker({
   cfg, messages, permissionMode, sessionId, cwd,
   leaderSessionId, workerAgentId, workerAgentName, signal, computerConsent, readCaptainPermissionMode,
-  permissionRules = [], readCaptainPermissionRules
+  permissionRules = [], readCaptainPermissionRules, desktopMemory
 }) {
   const start = Date.now();
   let text = '';
@@ -219,6 +219,7 @@ async function runWorker({
       cfg,
       cwd,
       messages,
+      desktopMemory,
       signal: signal ?? null,
       computerConsent: computerConsent ?? null,
       permissionMode,
@@ -530,6 +531,7 @@ export const agentRunTool = {
     const { text, toolCalls, denied, durationMs, doneReason } = await runWorker({
       cfg: ctx.cfg,
       messages,
+      desktopMemory: ctx.desktopMemory ? { query: args.task } : null,
       permissionMode: effectiveMode,
       readCaptainPermissionMode: ctx.readPermissionMode,
       permissionRules: (ctx.readPermissionRules?.() ?? ctx.permissionRules ?? []).filter(rule => ['deny', 'ask'].includes(rule?.behavior)),

@@ -10,22 +10,21 @@ struct NowView: View {
                 .foregroundStyle(ToraColor.brand)
                 .frame(width: 44, height: 44)
             VStack(spacing: 10) {
-                Text(L10n.text("相逢于此，畅叙所思"))
+                Text(model.activeAgent?.name ?? L10n.text("相逢于此，畅叙所思"))
                     .accessibilityIdentifier("chat-welcome-title")
                     .font(.system(size: titleSize, weight: .semibold))
                     .foregroundStyle(ToraColor.ink)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
-                if model.selectedModel == nil {
-                    Text(model.isRefreshingModels ? L10n.text("正在读取可用模型…") : L10n.text("选择下方模型，即可开始聊天"))
-                        .font(.footnote)
-                        .foregroundStyle(ToraColor.stone)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
+                if model.canUseAccount, model.selectedModel == nil, !model.isRefreshingModels {
+                    Button(model.isSpecialEdition ? L10n.text("重试连接") : L10n.text("选择模型")) {
+                        if model.isSpecialEdition { Task { await model.refreshAccount() } }
+                        else { model.sheet = .settings }
+                    }
+                    .font(.footnote).buttonStyle(.bordered)
                 }
             }
-            ChatInputModeSwitch()
         }
         .padding(.horizontal, 28)
         .padding(.vertical, 32)

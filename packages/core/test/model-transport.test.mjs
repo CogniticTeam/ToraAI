@@ -1,6 +1,6 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { setModelFetcher, modelFetch } from '../src/model-transport.js';
+import { setModelFetcher, modelFetch, readModelResponse, contextLengthError } from '../src/model-transport.js';
 import { createClient, chatCompletion } from '../src/model.js';
 import { generateTitle } from '../src/title.js';
 
@@ -190,4 +190,41 @@ test('free-work quota errors retain the business code and show readable detail',
     assert.equal(error.code,'doubao_work_limit');assert.match(error.message,/今日豆包工作额度已用完/);
     assert.ok(!error.message.includes('{'));return true;
   });
+});
+
+test('SSE limits each event independently of how many events arrive in the first transport chunk', async () => {
+  const payload = 'x'.repeat(64 * 1024);
+  const body = Array.from({ length: 40 }, (_, index) => 'data: ' + JSON.stringify({ index, payload }) + '\n\n').join('');
+  const seen = [];
+  for await (const frame of readModelResponse(new Response(body))) {
+    assert.equal(frame.data.payload, payload);
+    seen.push(frame.data.index);
+  }
+  assert.equal(seen.length, 40);
+  assert.equal(seen.at(-1), 39);
+  const oversized = 'data: ' + JSON.stringify('x'.repeat(2 * 1024 * 1024 + 1));
+  await assert.rejects(async () => {
+    for await (const frame of readModelResponse(new Response(oversized))) assert.fail(frame);
+  }, /无效/);
+});
+
+test('context overflows from native and local providers can retry; unrelated capacity errors cannot', () => {
+  for (const message of ['context_length_exceeded', 'The model maximum context length includes tools',
+    'request (16553 tokens) exceeds the available context size (16384 tokens), try increasing it']) {
+    assert.equal(contextLengthError(400, message)?.code, 'CONTEXT_LENGTH');
+  }
+  assert.equal(contextLengthError(503, 'context size exceeded'), null);
+  assert.equal(contextLengthError(400, 'tool arguments exceed the available schema size'), null);
+});
+
+test('only a consistent local request/window pair calibrates a retry', () => {
+  const rejection = message => contextLengthError(400, JSON.stringify({error:{message}}));
+  const measured = rejection('request (16553 tokens) exceeds the available context size (16384 tokens), try increasing it');
+  assert.equal(measured.requestedTokens,16553);
+  assert.equal(measured.contextWindow,16384);
+  for (const message of [
+    'context_length_exceeded: logged 16553 and 16384',
+    'request (128 tokens) exceeds the available context size (4096 tokens)',
+    'request (9007199254740993 tokens) exceeds the available context size (16384 tokens)',
+  ]) assert.equal(rejection(message).contextWindow,undefined);
 });

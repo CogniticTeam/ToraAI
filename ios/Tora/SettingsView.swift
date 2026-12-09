@@ -6,93 +6,169 @@ struct SettingsView: View {
     @State private var isClearingHistory = false
 
     var body: some View {
-        SettingsPage {
-            SettingsGroup(L10n.text("账户")) {
+        SettingsPage(maxContentWidth: 900) {
+            NavigationLink { SubscriptionQuotaView() } label: {
+                SettingsRow(icon: "creditcard", title: L10n.text("订阅与额度"))
+            }
+            .padding(.horizontal, 4)
+            .background(ToraColor.settingsPlanSurface, in: RoundedRectangle(cornerRadius: 24))
+            .accessibilityIdentifier("settings-subscription-quota")
+
+            SettingsGroup(outlined: true) {
                 NavigationLink {
                     AccountSettingsView(isClearingHistory: $isClearingHistory)
                 } label: {
                     SettingsRow(icon: "person.crop.circle", title: L10n.text("账号管理"),
-                                value: model.account?.displayName ?? L10n.text("未登录"))
+                                value: model.account?.displayName ?? L10n.text("未登录"), avatar: model.account)
                 }
-                .simultaneousGesture(TapGesture().onEnded { ToraHaptics.tap() })
+                .accessibilityIdentifier("settings-account")
+                if model.canUseAccount {
+                    SettingsDivider()
+                    NavigationLink {
+                        AccountDevicesView()
+                    } label: {
+                        SettingsRow(icon: "iphone.and.arrow.forward", title: L10n.text("设备管理"))
+                    }
+                    .accessibilityIdentifier("settings-devices")
+                }
+            }
+
+            SettingsGroup(L10n.text("对话与语音"), outlined: true) {
+                if !model.isSpecialEdition {
+                    SettingsPickerRow(icon: "cpu", title: L10n.text("选择模型"), selection: chatModelSelection,
+                                      selectionDescription: model.composerModelOptions.first { $0.id == model.composerModelSelectionID }?.name) {
+                        if model.composerModelSelectionID == nil { Text(L10n.text("未选择")).tag("") }
+                        ForEach(model.composerModelOptions) { option in Text(option.name).tag(option.id) }
+                    }
+                    .disabled(mutationsUnavailable || !model.canUseAccount || model.isVoiceBusy)
+                    .accessibilityIdentifier("settings-chat-model")
+                    SettingsDivider()
+                    NavigationLink {
+                        CustomModelsSettingsView(isClearingHistory: $isClearingHistory)
+                    } label: {
+                        SettingsRow(icon: "slider.horizontal.3", title: L10n.text("模型管理"))
+                    }
+                    .disabled(!model.canUseAccount || model.isStopping || model.isBootstrapping || model.isSigningOut || isClearingHistory)
+                    SettingsDivider()
+                }
+                NavigationLink { MobileAgentsView() } label: {
+                    SettingsRow(icon: "person.crop.square", title: L10n.text("智能体"))
+                }
+                .accessibilityIdentifier("settings-agents")
+                .disabled(!model.canUseAccount)
                 SettingsDivider()
+                NavigationLink { MemorySettingsView() } label: {
+                    SettingsRow(icon: "brain.head.profile", title: L10n.text("记忆与偏好"))
+                }
+                .accessibilityIdentifier("settings-memory")
+                SettingsDivider()
+                NavigationLink { VoiceSettingsView() } label: {
+                    SettingsRow(icon: "waveform", title: L10n.text("语音设置"))
+                }
+            }
+
+            SettingsGroup(L10n.text("通用"), outlined: true) {
+                SettingsPickerRow(icon: "circle.lefthalf.filled", title: L10n.text("外观"), selection: $model.appearance,
+                                  selectionDescription: model.appearance.title) {
+                    ForEach(AppAppearance.allCases, id: \.self) { appearance in Text(appearance.title).tag(appearance) }
+                }
+                SettingsDivider()
+                Button {
+                    ToraHaptics.tap()
+                    guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+                    UIApplication.shared.open(url)
+                } label: {
+                    SettingsRow(icon: "globe", title: L10n.text("语言"), value: model.language.nativeName)
+                }
+                .accessibilityIdentifier("app-language-settings")
+                SettingsDivider()
+                NavigationLink { NotificationSettingsView() } label: {
+                    SettingsRow(icon: "bell.badge", title: L10n.text("通知"))
+                }
+                .accessibilityIdentifier("settings-notifications")
+                SettingsDivider()
+                NavigationLink { SystemIntegrationSettingsView() } label: {
+                    SettingsRow(icon: "capsule.portrait", title: L10n.text("灵动岛与系统搜索"))
+                }
+                .accessibilityIdentifier("settings-system-integration")
+            }
+
+            SettingsGroup(L10n.text("数据与隐私"), outlined: true) {
                 NavigationLink {
                     DataSettingsView(isClearingHistory: $isClearingHistory)
                 } label: {
                     SettingsRow(icon: "externaldrive", title: L10n.text("数据管理"))
                 }
-                .simultaneousGesture(TapGesture().onEnded { ToraHaptics.tap() })
-            }
-
-            SettingsGroup(L10n.text("应用"), footer: model.isGenerating ? L10n.text("回答生成中，可查看模型设置；停止后可修改配置。") : nil) {
-                SettingsPickerRow(icon: "circle.lefthalf.filled", title: L10n.text("外观"), selection: $model.appearance, selectionDescription: model.appearance.title) {
-                    ForEach(AppAppearance.allCases, id: \.self) { appearance in
-                        Text(appearance.title).tag(appearance)
-                    }
-                }
+                .accessibilityIdentifier("settings-data-management")
                 SettingsDivider()
-                NavigationLink {
-                    AppLanguageSettingsView()
+                Button {
+                    ToraHaptics.tap()
+                    model.reviewAIDataSharingInSettings()
                 } label: {
-                    SettingsRow(icon: "globe", title: L10n.text("语言"), value: model.language.nativeName)
+                    SettingsRow(icon: "hand.raised", title: L10n.text("第三方 AI 数据授权"),
+                                value: model.canUseAccount ? model.aiDataSharingStatus : nil)
                 }
-                .accessibilityIdentifier("app-language-settings")
-                .simultaneousGesture(TapGesture().onEnded { ToraHaptics.tap() })
-                SettingsDivider()
-                NavigationLink {
-                    CustomModelsSettingsView(isClearingHistory: $isClearingHistory)
-                } label: {
-                    SettingsRow(icon: "cpu", title: L10n.text("模型管理"), value: L10n.text("\(model.customModels.count) 个自定义"))
-                }
-                .disabled(!model.canUseAccount || model.isStopping || model.isBootstrapping || model.isSigningOut || isClearingHistory)
-                .simultaneousGesture(TapGesture().onEnded { ToraHaptics.tap() })
-            }
-
-            SettingsGroup {
-                ImageQuotaLabel(showIcon: true)
-                    .padding(.horizontal, 16).frame(minHeight: 54)
-            }
-
-            SettingsGroup(L10n.text("语音")) {
-                SettingsPickerRow(icon: "speaker.wave.2", title: L10n.text("朗读音色"), selection: $model.readoutVoice, selectionDescription: model.readoutVoice.title) {
-                    ForEach(SpeechVoice.allCases) { voice in Text(voice.title).tag(voice) }
-                }
-            }
-
-            SettingsGroup(L10n.text("关于")) {
-                SettingsRow(icon: "info.circle", title: L10n.text("当前版本"), value: appVersion, showsChevron: false)
-                SettingsDivider()
-                Link(destination: SettingsLinks.terms) {
-                    SettingsRow(icon: "doc.text", title: L10n.text("服务协议"))
-                }
-                .simultaneousGesture(TapGesture().onEnded { ToraHaptics.tap() })
-                SettingsDivider()
-                Link(destination: SettingsLinks.privacy) {
-                    SettingsRow(icon: "hand.raised", title: L10n.text("隐私政策"))
-                }
-                .simultaneousGesture(TapGesture().onEnded { ToraHaptics.tap() })
-            }
-
-            SettingsGroup {
-                NavigationLink {
-                    AppHelpView()
-                } label: {
-                    SettingsRow(icon: "questionmark.circle", title: L10n.text("帮助与反馈"))
-                }
-                .simultaneousGesture(TapGesture().onEnded { ToraHaptics.tap() })
+                .accessibilityIdentifier("settings-ai-data-sharing")
+                .disabled(!model.canUseAccount)
             }
 
             if model.account != nil {
-                SettingsGroup {
-                    SettingsSignOutRow(isUnavailable: mutationsUnavailable)
-                }
+                SettingsGroup(outlined: true) { SettingsSignOutRow(isUnavailable: mutationsUnavailable) }
             }
         }
         .navigationTitle(L10n.text("设置"))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Link(destination: SettingsLinks.feedback) {
+                        Label(L10n.text("前往 GitHub Issues"), systemImage: "questionmark.circle")
+                    }
+                    Link(destination: SettingsLinks.terms) {
+                        Label(L10n.text("服务协议"), systemImage: "doc.text")
+                    }
+                    Link(destination: SettingsLinks.privacy) {
+                        Label(L10n.text("隐私政策"), systemImage: "lock.shield")
+                    }
+                    Divider()
+                    Button {
+                        UIPasteboard.general.string = "Covey \(appVersion)"
+                        ToraHaptics.tap()
+                    } label: {
+                        Label("Covey \(appVersion)", systemImage: "doc.on.doc")
+                    }
+                    .accessibilityHint(L10n.text("复制"))
+                } label: {
+                    Label(L10n.text("关于"), systemImage: "info.circle").labelStyle(.iconOnly)
+                }
+                .accessibilityIdentifier("settings-information")
+            }
+        }
         .interactiveDismissDisabled(isClearingHistory || model.isSigningOut)
+        .navigationDestination(isPresented: showsSharingDisclosure) {
+            if let disclosure = model.aiDataDisclosure, disclosure.presentation == .settings {
+                AIDataSharingView(disclosure: disclosure)
+            }
+        }
         .onChange(of: model.appearance) { _, _ in ToraHaptics.selection() }
-        .onChange(of: model.readoutVoice) { _, _ in ToraHaptics.selection() }
+    }
+
+    private var showsSharingDisclosure: Binding<Bool> {
+        Binding(get: {
+            model.aiDataDisclosure?.presentation == .settings
+        }, set: { isPresented in
+            if !isPresented, let disclosure = model.aiDataDisclosure, disclosure.presentation == .settings {
+                model.dismissAIDataDisclosure(disclosure.id)
+            }
+        })
+    }
+
+    private var chatModelSelection: Binding<String> {
+        Binding(get: { model.composerModelSelectionID ?? "" }, set: { id in
+            guard id != model.composerModelSelectionID,
+                  let option = model.composerModelOptions.first(where: { $0.id == id }) else { return }
+            Task { await model.chooseModel(option) }
+        })
     }
 
     private var mutationsUnavailable: Bool {
@@ -104,45 +180,6 @@ struct SettingsView: View {
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
         if let version, let build { return "\(version) (\(build))" }
         return version ?? build ?? L10n.text("未提供")
-    }
-}
-
-private struct AppLanguageSettingsView: View {
-    @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        List {
-            Section {
-                ForEach(AppLanguage.allCases) { language in
-                    Button {
-                        ToraHaptics.selection()
-                        model.language = language
-                        dismiss()
-                    } label: {
-                        HStack(spacing: 12) {
-                            Text(language.nativeName)
-                                .foregroundStyle(ToraColor.ink)
-                            Spacer(minLength: 12)
-                            if model.language == language {
-                                Image(systemName: "checkmark").foregroundStyle(ToraColor.ink)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("app-language-" + language.rawValue)
-                    .accessibilityAddTraits(model.language == language ? .isSelected : [])
-                }
-            } footer: {
-                Text(L10n.text("更改界面语言不会翻译你的聊天内容。"))
-            }
-        }
-        .settingsList()
-        .navigationTitle(L10n.text("语言"))
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -207,6 +244,7 @@ private struct AccountSettingsView: View {
     @EnvironmentObject private var model: AppModel
     @Binding var isClearingHistory: Bool
     @State private var refreshTask: Task<Void, Never>?
+    @State private var showsPolls = false
     @StateObject private var appleAuthorization = AppleAccountAuthorization()
 
     var body: some View {
@@ -216,7 +254,7 @@ private struct AccountSettingsView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(account.displayName)
                             .font(.body.weight(.medium))
-                        Text(account.email)
+                        Text(account.email.isEmpty ? L10n.text("未绑定邮箱") : account.email)
                             .font(.subheadline)
                             .foregroundStyle(ToraColor.stone)
                             .textSelection(.enabled)
@@ -228,19 +266,15 @@ private struct AccountSettingsView: View {
                 SettingsGroup("Apple") {
                     SettingsRow(icon: "apple.logo", title: "Apple", value: model.appleAccountLink?.linked == true ? L10n.text("已连接") : L10n.text("未连接"), showsChevron: false)
                     if model.appleAccountLink?.linked != true {
-                        AppleAccountButton(authorization: appleAuthorization, model: model, linking: true, enabled: !mutationsUnavailable)
+                        AppleAccountButton(authorization: appleAuthorization, model: model, linking: true,
+                                           enabled: !mutationsUnavailable)
                             .frame(height: 48).padding(14)
                     }
                 }
                 .task { await model.refreshAppleAccountLink() }
 
                 SettingsGroup(L10n.text("账号连接"), footer: model.isGenerating ? L10n.text("请先停止当前回答，再更改账号设置。") : nil) {
-                    if account.banned == true {
-                        SettingsNotice(account.banReason ?? L10n.text("此账号目前不可用。"), isWarning: true)
-                        SettingsDivider()
-                    } else if !model.sessionVerified && !model.isRefreshingModels {
-                        SettingsNotice(L10n.text("尚未确认账号连接。请刷新账号；若登录已过期，请重新登录。"))
-                        SettingsDivider()
+                    if account.banned != true && !model.sessionVerified && !model.isRefreshingModels {
                         Button { ToraHaptics.tap(); model.sheet = .login } label: {
                             SettingsRow(icon: "person.crop.circle.badge.checkmark", title: L10n.text("重新登录"))
                         }
@@ -253,7 +287,7 @@ private struct AccountSettingsView: View {
                         refreshTask?.cancel()
                         refreshTask = Task { @MainActor in
                             guard !Task.isCancelled, owner == model.owner else { return }
-                            await model.refreshAccount()
+                            await model.refreshAccount(reportConnectionFailure: true)
                         }
                     } label: {
                         SettingsRow(icon: "arrow.clockwise", title: model.isRefreshingModels ? L10n.text("正在刷新…") : L10n.text("刷新账号与官方模型"),
@@ -269,18 +303,41 @@ private struct AccountSettingsView: View {
                     }
                 }
 
+                if showsPolls {
+                    SettingsGroup {
+                        NavigationLink { AccountPollsView() } label: {
+                            SettingsRow(icon: "checklist", title: L10n.text("投票"))
+                        }
+                    }
+                }
+
                 SettingsGroup {
                     SettingsSignOutRow(isUnavailable: mutationsUnavailable)
                 }
             } else {
                 SettingsGroup(L10n.text("账户")) {
-                    SettingsNotice(L10n.text("请先登录 Tora 并确认账号连接，再使用官方、自定义或 ChatGPT 账户模型。"))
+                    SettingsNotice(L10n.text("请先登录 Covey 并确认账号连接，再使用官方、自定义或 ChatGPT 账户模型。"))
                     SettingsDivider()
                     Button { ToraHaptics.tap(); model.sheet = .login } label: {
-                        SettingsRow(icon: "person.crop.circle", title: L10n.text("登录 Tora"))
+                        SettingsRow(icon: "person.crop.circle", title: L10n.text("登录 Covey"))
                     }
                     .disabled(mutationsUnavailable)
                 }
+            }
+        }
+            .safeAreaInset(edge: .bottom) {
+                NavigationLink { DeleteAccountView() } label: {
+                    Text(L10n.text("注销账号")).font(.footnote).foregroundStyle(.red).frame(minHeight: 44)
+                }
+                .frame(maxWidth: .infinity).background(ToraColor.paper)
+            }
+        .task(id: model.owner + String(model.canUseAccount)) {
+            showsPolls = false
+            guard model.canUseAccount else { return }
+            let owner = model.owner
+            let config = try? await model.accountDataService().pollConfig()
+            if !Task.isCancelled, owner == model.owner {
+                showsPolls = config?.enabled == true && config?.entryVisible == true
             }
         }
         .navigationTitle(L10n.text("账号管理"))
@@ -304,17 +361,8 @@ private struct DataSettingsView: View {
 
     var body: some View {
         SettingsPage {
-            SettingsGroup(L10n.text("当前身份")) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(model.account?.email ?? L10n.text("未登录身份"))
-                        .font(.body)
-                    Text(model.serviceURL)
-                        .font(.subheadline)
-                        .foregroundStyle(ToraColor.stone)
-                }
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(18)
+            SettingsGroup {
+                NavigationLink { ConversationTransferView() } label: { SettingsRow(icon: "square.and.arrow.up", title: L10n.text("导入与导出")) }
             }
             SettingsGroup(L10n.text("本机聊天记录")) {
                 if model.storageError != nil {
@@ -388,20 +436,21 @@ private struct CustomModelsSettingsView: View {
             } else {
                 if model.isGenerating {
                     Section {
-                        Text(L10n.text("请先停止当前回答，再添加、编辑或启用模型。仍可查看 ChatGPT 账户并显式断开连接。"))
+                        Text(L10n.text("请先停止当前回答，再添加、编辑或启用模型。"))
                             .font(.subheadline)
                             .foregroundStyle(ToraColor.stone)
                     }
                     .listRowBackground(ToraColor.settingsCard)
                 }
                 Section {
-                    if model.customModels.isEmpty {
+                    let availableModels = model.customModels.filter { !$0.option.isGPTModel }
+                    if availableModels.isEmpty {
                         Text(L10n.text("选择服务商，读取模型目录后多选添加，也可以手填准确的模型 ID。"))
                             .font(.subheadline)
                             .foregroundStyle(ToraColor.stone)
                             .padding(.vertical, 6)
                     }
-                    ForEach(model.customModels) { custom in
+                    ForEach(availableModels) { custom in
                         SettingsNavigationButton {
                             ToraHaptics.tap(); destination = .editor(custom.id)
                         } label: {
@@ -445,24 +494,26 @@ private struct CustomModelsSettingsView: View {
                 }
                 .listRowBackground(ToraColor.settingsCard)
 
-                Section {
-                    SettingsNavigationButton {
-                        ToraHaptics.tap(); destination = .chatGPT
-                    } label: {
-                        HStack(spacing: 12) {
-                            Label(L10n.text("ChatGPT 账户额度"), systemImage: "person.crop.circle.badge.checkmark")
-                            Spacer(minLength: 8)
-                            Text(chatGPTSummary)
-                                .font(.footnote)
-                                .foregroundStyle(ToraColor.stone)
+                if model.hasManageableChatGPTAccount {
+                    Section {
+                        SettingsNavigationButton {
+                            ToraHaptics.tap(); destination = .chatGPT
+                        } label: {
+                            HStack(spacing: 12) {
+                                Label(L10n.text("ChatGPT 账户额度"), systemImage: "person.crop.circle.badge.checkmark")
+                                Spacer(minLength: 8)
+                                Text(chatGPTSummary)
+                                    .font(.footnote)
+                                    .foregroundStyle(ToraColor.stone)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
+                        .accessibilityIdentifier("model-management-chatgpt")
+                        .disabled(model.isStopping || model.isSigningOut || model.isBootstrapping || isClearingHistory)
                     }
-                    .accessibilityIdentifier("model-management-chatgpt")
-                    .disabled(model.isStopping || model.isSigningOut || model.isBootstrapping || isClearingHistory)
+                    .listRowBackground(ToraColor.settingsCard)
                 }
-                .listRowBackground(ToraColor.settingsCard)
             }
         }
         .settingsList()
@@ -507,7 +558,7 @@ private struct CustomModelsSettingsView: View {
 
     private var chatGPTSummary: String {
         guard let status = model.chatGPTStatus else { return L10n.text("查看连接") }
-        if status.needsReauth { return L10n.text("需重新授权") }
+        if status.needsReauth { return L10n.text("未连接") }
         return status.connected ? L10n.text("\(status.selectedModelIDs.count) 个已启用") : L10n.text("未连接")
     }
 
@@ -531,7 +582,6 @@ private struct ModelProviderPicker: View {
     @EnvironmentObject private var model: AppModel
     @State private var pageOwner: String?
     @State private var providerID: String?
-    @State private var showsChatGPT = false
 
     var body: some View {
         List {
@@ -565,17 +615,6 @@ private struct ModelProviderPicker: View {
                     Text(L10n.text("服务商地址与桌面端一致。自建网关请选择“自定义”；Ollama 需填写手机能够访问的 HTTPS 地址。"))
                 }
                 .listRowBackground(ToraColor.settingsCard)
-                Section {
-                    SettingsNavigationButton {
-                        ToraHaptics.tap(); showsChatGPT = true
-                    } label: {
-                        Label(L10n.text("ChatGPT 账户额度"), systemImage: "person.crop.circle.badge.checkmark")
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                    .disabled(model.isStopping || model.isBootstrapping)
-                }
-                .listRowBackground(ToraColor.settingsCard)
             }
         }
         .settingsList()
@@ -584,7 +623,6 @@ private struct ModelProviderPicker: View {
         .navigationDestination(item: $providerID) { id in
             CustomModelEditor(provider: ModelProvider.find(id))
         }
-        .navigationDestination(isPresented: $showsChatGPT) { ChatGPTAccountSettingsView() }
         .onAppear { if pageOwner == nil { pageOwner = model.owner } }
     }
 
@@ -599,10 +637,12 @@ private struct SettingsAuthenticationSection: View {
 
     var body: some View {
         Section {
-            Text(model.canUseAccount ? L10n.text("当前身份或模型记录已改变。请返回并重新打开模型管理，不会把旧页面的配置写入当前身份。") : model.account?.banned == true ? (model.account?.banReason ?? L10n.text("此账号目前不可用。")) : L10n.text("请先登录 Tora 并确认账号连接，再管理模型。"))
-                .font(.subheadline)
-                .foregroundStyle(ToraColor.stone)
-            Button(model.account == nil ? L10n.text("登录 Tora") : L10n.text("重新登录 Tora")) {
+            if !model.canUseAccount, model.account?.banned != true {
+                Text(L10n.text("请先登录 Covey 并确认账号连接，再管理模型。"))
+                    .font(.subheadline)
+                    .foregroundStyle(ToraColor.stone)
+            }
+            Button(model.account == nil ? L10n.text("登录 Covey") : L10n.text("重新登录 Covey")) {
                 ToraHaptics.tap()
                 model.sheet = .login
             }
@@ -615,7 +655,7 @@ private struct SettingsAuthenticationSection: View {
                     refreshTask?.cancel()
                     refreshTask = Task { @MainActor in
                         guard !Task.isCancelled, owner == model.owner else { return }
-                        await model.refreshAccount()
+                        await model.refreshAccount(reportConnectionFailure: true)
                     }
                 } label: {
                     HStack(spacing: 8) {
@@ -628,6 +668,10 @@ private struct SettingsAuthenticationSection: View {
             }
         }
         .listRowBackground(ToraColor.settingsCard)
+        .task {
+            if model.account?.banned == true { model.presentAccountSuspension() }
+            else if model.canUseAccount { model.showError() }
+        }
         .onDisappear { refreshTask?.cancel(); refreshTask = nil }
         .onChange(of: model.owner) { _, _ in refreshTask?.cancel(); refreshTask = nil }
     }
@@ -676,36 +720,9 @@ private struct SettingsSignOutRow: View {
 struct AppHelpView: View {
     var body: some View {
         SettingsPage {
-            SettingsGroup(L10n.text("独立聊天")) {
-                SettingsNotice(L10n.text("新建聊天会建立独立对话，可从历史记录继续之前的聊天。切换模型后，下一次发送会将当前对话交给新选择的模型。"))
-            }
-            SettingsGroup(L10n.text("三种模型来源")) {
-                SettingsNotice(L10n.text("请先登录 Tora 并确认账号连接，再使用官方、自定义或 ChatGPT 账户模型。"))
-            }
-            SettingsGroup(L10n.text("配置自己的模型")) {
-                SettingsNotice(L10n.text("在“设置 → 模型管理 → 添加模型”中选择服务商。预设服务商地址不可编辑；自建网关请选择“自定义”，填写兼容 Chat Completions 的 HTTPS 基础地址及所需前缀（如 /v1），不要附加 /chat/completions。Ollama 也必须使用手机可访问的 HTTPS 地址，127.0.0.1 不会连接电脑。"))
-                SettingsDivider()
-                SettingsNotice(L10n.text("按服务商要求填写 API Key，读取真实目录后可多选添加，也可以手填准确的模型 ID。勾选目录时优先保存勾选项，不会同时保存手填内容。GET /models 不发送聊天消息，也不代表已验证聊天能力。"))
-            }
-            SettingsGroup(L10n.text("网络与账号验证")) {
-                SettingsNotice(L10n.text("连接失败时，先检查网络与 HTTPS 地址。官方模型不可用时，可在“账号管理”刷新账号与官方模型；登录过期时重新登录，需要验证时选择“完成账号验证”。账号受限时请查看页面显示的原因。"))
-                SettingsDivider()
-                SettingsNotice(L10n.text("自定义模型报错时，核对基础地址、模型 ID 与密钥。若提示记录未保存，请检查设备存储空间，并在“设置 → 数据管理”中重试保存；不要将退出登录或清除记录作为修复保存问题的步骤。"))
-            }
-            SettingsGroup(L10n.text("手动反馈"), footer: L10n.text("由你在 GitHub 自行填写并提交。打开链接不会自动发送聊天记录、密钥或诊断信息；请勿在公开问题中填写密码、API Key 或其他敏感信息。")) {
+            SettingsGroup {
                 Link(destination: SettingsLinks.feedback) {
                     SettingsRow(icon: "bubble.left.and.bubble.right", title: L10n.text("前往 GitHub Issues"))
-                }
-                .simultaneousGesture(TapGesture().onEnded { ToraHaptics.tap() })
-            }
-            SettingsGroup(L10n.text("协议与隐私")) {
-                Link(destination: SettingsLinks.terms) {
-                    SettingsRow(icon: "doc.text", title: L10n.text("服务协议"))
-                }
-                .simultaneousGesture(TapGesture().onEnded { ToraHaptics.tap() })
-                SettingsDivider()
-                Link(destination: SettingsLinks.privacy) {
-                    SettingsRow(icon: "hand.raised", title: L10n.text("隐私政策"))
                 }
                 .simultaneousGesture(TapGesture().onEnded { ToraHaptics.tap() })
             }
@@ -715,10 +732,10 @@ struct AppHelpView: View {
     }
 }
 
-private enum SettingsLinks {
+enum SettingsLinks {
     static let terms = URL(string: "https://cogniticteam.com/terms/")!
     static let privacy = URL(string: "https://cogniticteam.com/privacy/")!
-    static let feedback = URL(string: "https://github.com/ToraAgent/Tora/issues")!
+    static let feedback = URL(string: "https://github.com/CogniticTeam/ToraAI/issues")!
 }
 
 /// Own the complete row, including the chevron and padding, as a single native button.
@@ -745,10 +762,12 @@ private struct SettingsNavigationButton<Label: View>: View {
     }
 }
 
-private struct SettingsPage<Content: View>: View {
+struct SettingsPage<Content: View>: View {
+    private let maxContentWidth: CGFloat
     private let content: Content
 
-    init(@ViewBuilder content: () -> Content) {
+    init(maxContentWidth: CGFloat = ToraLayout.contentWidth, @ViewBuilder content: () -> Content) {
+        self.maxContentWidth = maxContentWidth
         self.content = content()
     }
 
@@ -760,7 +779,7 @@ private struct SettingsPage<Content: View>: View {
             .padding(.horizontal, 16)
             .padding(.top, 16)
             .padding(.bottom, 28)
-            .frame(maxWidth: ToraLayout.contentWidth)
+            .frame(maxWidth: maxContentWidth)
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.plain)
@@ -769,14 +788,16 @@ private struct SettingsPage<Content: View>: View {
     }
 }
 
-private struct SettingsGroup<Content: View>: View {
+struct SettingsGroup<Content: View>: View {
     private let title: String?
     private let footer: String?
+    private let outlined: Bool
     private let content: Content
 
-    init(_ title: String? = nil, footer: String? = nil, @ViewBuilder content: () -> Content) {
+    init(_ title: String? = nil, footer: String? = nil, outlined: Bool = false, @ViewBuilder content: () -> Content) {
         self.title = title
         self.footer = footer
+        self.outlined = outlined
         self.content = content()
     }
 
@@ -793,6 +814,12 @@ private struct SettingsGroup<Content: View>: View {
             }
             .background(ToraColor.settingsCard, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay {
+                if outlined {
+                    RoundedRectangle(cornerRadius: 24).strokeBorder(ToraColor.line.opacity(0.72))
+                        .allowsHitTesting(false)
+                }
+            }
             if let footer {
                 Text(footer)
                     .font(.footnote)
@@ -804,21 +831,27 @@ private struct SettingsGroup<Content: View>: View {
     }
 }
 
-private struct SettingsRow: View {
+struct SettingsRow: View {
     @Environment(\.isEnabled) private var isEnabled
     var icon: String
     var title: String
     var value: String? = nil
+    var avatar: AccountProfile? = nil
     var showsChevron = true
     var isDestructive = false
     var isLoading = false
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 20))
-                .frame(width: 24, height: 24)
-                .accessibilityHidden(true)
+            Group {
+                if let avatar {
+                    AccountAvatar(profile: avatar, size: 28)
+                } else {
+                    Image(systemName: icon).font(.system(size: 20))
+                }
+            }
+            .frame(width: 24, height: 24)
+            .accessibilityHidden(true)
             Text(title)
                 .font(.body)
                 .fixedSize(horizontal: false, vertical: true)
@@ -850,7 +883,7 @@ private struct SettingsRow: View {
     }
 }
 
-private struct SettingsDivider: View {
+struct SettingsDivider: View {
     var body: some View {
         Rectangle()
             .fill(ToraColor.settingsSeparator)
@@ -893,7 +926,6 @@ private struct CustomModelEditor: View {
     @State private var inputPreset: MediaInputPreset
     @State private var selectedIDs = Set<String>()
     @State private var catalogQuery = ""
-    @State private var errorMessage: String?
     @State private var readingTask: Task<Void, Never>?
     @State private var readingID: UUID?
     @State private var confirmsRemoval = false
@@ -901,8 +933,6 @@ private struct CustomModelEditor: View {
     @State private var editorOwner: String?
     @State private var isVisible = false
     @State private var isSaving = false
-    @State private var showsSaveError = false
-    @State private var saveErrorMessage = ""
     @FocusState private var focusedField: Field?
 
     private enum Field { case address, key, filter, name, modelID }
@@ -934,10 +964,6 @@ private struct CustomModelEditor: View {
                 credentialSection
                 catalogSection
                 manualSection
-                if let errorMessage {
-                    Section { SettingsInlineError(message: errorMessage) }
-                        .listRowBackground(ToraColor.settingsCard)
-                }
                 if let original {
                     Section {
                         Button(L10n.text("移除此模型"), role: .destructive) {
@@ -979,18 +1005,12 @@ private struct CustomModelEditor: View {
         .preference(key: ToraPanelConfirmationKey.self, value: true)
         .preference(key: ToraPanelBusyKey.self, value: readingID != nil || isSaving)
         .interactiveDismissDisabled(readingID != nil || isSaving)
-        .alert(L10n.text("无法保存模型"), isPresented: $showsSaveError) {
-            Button(L10n.text("好"), role: .cancel) { ToraHaptics.tap() }
-        } message: {
-            Text(saveErrorMessage)
-        }
         .animation(ToraMotion.page(reduceMotion: reduceMotion), value: catalogIDs)
         .onAppear {
             isVisible = true
             if editorOwner == nil { editorOwner = model.owner }
         }
         .onChange(of: value) { previous, updated in
-            errorMessage = nil
             if previous.baseURL != updated.baseURL { invalidateCatalog() }
             if updated.name.count > 80 { value.name = String(updated.name.prefix(80)) }
             if updated.model.count > 200 { value.model = String(updated.model.prefix(200)) }
@@ -1002,7 +1022,6 @@ private struct CustomModelEditor: View {
             isVisible = false
             cancelReading()
             isSaving = false
-            showsSaveError = false
             apiKey = ""
             confirmsRemoval = false
             removalOwner = nil
@@ -1065,7 +1084,7 @@ private struct CustomModelEditor: View {
                     .simultaneousGesture(TapGesture().onEnded { ToraHaptics.tap() })
             }
         } header: {
-            Text("API Key")
+            Text(L10n.text("API 密钥"))
         } footer: {
             if !provider.requiresKey {
                 Text(L10n.text("此服务商不强制要求 API Key；若网关需要认证，可在此填写。留空仅复用当前身份已保存的同源密钥，密钥不会回显。"))
@@ -1239,7 +1258,7 @@ private struct CustomModelEditor: View {
     private func chooseCatalogID(_ id: String) {
         guard !fieldsDisabled else { return }
         if original == nil && !selectedIDs.contains(id) && selectedIDs.count >= 200 {
-            errorMessage = L10n.text("每次最多添加 200 个模型，请先保存当前勾选。")
+            model.showError()
             ToraHaptics.warning()
             return
         }
@@ -1271,9 +1290,7 @@ private struct CustomModelEditor: View {
             dismiss()
         } catch {
             isSaving = false
-            saveErrorMessage = settingsErrorMessage(error, fallback: L10n.text("无法保存模型，请检查输入及本机凭据后重试。"))
-            errorMessage = saveErrorMessage
-            showsSaveError = true
+            model.show(error)
             ToraHaptics.warning()
         }
     }
@@ -1286,7 +1303,7 @@ private struct CustomModelEditor: View {
             ToraHaptics.success()
             dismiss()
         } catch {
-            errorMessage = settingsErrorMessage(error, fallback: L10n.text("无法移除模型，请稍后重试。"))
+            model.show(error)
         }
         removalOwner = nil
     }
@@ -1295,7 +1312,7 @@ private struct CustomModelEditor: View {
         guard !fieldsDisabled, isVisible, let owner = editorOwner, owner == model.owner else { return }
         do { try validateConnection() }
         catch {
-            errorMessage = settingsErrorMessage(error, fallback: L10n.text("请检查服务地址与 API Key。"))
+            model.show(error)
             ToraHaptics.warning()
             return
         }
@@ -1304,7 +1321,7 @@ private struct CustomModelEditor: View {
         let key = apiKey
         let request = UUID()
         readingID = request
-        errorMessage = nil
+
         readingTask = Task { @MainActor in
             defer {
                 if readingID == request { readingID = nil; readingTask = nil }
@@ -1320,7 +1337,7 @@ private struct CustomModelEditor: View {
                 ToraHaptics.success()
             } catch {
                 guard isCurrentRead(request, owner: owner), !(error is CancellationError) else { return }
-                errorMessage = settingsErrorMessage(error, fallback: L10n.text("读取模型目录失败，请检查网络后重试，或手填准确的模型 ID。"))
+                model.show(error)
             }
         }
     }
@@ -1341,7 +1358,7 @@ private struct CustomModelEditor: View {
         catalogInputTypes = [:]
         selectedIDs = []
         catalogQuery = ""
-        errorMessage = nil
+
     }
 
     private func invalidateIdentity() {
@@ -1354,24 +1371,20 @@ private struct CustomModelEditor: View {
 
 struct ChatGPTAccountSettingsView: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pageOwner: String?
     @State private var isVisible = false
     @State private var operation: Operation?
     @State private var operationID: UUID?
     @State private var workTask: Task<Void, Never>?
-    @State private var loginFlow: ChatGPTDeviceFlow?
-    @State private var copiedCode = false
     @State private var catalog: [ChatGPTCatalogModel] = []
     @State private var selectedIDs = Set<String>()
     @State private var catalogQuery = ""
-    @State private var errorMessage: String?
     @State private var confirmsDisconnect = false
     @State private var disconnectOwner: String?
 
     private enum Operation: Equatable {
-        case refreshing, startingLogin, waitingForAuthorization, loadingCatalog, saving, disconnecting
+        case refreshing, loadingCatalog, saving, disconnecting
     }
 
     var body: some View {
@@ -1380,17 +1393,10 @@ struct ChatGPTAccountSettingsView: View {
                 SettingsAuthenticationSection()
             } else {
                 connectionSection
-                if let flow = loginFlow {
-                    authorizationSection(flow)
-                }
                 if model.chatGPTStatus?.connected == true && model.chatGPTStatus?.needsReauth != true {
                     catalogSection
                 }
-                if let errorMessage {
-                    Section { SettingsInlineError(message: errorMessage) }
-                        .listRowBackground(ToraColor.settingsCard)
-                }
-                if model.chatGPTStatus?.connected == true || model.chatGPTStatus?.needsReauth == true {
+                if model.hasManageableChatGPTAccount {
                     Section {
                         Button(L10n.text("断开 ChatGPT 连接"), role: .destructive) {
                             disconnectOwner = model.owner
@@ -1418,7 +1424,6 @@ struct ChatGPTAccountSettingsView: View {
         .preference(key: ToraPanelConfirmationKey.self, value: true)
         .preference(key: ToraPanelBusyKey.self, value: operation != nil)
         .interactiveDismissDisabled(operation != nil)
-        .animation(ToraMotion.page(reduceMotion: reduceMotion), value: loginFlow?.id)
         .animation(ToraMotion.page(reduceMotion: reduceMotion), value: catalog.map(\.id))
         .onAppear {
             isVisible = true
@@ -1435,17 +1440,14 @@ struct ChatGPTAccountSettingsView: View {
             if !allowed { invalidateIdentity() }
             else if isVisible && pageOwner == model.owner { refreshConnection(userInitiated: false) }
         }
-        .onChange(of: model.isGenerating) { _, generating in
-            if generating && (operation == .startingLogin || operation == .waitingForAuthorization) {
-                cancelWork()
-                errorMessage = L10n.text("回答已开始，设备授权已取消。请先停止回答后重新连接。")
-            }
+        .onChange(of: model.chatGPTStatus?.needsReauth == true, initial: true) { _, needsReauth in
+            if needsReauth { model.showError() }
         }
         .confirmationDialog(L10n.text("断开 ChatGPT 连接？"), isPresented: $confirmsDisconnect, titleVisibility: .visible) {
             Button(L10n.text("断开连接"), role: .destructive, action: disconnect)
             Button(L10n.text("取消"), role: .cancel) { ToraHaptics.tap(); clearDisconnect() }
         } message: {
-            Text(L10n.text("将移除此设备上当前身份的 ChatGPT 授权。若正在使用 ChatGPT 生成回答，该回答会停止，已收到的内容会保留。之后需重新授权才能继续使用。"))
+            Text(L10n.text("将移除此设备上当前身份的 ChatGPT 授权。若正在使用 ChatGPT 生成回答，该回答会停止，已收到的内容会保留。"))
         }
     }
 
@@ -1455,7 +1457,7 @@ struct ChatGPTAccountSettingsView: View {
                 Text(L10n.text("连接状态"))
                 Spacer(minLength: 8)
                 Text(connectionTitle)
-                    .foregroundStyle(model.chatGPTStatus?.needsReauth == true ? ToraColor.danger : ToraColor.stone)
+                    .foregroundStyle(ToraColor.stone)
             }
             .frame(minHeight: 44)
             if let status = model.chatGPTStatus, !status.email.isEmpty {
@@ -1466,31 +1468,21 @@ struct ChatGPTAccountSettingsView: View {
                     .textSelection(.enabled)
                     .frame(minHeight: 44, alignment: .leading)
             }
-            if model.chatGPTStatus?.needsReauth == true {
-                Text(L10n.text("ChatGPT 授权已失效，需要在 OpenAI 页面重新授权。"))
-                    .font(.subheadline)
-                    .foregroundStyle(ToraColor.stone)
-            }
             if model.isGenerating {
-                Text(L10n.text("回答生成中，停止后可连接或修改启用模型；你仍可显式断开连接。"))
+                Text(L10n.text("回答生成中，停止后可修改启用模型；你仍可断开连接。"))
                     .font(.subheadline)
                     .foregroundStyle(ToraColor.stone)
             }
-            if operation == .startingLogin || operation == .refreshing || operation == .disconnecting || operation == .saving {
+            if operation == .refreshing || operation == .disconnecting || operation == .saving {
                 ProgressView(operationTitle)
                     .frame(minHeight: 44)
-            }
-            if loginFlow == nil && (model.chatGPTStatus?.connected != true || model.chatGPTStatus?.needsReauth == true) {
-                Button(model.chatGPTStatus?.needsReauth == true ? L10n.text("重新授权 ChatGPT") : L10n.text("连接 ChatGPT 账户"), action: beginLogin)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .disabled(operation != nil || mutationUnavailable)
             }
             Button { refreshConnection(userInitiated: true) } label: {
                 Label(L10n.text("刷新连接与目录"), systemImage: "arrow.clockwise")
                     .frame(minWidth: 44, minHeight: 44)
             }
             .disabled(operation != nil || connectionUnavailable)
-            if operation != nil && operation != .waitingForAuthorization && operation != .saving && operation != .disconnecting {
+            if operation != nil && operation != .saving && operation != .disconnecting {
                 Button(L10n.text("取消当前操作")) {
                     ToraHaptics.tap()
                     cancelWork()
@@ -1499,52 +1491,6 @@ struct ChatGPTAccountSettingsView: View {
             }
         } header: {
             Text(L10n.text("ChatGPT 订阅"))
-        }
-        .listRowBackground(ToraColor.settingsCard)
-    }
-
-    private func authorizationSection(_ flow: ChatGPTDeviceFlow) -> some View {
-        Section {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(L10n.text("在 OpenAI 页面输入此一次性授权码"))
-                    .font(.subheadline)
-                    .foregroundStyle(ToraColor.stone)
-                Text(flow.userCode)
-                    .font(.system(.title2, design: .monospaced, weight: .semibold))
-                    .textSelection(.enabled)
-                    .privacySensitive()
-                    .accessibilityLabel(L10n.text("一次性授权码，\(flow.userCode)"))
-                Text(L10n.text("有效至 \(flow.expiresAt.formatted(.dateTime.hour().minute().locale(L10n.locale)))"))
-                    .font(.footnote)
-                    .foregroundStyle(ToraColor.stone)
-            }
-            .padding(.vertical, 6)
-            Button(action: copyCode) {
-                Label(copiedCode ? L10n.text("已复制授权码") : L10n.text("复制授权码"), systemImage: copiedCode ? "checkmark" : "doc.on.doc")
-                    .frame(minWidth: 44, minHeight: 44)
-            }
-            .disabled(flow.expiresAt <= Date() || connectionUnavailable)
-            Button { openAuthorization(flow) } label: {
-                Label(L10n.text("在浏览器中打开 OpenAI"), systemImage: "safari")
-                    .frame(minWidth: 44, minHeight: 44)
-            }
-            .disabled(flow.expiresAt <= Date() || connectionUnavailable)
-            HStack(spacing: 8) {
-                ProgressView()
-                Text(L10n.text("等待你在 OpenAI 页面完成授权…"))
-                    .font(.subheadline)
-                    .foregroundStyle(ToraColor.stone)
-            }
-            .frame(minHeight: 44)
-            Button(L10n.text("取消设备授权"), role: .cancel) {
-                ToraHaptics.tap()
-                cancelWork()
-            }
-            .frame(minWidth: 44, minHeight: 44)
-        } header: {
-            Text(L10n.text("设备授权"))
-        } footer: {
-            Text(L10n.text("仅打开服务返回的验证页面，不会把令牌或授权码拼进网址。页面会按服务要求的间隔检查结果；取消、离开此页或授权码过期后停止检查。"))
         }
         .listRowBackground(ToraColor.settingsCard)
     }
@@ -1623,14 +1569,13 @@ struct ChatGPTAccountSettingsView: View {
 
     private var connectionTitle: String {
         guard let status = model.chatGPTStatus else { return L10n.text("尚未读取") }
-        if status.needsReauth { return L10n.text("需要重新授权") }
+        if status.needsReauth { return L10n.text("未连接") }
         return status.connected ? L10n.text("已连接") : L10n.text("未连接")
     }
 
     private var operationTitle: String {
         switch operation {
         case .refreshing: L10n.text("正在读取连接状态…")
-        case .startingLogin: L10n.text("正在获取一次性授权码…")
         case .saving: L10n.text("正在保存启用模型…")
         case .disconnecting: L10n.text("正在断开连接…")
         default: L10n.text("正在处理…")
@@ -1654,56 +1599,13 @@ struct ChatGPTAccountSettingsView: View {
         run(.refreshing) { owner, request in
             await model.refreshChatGPTStatus()
             try checkCurrent(request, owner: owner)
-            catalog = model.chatGPTStatus?.models ?? []
+            catalog = model.chatGPTStatus?.models.filter { !ChatModel.isGPTModelID($0.id) } ?? []
             selectedIDs = Set(model.chatGPTStatus?.selectedModelIDs ?? []).intersection(Set(catalog.map(\.id)))
             guard model.chatGPTStatus?.connected == true, model.chatGPTStatus?.needsReauth != true else { return }
             operation = .loadingCatalog
             let items = try await model.fetchChatGPTModels()
             try checkCurrent(request, owner: owner)
             adoptCatalog(items)
-        }
-    }
-
-    private func beginLogin() {
-        guard !mutationUnavailable, operation == nil else { return }
-        ToraHaptics.tap()
-        copiedCode = false
-        catalog = []
-        selectedIDs = []
-        catalogQuery = ""
-        run(.startingLogin) { owner, request in
-            let flow = try await model.beginChatGPTLogin()
-            do { try checkCurrent(request, owner: owner) }
-            catch {
-                if owner == model.owner { await model.cancelChatGPTLogin(flow) }
-                throw error
-            }
-            loginFlow = flow
-            operation = .waitingForAuthorization
-            var interval = max(1, flow.interval)
-            while true {
-                try checkCurrent(request, owner: owner)
-                let remaining = flow.expiresAt.timeIntervalSinceNow
-                guard remaining > 0 else { throw ChatGPTAccountError.expired }
-                try await Task.sleep(for: .seconds(min(interval, remaining)))
-                try checkCurrent(request, owner: owner)
-                guard Date() < flow.expiresAt else { throw ChatGPTAccountError.expired }
-                let result = try await model.pollChatGPTLogin(flow)
-                try checkCurrent(request, owner: owner)
-                switch result {
-                case .pending(let nextInterval):
-                    interval = max(1, nextInterval)
-                case .connected:
-                    loginFlow = nil
-                    copiedCode = false
-                    operation = .loadingCatalog
-                    let items = try await model.fetchChatGPTModels()
-                    try checkCurrent(request, owner: owner)
-                    adoptCatalog(items)
-                    ToraHaptics.success()
-                    return
-                }
-            }
         }
     }
 
@@ -1725,7 +1627,7 @@ struct ChatGPTAccountSettingsView: View {
     private func toggleModel(_ id: String) {
         guard !mutationUnavailable, operation == nil else { return }
         if !selectedIDs.contains(id) && selectedIDs.count >= 200 {
-            errorMessage = L10n.text("每次最多启用 200 个模型，请先取消部分勾选。")
+            model.showError()
             ToraHaptics.warning()
             return
         }
@@ -1760,29 +1662,12 @@ struct ChatGPTAccountSettingsView: View {
         }
     }
 
-    private func copyCode() {
-        guard isVisible, canManage, pageOwner == model.owner, let flow = loginFlow, Date() < flow.expiresAt else { return }
-        UIPasteboard.general.setItems([[UIPasteboard.typeAutomatic: flow.userCode]], options: [.localOnly: true, .expirationDate: flow.expiresAt])
-        copiedCode = true
-        ToraHaptics.success()
-    }
-
-    private func openAuthorization(_ flow: ChatGPTDeviceFlow) {
-        guard isVisible, canManage, pageOwner == model.owner, loginFlow?.id == flow.id, Date() < flow.expiresAt else { return }
-        let owner = model.owner
-        ToraHaptics.tap()
-        openURL(flow.verificationURL) { accepted in
-            guard !accepted, isVisible, canManage, owner == model.owner, pageOwner == owner, loginFlow?.id == flow.id else { return }
-            errorMessage = L10n.text("无法打开系统浏览器。请检查系统限制后重试，或取消并重新获取授权码。")
-        }
-    }
-
     private func run(_ next: Operation, action: @escaping @MainActor (String, UUID) async throws -> Void) {
         guard isVisible, !connectionUnavailable, operation == nil, let owner = pageOwner, owner == model.owner else { return }
         let request = UUID()
         operationID = request
         operation = next
-        errorMessage = nil
+
         workTask = Task { @MainActor in
             defer {
                 if operationID == request { operationID = nil; operation = nil; workTask = nil }
@@ -1791,17 +1676,11 @@ struct ChatGPTAccountSettingsView: View {
                 try checkCurrent(request, owner: owner)
                 try await action(owner, request)
             } catch {
-                guard isCurrent(request, owner: owner) else { return }
-                if let flow = loginFlow {
-                    loginFlow = nil
-                    copiedCode = false
-                    await model.cancelChatGPTLogin(flow)
-                }
                 guard isCurrent(request, owner: owner), !(error is CancellationError) else { return }
                 await model.refreshChatGPTStatus()
                 guard isCurrent(request, owner: owner) else { return }
                 if model.chatGPTStatus?.needsReauth == true { catalog = []; selectedIDs = [] }
-                errorMessage = settingsErrorMessage(error, fallback: L10n.text("ChatGPT 操作未完成，请检查网络后重试。"))
+                model.show(error)
             }
         }
     }
@@ -1816,20 +1695,10 @@ struct ChatGPTAccountSettingsView: View {
     }
 
     private func cancelWork() {
-        let flow = loginFlow
-        let owner = pageOwner
         operationID = nil
         workTask?.cancel()
         workTask = nil
         operation = nil
-        loginFlow = nil
-        copiedCode = false
-        if let flow, let owner, owner == model.owner {
-            Task { @MainActor in
-                guard owner == model.owner else { return }
-                await model.cancelChatGPTLogin(flow)
-            }
-        }
     }
 
     private func clearDisconnect() {
@@ -1843,7 +1712,7 @@ struct ChatGPTAccountSettingsView: View {
         catalog = []
         selectedIDs = []
         catalogQuery = ""
-        errorMessage = nil
+
     }
 }
 
@@ -1888,24 +1757,6 @@ private struct SettingsModelCheckRow: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityValue(isSelected ? L10n.text("已勾选") : L10n.text("未勾选"))
     }
-}
-
-private struct SettingsInlineError: View {
-    let message: String
-
-    var body: some View {
-        Label(message, systemImage: "exclamationmark.circle")
-            .font(.subheadline)
-            .foregroundStyle(ToraColor.danger)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityElement(children: .combine)
-    }
-}
-
-private func settingsErrorMessage(_ error: Error, fallback: String) -> String {
-    if let error = error as? ChatError { return error.errorDescription ?? fallback }
-    if let error = error as? ChatGPTAccountError { return error.errorDescription ?? fallback }
-    return fallback
 }
 
 private extension View {

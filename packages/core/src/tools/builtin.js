@@ -7,9 +7,11 @@
 //
 // 安全：所有文件路径都经 resolveInRoots() 限制在工作目录（及显式放行的根）内；
 // bash 子进程不再继承完整 process.env（见 security.js）。
-import { readFileSync, writeFileSync, statSync, readdirSync, mkdirSync } from 'node:fs';
-import { relative, dirname } from 'node:path';
+import { readFileSync, statSync, readdirSync } from 'node:fs';
+import { relative, sep } from 'node:path';
 import { redact, resolveInRoots, cachedRoots } from '../security.js';
+import { loadEditableText, rememberText, savedSyntaxDiagnostic, textWriteFailure, writeTextAtomically } from './text-write.js';
+import { readTextPage, rememberDisplayedPage } from './text-read.js';
 import { acquireShell, installShellExitHook, runOnce, releaseShell } from './shell.js';
 import { sandboxOptionsForContext } from './shell-sandbox.js';
 import { gitIsWrite } from './git.js';
@@ -34,7 +36,7 @@ const ALIASES = {
   bash: 'Bash', shell: 'Bash', run: 'Bash',
   read: 'Read', readfile: 'Read', read_file: 'Read', cat: 'Read',
   write: 'Write', writefile: 'Write', write_file: 'Write',
-  edit: 'Edit', editfile: 'Edit', edit_file: 'Edit', replace: 'Edit',
+  edit: 'Edit', editlines: 'Edit', editfile: 'Edit', edit_file: 'Edit', replace: 'Edit',
   glob: 'Glob', ls: 'Glob', list: 'Glob',
   grep: 'Grep', rg: 'Grep',
   // 注意：search 曾映射到 Grep（当时还没有语义检索工具）。现在有了真正的
@@ -48,7 +50,8 @@ const ALIASES = {
   find_references: 'Lsp', references: 'Lsp', diagnostics: 'Lsp', hover: 'Lsp',
   browser: 'Browser', browse: 'Browser', web_browser: 'Browser', webbrowser: 'Browser',
   webpreview: 'WebPreview', web_preview: 'WebPreview',
-  computer: 'Computer', desktop: 'Computer', screen: 'Computer', mouse: 'Computer', keyboard: 'Computer'
+  computer: 'Computer', desktop: 'Computer', screen: 'Computer', mouse: 'Computer', keyboard: 'Computer',
+  toolsearch: 'ToolSearch', tool_search: 'ToolSearch', tooloutput: 'ToolOutput', tool_output: 'ToolOutput'
 };
 
 export function canonicalToolName(name) {
@@ -65,6 +68,7 @@ export function toolCategory(name, args = {}) {
   switch (canonicalToolName(name)) {
     case 'Read': case 'Glob': case 'Grep': case 'WebFetch': case 'WebSearch': case 'RepoMap':
     case 'Lsp': case 'Search': case 'WebPreview':
+    case 'ToolSearch': case 'ToolOutput':
       return 'read';
     case 'Write': case 'Edit':
       return 'write';
@@ -143,86 +147,103 @@ const rel = (ctx, abs) => {
   return r && !r.startsWith('..') ? r : abs;
 };
 
-/** 给 Write / Edit 生成一份极简 diff，让"先看改动"这件事有据可依 */
-export function miniDiff(oldText, newText, maxLines = 24) {
-  const a = String(oldText ?? '').split('\n');
-  const b = String(newText ?? '').split('\n');
-  let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) start++;
-  let endA = a.length - 1, endB = b.length - 1;
-  while (endA >= start && endB >= start && a[endA] === b[endB]) { endA--; endB--; }
-  const removed = a.slice(start, endA + 1);
-  const added = b.slice(start, endB + 1);
-  const lines = [];
-  const ctxLine = 2;
-  for (let i = Math.max(0, start - ctxLine); i < start; i++) lines.push(`  ${a[i]}`);
-  for (const l of removed.slice(0, maxLines)) lines.push(`- ${l}`);
-  if (removed.length > maxLines) lines.push(`- …(共删除 ${removed.length} 行)`);
-  for (const l of added.slice(0, maxLines)) lines.push(`+ ${l}`);
-  if (added.length > maxLines) lines.push(`+ …(共新增 ${added.length} 行)`);
-  return { diff: lines.join('\n'), added: added.length, removed: removed.length };
+// Offset of each physical line; a trailing LF does not create a diff line.
+function lineOffsets(text) {
+  const offsets = [0];
+  for (let pos = text.indexOf('\n'); pos !== -1; pos = text.indexOf('\n', pos + 1)) offsets.push(pos + 1);
+  return offsets;
 }
-
-// 字符偏移 → 行号（0-based）：off[i] 是第 i 行的起始偏移
-function lineOffsets(lines) {
-  const off = [0];
-  for (const l of lines) off.push(off[off.length - 1] + l.length + 1);
-  return off;
-}
-function lineOf(off, pos) {
-  let lo = 0, hi = off.length - 1;
-  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (off[mid] <= pos) lo = mid; else hi = mid - 1; }
+function lineOf(offsets, pos) {
+  let lo = 0, hi = offsets.length - 1;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi + 1) / 2);
+    if (offsets[mid] <= pos) lo = mid;
+    else hi = mid - 1;
+  }
   return lo;
 }
 
-/**
- * 标准 unified diff（进工具结果 metadata.diff，供前端渲染 diff 卡片和
- * 工具头部的 +N/-M 徽标；不给模型看 —— 模型侧仍用 miniDiff 的摘要，
- * 避免双份 diff 烧 token）。
- *
- * regions 可选（0-based 闭区间）：Edit replace_all 逐处出现传多个 hunk，
- * 行号两侧各自坐标（bStart 已含前面替换的行数漂移）；缺省时对全文
- * 首尾夹逼出单一区间（Write 覆盖 / Edit 单次替换）。
- * created=true 表示新文件：头用 /dev/null，纯 + 行。
- */
+// Each region uses half-open line intervals in the original and the edited text.
+function appendEditRegion(regions, aStart, aEnd, bStart, bEnd) {
+  const previous = regions.at(-1);
+  if (previous && aStart < previous.aEnd) {
+    previous.aEnd = Math.max(previous.aEnd, aEnd);
+    previous.bEnd = Math.max(previous.bEnd, bEnd);
+  } else {
+    regions.push({ aStart, aEnd, bStart, bEnd });
+  }
+}
+
+function diffLines(text) {
+  return String(text ?? '').match(/[^\n]*\n|[^\n]+$/g) ?? [];
+}
+
+// Generate both the model's bounded preview and the UI patch from the same rows.
+function renderFileDiff(oldText, newText, path, regions, created, maxPreview = 24) {
+  const a = diffLines(oldText);
+  const b = diffLines(newText);
+  const changes = [];
+  for (const region of regions ?? [{ aStart: 0, aEnd: a.length, bStart: 0, bEnd: b.length }]) {
+    let { aStart, bStart } = region;
+    let aEnd = Math.min(region.aEnd, a.length);
+    let bEnd = Math.min(region.bEnd, b.length);
+    while (aStart < aEnd && bStart < bEnd && a[aStart] === b[bStart]) { aStart++; bStart++; }
+    while (aStart < aEnd && bStart < bEnd && a[aEnd - 1] === b[bEnd - 1]) { aEnd--; bEnd--; }
+    if (aStart < aEnd || bStart < bEnd) changes.push({ aStart, aEnd, bStart, bEnd });
+  }
+
+  const lines = [created ? '--- /dev/null' : `--- a/${path}`, `+++ b/${path}`];
+  const preview = [];
+  const counts = { '+': 0, '-': 0, ' ': 0 };
+  function row(prefix, line) {
+    const endsInLF = line.endsWith('\n');
+    const body = endsInLF ? line.slice(0, -1) : line;
+    lines.push(prefix + body);
+    if (!endsInLF) lines.push('\\ No newline at end of file');
+    if (++counts[prefix] <= (prefix === ' ' ? 3 : maxPreview)) preview.push(`${prefix} ${body}`);
+  }
+
+  // Merge touching context windows into one hunk and emit unchanged rows only once.
+  const contextLines = 3;
+  for (let first = 0; first < changes.length;) {
+    let last = first;
+    while (last + 1 < changes.length && changes[last + 1].aStart - changes[last].aEnd <= 2 * contextLines) last++;
+    const start = changes[first];
+    const end = changes[last];
+    const pre = Math.min(start.aStart, contextLines);
+    const post = Math.min(a.length - end.aEnd, contextLines);
+    const aCount = end.aEnd - start.aStart + pre + post;
+    const bCount = end.bEnd - start.bStart + pre + post;
+    const aNo = start.aStart - pre + (aCount ? 1 : 0);
+    const bNo = start.bStart - pre + (bCount ? 1 : 0);
+    lines.push(`@@ -${aNo},${aCount} +${bNo},${bCount} @@`);
+    let cursor = start.aStart - pre;
+    for (let index = first; index <= last; index++) {
+      const change = changes[index];
+      for (let i = cursor; i < change.aStart; i++) row(' ', a[i]);
+      for (let i = change.aStart; i < change.aEnd; i++) row('-', a[i]);
+      for (let i = change.bStart; i < change.bEnd; i++) row('+', b[i]);
+      cursor = change.aEnd;
+    }
+    for (let i = cursor; i < cursor + post; i++) row(' ', a[i]);
+    first = last + 1;
+  }
+  const added = counts['+'], removed = counts['-'];
+  if (added > maxPreview || removed > maxPreview) preview.push(`…（共新增 ${added} 行，删除 ${removed} 行）`);
+  return { diff: lines.join('\n'), preview: preview.join('\n'), added, removed };
+}
+
+export function miniDiff(oldText, newText, maxLines = 24) {
+  const { preview, added, removed } = renderFileDiff(oldText, newText, '', null, false, maxLines);
+  return { diff: preview, added, removed };
+}
+
+// Public helper accepts the original inclusive region coordinates.
 export function fileDiff(oldText, newText, path, regions, created = false) {
-  const b = String(newText ?? '').split('\n');
-  if (created) {
-    return {
-      diff: [`--- /dev/null`, `+++ b/${path}`, `@@ -0,0 +1,${b.length} @@`, ...b.map((l) => `+${l}`)].join('\n'),
-      added: b.length, removed: 0
-    };
-  }
-  const a = String(oldText ?? '').split('\n');
-  if (!regions) {
-    let start = 0;
-    while (start < a.length && start < b.length && a[start] === b[start]) start++;
-    let endA = a.length - 1, endB = b.length - 1;
-    while (endA >= start && endB >= start && a[endA] === b[endB]) { endA--; endB--; }
-    regions = [{ aStart: start, aEnd: endA, bStart: start, bEnd: endB }];
-  }
-  const lines = [`--- a/${path}`, `+++ b/${path}`];
-  let added = 0, removed = 0;
-  const CTX = 3;
-  for (const r of regions) {
-    const aLen = r.aEnd - r.aStart + 1;   // 空区间（纯插入）为 0
-    const bLen = r.bEnd - r.bStart + 1;   // 空区间（纯删除）为 0
-    added += bLen; removed += aLen;
-    const pre = Math.max(0, r.aStart - CTX);
-    const preCtx = r.aStart - pre;
-    const postOld = Math.max(0, Math.min(CTX, a.length - (r.aEnd + 1)));
-    const postNew = Math.max(0, Math.min(CTX, b.length - (r.bEnd + 1)));
-    const oldCount = preCtx + aLen + postOld;
-    const newCount = preCtx + bLen + postNew;
-    const aNo = oldCount === 0 ? r.aStart : pre + 1;
-    const bNo = newCount === 0 ? r.bStart - preCtx : r.bStart - preCtx + 1;
-    lines.push(`@@ -${aNo},${oldCount} +${bNo},${newCount} @@`);
-    for (let i = pre; i < r.aStart; i++) lines.push(` ${a[i]}`);
-    for (let i = r.aStart; i <= r.aEnd; i++) lines.push(`-${a[i]}`);
-    for (let i = r.bStart; i <= r.bEnd; i++) lines.push(`+${b[i]}`);
-    for (let i = r.aEnd + 1; i <= r.aEnd + postOld; i++) lines.push(` ${a[i]}`);
-  }
-  return { diff: lines.join('\n'), added, removed };
+  const merged = [];
+  for (const r of regions ?? []) appendEditRegion(merged, r.aStart, r.aEnd + 1, r.bStart, r.bEnd + 1);
+  const { diff, added, removed } = renderFileDiff(oldText, newText, path, regions ? merged : null, created);
+  return { diff, added, removed };
 }
 
 // ---------------------------------------------------------------- Bash
@@ -231,8 +252,8 @@ export function fileDiff(oldText, newText, path, regions, created = false) {
 export const bashTool = {
   name: 'Bash',
   description:
-    '在 shell 中执行命令。**持久会话**：同一次运行里的 cd / export / source venv/bin/activate 都会保留，' +
-    '所以跨多步的构建流程可以直接连写。输出超限会截断。密钥类环境变量不会传进子进程。',
+    '从工作区执行命令。用户给出的测试或构建命令可以直接运行。默认保留同次运行的 cd、export 和 source 状态。' +
+    '长输出会截断。密钥类环境变量不会传进子进程。',
   parameters: {
     type: 'object',
     properties: {
@@ -255,9 +276,10 @@ export const bashTool = {
       if (sh) {
         res = await sh.run(command, timeout, ctx.signal);
         if (res.broken) {
-          // shell 会话挂了 → 回退一次性执行，并让上层不再复用这条 shell
           releaseShell(ctx.cwd, ctx.shellOwner);
-          res = await runOnce(command, ctx.cwd, timeout, ctx.signal, sandbox);
+          if (!res.dispatched && !ctx.signal?.aborted) {
+            res = await runOnce(command, ctx.cwd, timeout, ctx.signal, sandbox);
+          }
         }
       } else {
         res = await runOnce(command, ctx.cwd, timeout, ctx.signal, sandbox);
@@ -269,11 +291,13 @@ export const bashTool = {
     // cd 会改变后续所有工具的工作目录（这是持久 shell 的核心价值）
     if (res.cwd && ctx.onCwdChange) ctx.onCwdChange(res.cwd);
 
-    let out = `exit_code: ${res.exitCode}\n${res.output ?? ''}`;
+    const note = res.truncated ? '[输出超过捕获上限，仅保留开头和结尾]\n' : '';
+    let out = `exit_code: ${res.exitCode}\n${note}${res.output ?? ''}`;
     if (res.aborted) out = `命令已被用户中止。\n` + out;
     if (res.timedOut) out = `命令超时（${timeout}ms）已终止。\n` + out;
-    if (res.truncated) out = '命令输出超过 200KB，已强制终止。\n' + out;
-    return truncate(redact(out), limit);
+    if (res.executionUnknown) out = '命令执行结果未知。请核对实际状态后再试。\n' + out;
+    const safeOutput = redact(out);
+    return ctx.archiveToolOutput ? safeOutput : truncate(safeOutput, limit);
   }
 };
 
@@ -341,12 +365,17 @@ export const readTool = {
     if (!r.ok) return r.reason;
     const abs = r.path;
     let st;
-    try { st = statSync(abs); } catch (e) { return `读取失败: ${e.message}`; }
+    try { st = statSync(abs); } catch (e) {
+      if (e.code === 'ENOENT') rememberText(ctx.fileRevisions, abs, null);
+      return `读取失败: ${e.message}`;
+    }
     if (st.isDirectory()) {
       let entries;
-      try { entries = readdirSync(abs).slice(0, 300); } catch (e) { return `读取失败: ${e.message}`; }
-      return `这是一个目录，共 ${entries.length} 项：\n${entries.join('\n')}`;
+      try { entries = readdirSync(abs); } catch (e) { return `读取失败: ${e.message}`; }
+      const shown = entries.length > 300 ? '，显示前 300 项' : '';
+      return `这是一个目录，共 ${entries.length} 项${shown}：\n${entries.slice(0, 300).join('\n')}`;
     }
+    if (!st.isFile()) return '读取失败: 只支持普通文件或目录。';
 
     // ---- 图片：给模型真正的视觉输入 ----
     const mime = IMAGE_MIME[extOf(abs)];
@@ -362,26 +391,32 @@ export const readTool = {
       return `${meta}\n当前模型通道未启用视觉输入，只能看到上述元信息。如需"看图"，请在设置里为支持视觉的模型打开 vision。`;
     }
 
-    let content;
+    const start = Math.max(1, Math.trunc(offset));
+    limit = Math.min(Math.max(1, Math.trunc(limit)), 2000);
+    let page;
     try {
-      content = readFileSync(abs, 'utf8');
+      page = await readTextPage(abs, st, start, limit, ctx);
     } catch (e) {
-      return `${rel(ctx, abs)} 看起来不是文本文件（${e.code || e.message}），且不是已支持的图片格式。请改用其他方式处理。`;
+      if (ctx.signal?.aborted) throw e;
+      if (e.code === 'FILE_CHANGED') return { ok: false, text: e.message, meta: { failure: { kind: 'file-changed', retryable: true } } };
+      return `读取失败: ${e.message}`;
     }
-    if (content.includes('\u0000')) {
+    if (!page) {
       return `${rel(ctx, abs)} 是二进制文件（${(st.size / 1024).toFixed(1)}KB），无法按文本读取。`;
     }
-    limit = Math.min(Math.max(1, limit), 2000);
-    const lines = content.split('\n');
-    const start = Math.max(1, offset | 0);
-    const end = Math.min(lines.length, start - 1 + limit);
-    const picked = [];
-    for (let i = start - 1; i < end; i++) picked.push(`${i + 1}\t${lines[i]}`);
-    let header = `${rel(ctx, abs)}（共 ${lines.length} 行）`;
-    if (start > 1 || end < lines.length) header += `，本次读取 ${start}-${end} 行`;
-    let body = picked.join('\n');
-    if (body.length > ctx.toolOutputLimit) body = truncate(body, ctx.toolOutputLimit);
-    return redact(header + '\n' + body);
+    let raw = `${rel(ctx, abs)}（共 ${page.total} 行）`;
+    if (start > page.total) {
+      if (page.total) raw += `，第 ${start} 行超出范围。`;
+    } else {
+      if (start > 1 || page.end < page.total) raw += `，本次读取 ${start}-${page.end} 行`;
+      raw += '\n' + page.body;
+    }
+    const displayed = redact(raw);
+    const complete = !page.truncated && displayed === raw && (!ctx.archiveToolOutput || displayed.length <= (ctx.toolOutputLimit ?? 6000));
+    const evidence = { path: abs, revision: page.revision, start, end: complete ? page.end : start - 1 };
+    if (ctx.captureReadPage) ctx.captureReadPage(displayed, evidence);
+    else rememberDisplayedPage(ctx, evidence);
+    return displayed;
   }
 };
 
@@ -389,7 +424,7 @@ export const readTool = {
 
 export const writeTool = {
   name: 'Write',
-  description: '写入文件（整体覆盖）。新文件或全量重写时使用；局部修改请用 Edit 以节省 token。',
+  description: '写入文件（整体覆盖）。新文件或全量重写时使用；局部修改请用 Edit。已读取的文件若有变化，先重新 Read。',
   parameters: {
     type: 'object',
     properties: {
@@ -402,87 +437,187 @@ export const writeTool = {
     const r = safePath(path, ctx);
     if (!r.ok) return r.reason;
     const abs = r.path;
-    let before = null;
-    try { before = readFileSync(abs, 'utf8'); } catch { /* 新文件 */ }
+    let before;
     try {
-      mkdirSync(dirname(abs), { recursive: true });
-      writeFileSync(abs, content);
+      const original = loadEditableText(abs, ctx.fileRevisions);
+      before = original.text;
+      writeTextAtomically(abs, content, original.stat, ctx.fileRevisions);
+      ctx.fileReadRanges?.delete(abs);
     } catch (e) {
-      return `写入失败: ${e.message}`;
+      return textWriteFailure(e, '写入失败');
     }
-    const d = before == null
-      ? { added: String(content).split('\n').length, removed: 0, diff: '' }
-      : miniDiff(before, content);
+    const displayPath = rel(ctx, abs);
+    const { diff, preview, added, removed } = renderFileDiff(before, content, displayPath, null, before == null);
     const head = before == null
-      ? `已创建 ${rel(ctx, abs)}（${content.length} 字符，${d.added} 行）`
-      : `已写入 ${rel(ctx, abs)}（+${d.added}/-${d.removed} 行，${content.length} 字符）`;
-    // 标准 unified diff 给前端 UI（新文件纯 + 行；覆盖走首尾夹逼）；
-    // text 仍带 miniDiff 摘要给模型。
-    const u = fileDiff(before ?? '', content, rel(ctx, abs) || abs, null, before == null);
-    return { text: d.diff ? `${head}\n${d.diff}` : head, meta: { diff: u.diff, added: u.added, removed: u.removed } };
+      ? `已创建 ${displayPath}（${content.length} 字符，${added} 行）`
+      : `已写入 ${displayPath}（+${added}/-${removed} 行，${content.length} 字符）`;
+    const diagnostic = await savedSyntaxDiagnostic(displayPath, before, content, ctx);
+    return { text: head + diagnostic + (before != null && preview ? '\n' + preview : ''), meta: { diff, added, removed } };
   }
 };
 
 // ---------------------------------------------------------------- Edit
 
+function editLineNumber(content, position) {
+  let line = 1;
+  for (let next = content.indexOf('\n'); next !== -1 && next < position; next = content.indexOf('\n', next + 1)) line++;
+  return line;
+}
+
+// Compare whole trimmed lines only to explain a miss. A suggestion never reaches
+// the writer until the model explicitly resubmits it as an exact replacement.
+function editMatchHint(content, oldText, path) {
+  const fallback = `请 Read 核对 ${path} 的原文；确认准确的原文与缩进再编辑。`;
+  // Keep exceptional diagnostics bounded for generated sources. File IO and
+  // normal exact matching continue to work for larger files.
+  if (content.length > 2 * 1024 * 1024 || oldText.length > 8192 || !oldText.trim()) return fallback;
+  const source = content.split('\n');
+  const wanted = oldText.replace(/\r?\n$/, '').split('\n').map(line => line.trim());
+  const normalized = '\n' + source.map(line => line.trim()).join('\n') + '\n';
+  const pattern = '\n' + wanted.join('\n') + '\n';
+  const at = normalized.indexOf(pattern);
+  if (at === -1 || normalized.indexOf(pattern, at + 1) !== -1) return fallback;
+  const line = editLineNumber(normalized, at);
+  const end = line + wanted.length - 1;
+  let actual = source.slice(line - 1, end).join('\n');
+  if (oldText.endsWith('\n') && end < source.length) actual += '\n';
+  else actual = actual.replace(/\r$/, '');
+  const location = path + ':' + line + (end === line ? '' : '-' + end);
+  if (actual.length > 1600 || redact(actual) !== actual) return `忽略行首尾空白后仅 ${location} 匹配。请 Read 该范围并按实际缩进提交。`;
+  return `忽略行首尾空白后仅 ${location} 匹配。请核对后按实际缩进重新提交 old_string = ${JSON.stringify(actual)}`;
+}
+
+const editPath = { type: 'string', description: '文件路径' };
+const editReplacement = { type: 'string', description: '替换后的内容' };
+const lineEditDefinition = {
+  type: 'function', function: {
+    name: 'EditLines',
+    description: '按原文件行号替换本轮 Read 完整显示的闭区间。行号从 1 开始，区间与新内容行数无关。空串删除整行；非空替换保留原区间已有的末尾换行。',
+    parameters: {
+      type: 'object', properties: {
+        path: editPath, start_line: { type: 'integer' }, end_line: { type: 'integer' }, new_string: editReplacement,
+      }, required: ['path', 'start_line', 'end_line', 'new_string'],
+    },
+  },
+};
+
 export const editTool = {
   name: 'Edit',
-  description: '对文件做精确字符串替换（省 token 的局部修改方式）。old_string 必须与文件内容完全一致且唯一，除非 replace_all=true。',
+  description: '对文件做精确字符串替换。old_string 必须与文件内容完全一致且唯一，除非 replace_all=true。',
   parameters: {
     type: 'object',
     properties: {
-      path: { type: 'string', description: '文件路径' },
+      path: editPath,
       old_string: { type: 'string', description: '要替换的原文（含精确空白）' },
-      new_string: { type: 'string', description: '替换后的内容' },
+      new_string: editReplacement,
       replace_all: { type: 'boolean', description: '替换所有匹配（默认 false，仅替换且要求唯一）' }
     },
     required: ['path', 'old_string', 'new_string']
   },
-  async execute({ path, old_string, new_string, replace_all = false }, ctx) {
+  lineDefinition: lineEditDefinition,
+  // Accept line-shaped Edit invocations from older clients. The advertised
+  // definitions stay disjoint so constrained decoders cannot mix both forms.
+  invocationSchema(name, args) {
+    return name.toLowerCase() === 'editlines' || args.start_line !== undefined || args.end_line !== undefined
+      ? lineEditDefinition.function.parameters : this.parameters;
+  },
+  async execute({ path, old_string, new_string, replace_all, start_line, end_line }, ctx, { structuredErrors = false } = {}) {
     const r = safePath(path, ctx);
     if (!r.ok) return r.reason;
     const abs = r.path;
-    let content;
+    const displayPath = rel(ctx, abs);
+    const failure = (kind, text) => structuredErrors ? { ok: false, text, meta: { failure: { kind, retryable: false } } } : text;
+    const rangeMode = start_line !== undefined || end_line !== undefined;
+    if (typeof new_string !== 'string' || (!rangeMode && typeof old_string !== 'string')) {
+      return failure('invalid-arguments', 'Edit 需要 path、old_string 和 new_string。');
+    }
+    const lastRead = rangeMode ? ctx.fileReadRanges?.get(abs) : null;
+    let original;
     try {
-      content = readFileSync(abs, 'utf8');
+      original = loadEditableText(abs, ctx.fileRevisions, lastRead?.revision);
     } catch (e) {
-      return `读取失败: ${e.message}`;
+      return textWriteFailure(e, '读取失败');
     }
-    const count = content.split(old_string).length - 1;
-    if (count === 0) return '未找到匹配的 old_string。请先用 Read 核对内容（注意空白与缩进）。';
-    if (count > 1 && !replace_all) {
-      return `old_string 出现 ${count} 次。请提供更长上下文使其唯一，或设 replace_all=true。`;
+    const content = original.text;
+    if (content === null) return '读取失败: 文件不存在。请核对路径，或使用 Write 创建。';
+
+    async function commitEdit(next, regions, summary) {
+      try {
+        writeTextAtomically(abs, next, original.stat, ctx.fileRevisions);
+        ctx.fileReadRanges?.delete(abs);
+      } catch (e) {
+        return textWriteFailure(e, '写入失败');
+      }
+      const { diff, preview, added, removed } = renderFileDiff(content, next, displayPath, regions);
+      const head = `已修改 ${displayPath}（${summary}，+${added}/-${removed} 行）`;
+      const diagnostic = await savedSyntaxDiagnostic(displayPath, content, next, ctx);
+      return { text: head + diagnostic + (preview ? '\n' + preview : ''), meta: { diff, added, removed } };
     }
-    if (old_string === new_string) return 'old_string 与 new_string 相同，无需修改。';
+
+    if (rangeMode) {
+      const offsets = lineOffsets(content);
+      const total = offsets.length - (offsets.at(-1) === content.length ? 1 : 0);
+      const location = `${displayPath}:${start_line}-${end_line}`;
+      const bounds = total ? `原文件有效行号 1-${total}` : '原文件为空，没有可替换的行';
+      if (old_string !== undefined || (replace_all !== undefined && replace_all !== false)) {
+        return failure('invalid-arguments', `${location}：${bounds}。按原文 Edit 时只提交 path、old_string、new_string 和可选 replace_all，删去两个行号；按行编辑不能带 old_string 或 replace_all:true。`);
+      }
+      if (!Number.isSafeInteger(start_line) || !Number.isSafeInteger(end_line) || start_line < 1 || end_line < start_line || end_line > total) {
+        return failure('invalid-arguments', `${location} 超出实际范围：${bounds}。start_line/end_line 指替换前的原文件行号，新内容可以有任意行数。`);
+      }
+      if (!lastRead?.ranges.some(([first, last]) => first <= start_line && end_line <= last)) {
+        return failure('edit-unread-lines', `${location} 尚未完整显示。请 Read(path, offset=${start_line}, limit=${end_line - start_line + 1})，过长时分成较小的行范围。`);
+      }
+      const start = offsets[start_line - 1], end = offsets[end_line] ?? content.length;
+      const selected = content.slice(start, end);
+      const eol = selected.match(/\r?\n/)?.[0] ?? content.match(/\r?\n/)?.[0] ?? '\n';
+      let replacement = new_string.replace(/\r?\n/g, eol);
+      if (replacement && !replacement.endsWith('\n') && selected.endsWith('\n')) replacement += selected.endsWith('\r\n') ? '\r\n' : '\n';
+      let next = content.slice(0, start) + replacement + content.slice(end);
+      if (start === 0 && next && content.startsWith('\uFEFF') && !next.startsWith('\uFEFF')) next = '\uFEFF' + next;
+      if (next === content) return failure('edit-no-change', `${location} 替换后内容相同，文件未修改。`);
+      const rows = diffLines(replacement).length;
+      // A deletion can move the UTF-8 BOM onto the next surviving line.
+      const bomMoved = start === 0 && !replacement && next.startsWith('\uFEFF');
+      const regions = [{ aStart: start_line - 1, aEnd: end_line + Number(bomMoved), bStart: start_line - 1, bEnd: start_line - 1 + rows + Number(bomMoved) }];
+      return commitEdit(next, regions, `替换第 ${start_line}-${end_line} 行`);
+    }
     if (old_string === '') return 'old_string 不能为空。';
-    const next = replace_all ? content.split(old_string).join(new_string)
-      : content.replace(old_string, new_string);
-    try {
-      writeFileSync(abs, next);
-    } catch (e) {
-      return `写入失败: ${e.message}`;
+    if (content.includes('\r\n') && !/(?<!\r)\n/.test(content)) {
+      old_string = old_string.replace(/\r?\n/g, '\r\n');
+      new_string = new_string.replace(/\r?\n/g, '\r\n');
     }
-    const d = miniDiff(content, next);
-    const head = `已修改 ${rel(ctx, abs)}（替换 ${replace_all ? count : 1} 处，+${d.added}/-${d.removed} 行）`;
-    // 多 hunk unified diff：replace_all 时每处出现一个 hunk。
-    // 逐出现定位 old 侧行区间，new 侧行号累加前面替换造成的行数漂移。
-    const pathStr = rel(ctx, abs) || abs;
-    const aLines = content.split('\n');
-    const aOff = lineOffsets(aLines);
-    const oldLn = old_string.split('\n').length;
-    const newLn = new_string.split('\n').length;
+    const firstMatch = content.indexOf(old_string);
+    if (old_string === new_string) {
+      let location = displayPath;
+      if (firstMatch >= 0) {
+        const firstLine = editLineNumber(content, firstMatch);
+        const lastLine = firstLine + editLineNumber(old_string, old_string.length - 1) - 1;
+        location += ':' + firstLine + (lastLine === firstLine ? '' : '-' + lastLine);
+      }
+      return failure('edit-no-change', `${location}：old_string 与 new_string 相同，文件未修改。若仍需修复，请核对预期与当前行为，提交实际有变化的 new_string 后再验证。`);
+    }
+    if (firstMatch === -1) {
+      return failure('edit-no-match', `${displayPath}：未找到匹配的 old_string，文件未修改。${editMatchHint(content, old_string, displayPath)}`);
+    }
+    if (!replace_all) {
+      let matches = 1;
+      for (let pos = content.indexOf(old_string, firstMatch + 1); pos !== -1; pos = content.indexOf(old_string, pos + 1)) matches++;
+      if (matches > 1) return failure('edit-ambiguous', `old_string 出现 ${matches} 次。请提供更长上下文使其唯一，或设 replace_all=true。`);
+    }
+    const offsets = lineOffsets(content);
+    const oldBreaks = old_string.split('\n').length - 1;
+    const newBreaks = new_string.split('\n').length - 1;
     const regions = [];
-    let scan = 0, delta = 0;
-    for (;;) {
-      const pos = content.indexOf(old_string, scan);
-      if (pos < 0) break;
-      const ls = lineOf(aOff, pos);
-      regions.push({ aStart: ls, aEnd: ls + oldLn - 1, bStart: ls + delta, bEnd: ls + delta + newLn - 1 });
-      delta += newLn - oldLn;
-      scan = pos + Math.max(1, old_string.length);
-    }
-    const u = fileDiff(content, next, pathStr, regions);
-    return { text: d.diff ? `${head}\n${d.diff}` : head, meta: { diff: u.diff, added: u.added, removed: u.removed } };
+    let count = 0;
+    const next = content.replaceAll(old_string, (_match, pos) => {
+      const oldLine = lineOf(offsets, pos);
+      const newLine = oldLine + count * (newBreaks - oldBreaks);
+      appendEditRegion(regions, oldLine, oldLine + oldBreaks + 1, newLine, newLine + newBreaks + 1);
+      count++;
+      return new_string;
+    });
+    return commitEdit(next, regions, `替换 ${count} 处`);
   }
 };
 
@@ -493,7 +628,10 @@ function globToRegex(pattern) {
   for (let i = 0; i < pattern.length; i++) {
     const c = pattern[i];
     if (c === '*') {
-      if (pattern[i + 1] === '*') { re += '[\\s\\S]*'; i++; }
+      if ((i === 0 || pattern[i - 1] === '/') && pattern.startsWith('**/', i)) {
+        re += '(?:[^/]+/)*';
+        i += 2;
+      } else if (pattern[i + 1] === '*') { re += '[\\s\\S]*'; i++; }
       else re += '[^/]*';
     } else if (c === '?') re += '[^/]';
     else if ('\\^$.|+()[]{}'.includes(c)) re += '\\' + c;
@@ -527,8 +665,12 @@ export const globTool = {
         if (e.name.startsWith('.') || e.name === 'node_modules' || e.name === '.git') continue;
         const full = `${dir}/${e.name}`;
         if (e.isDirectory()) walk(full, depth + 1);
-        else if (re.test(relative(root, full)) || re.test(full)) {
-          try { results.push({ p: full, m: statSync(full).mtimeMs }); } catch { /* skip */ }
+        else if (re.test(relative(root, full).split(sep).join('/'))) {
+          try {
+            if (e.isSymbolicLink() && !safePath(full, ctx).ok) continue;
+            const stat = statSync(full);
+            if (stat.isFile()) results.push({ p: full, m: stat.mtimeMs });
+          } catch { /* skip */ }
         }
       }
     };
@@ -574,42 +716,42 @@ export const grepTool = {
     const gRe = glob ? globToRegex(glob) : null;
     const results = [];
     const MAX = 200;
+    const matchesFile = (name, filePath) => !gRe || gRe.test(glob.includes('/') ? filePath : name);
+    function scan(file, content) {
+      if (content.includes('\u0000')) return;
+      const displayPath = rel(ctx, file) || file;
+      let start = 0;
+      for (let number = 1; results.length < MAX; number++) {
+        const end = content.indexOf('\n', start);
+        const line = end < 0 ? content.slice(start) : content.slice(start, end);
+        if (re.test(line)) results.push(`${displayPath}:${number}: ${line.trim().slice(0, 200)}`);
+        if (end < 0) break;
+        start = end + 1;
+      }
+    }
     const walk = (dir, depth) => {
-      if (depth > 12 || results.length >= MAX * 5) return;
+      if (depth > 12 || results.length >= MAX) return;
       let entries;
       try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
       for (const e of entries) {
-        if (results.length >= MAX * 5) return;
+        if (results.length >= MAX) return;
         if (e.name.startsWith('.') || e.name === 'node_modules' || e.name === '.git') continue;
         const full = `${dir}/${e.name}`;
         if (e.isDirectory()) walk(full, depth + 1);
         else {
-          if (gRe && !gRe.test(e.name)) continue;
-          let content;
+          if (!matchesFile(e.name, relative(root, full).split(sep).join('/'))) continue;
           try {
+            if (e.isSymbolicLink() && !safePath(full, ctx).ok) continue;
             const st = statSync(full);
-            if (st.size > 2 * 1024 * 1024) continue;
-            content = readFileSync(full, 'utf8');
+            if (!st.isFile() || st.size > 2 * 1024 * 1024) continue;
+            scan(full, readFileSync(full, 'utf8'));
           } catch { continue; }
-          if (content.includes('\u0000')) continue;
-          const lines = content.split('\n');
-          for (let i = 0; i < lines.length; i++) {
-            if (re.test(lines[i])) {
-              results.push(`${rel(ctx, full) || full}:${i + 1}: ${lines[i].trim().slice(0, 200)}`);
-              if (results.length >= MAX) return;
-            }
-          }
         }
       }
     };
     try {
       if (statSync(root).isFile()) {
-        const content = readFileSync(root, 'utf8');
-        content.split('\n').forEach((line, i) => {
-          if (re.test(line) && results.length < MAX) {
-            results.push(`${rel(ctx, root) || root}:${i + 1}: ${line.trim().slice(0, 200)}`);
-          }
-        });
+        scan(root, readFileSync(root, 'utf8'));
       } else walk(root, 0);
     } catch (e) {
       return `搜索失败: ${e.message}`;
@@ -630,6 +772,7 @@ export const grepTool = {
  */
 export const askUserTool = {
   name: 'AskUserQuestion',
+  requiresWorkspace: false,
   description:
     '向用户提问并等待其选择后继续。用于需求不明确、需要在几个方案里替用户拍板、' +
     '或需要补充关键信息时。一次可问 1-4 题，每题给 2-4 个互斥选项（label 简短、' +

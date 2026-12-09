@@ -1,4 +1,0 @@
-/* Static app localization; edit via the localization manifest and translation data. */
-"NSCameraUsageDescription" = "لالتقاط الصور وإرسالها كمرفقات دردشة إلى النموذج الذي تختاره.";
-"NSMicrophoneUsageDescription" = "للتحدث بالضغط مع الاستمرار؛ يُرسَل التسجيل مباشرة إلى DeepSeek للنسخ النصي، ويُرسَل عند رفع الإصبع، ويُلغى بالسحب لأعلى.";
-"NSPhotoLibraryAddUsageDescription" = "لحفظ الصور التي تختارها في مكتبة الصور.";

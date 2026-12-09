@@ -9,6 +9,7 @@ struct ChatTextFocus {
 
 struct ChatTextInput: UIViewRepresentable {
     @Binding var text: String
+    var placeholder: String
     var focus: ChatTextFocus
     @Environment(\.isEnabled) private var inheritedEnabled
     var isEnabled: Bool
@@ -18,6 +19,7 @@ struct ChatTextInput: UIViewRepresentable {
     var isRecording = false
     var allowsVoiceHold = true
     var voiceRegions: ComposerVoiceRegions? = nil
+    var focusChanged: (Bool) -> Void = { _ in }
     private var canEdit: Bool { isEnabled && inheritedEnabled }
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
@@ -43,6 +45,7 @@ struct ChatTextInput: UIViewRepresentable {
         view.accessibilityIdentifier = "chat-message-field"
         view.accessibilityHint = allowsVoiceHold ? L10n.text("按回车键发送，长按语音输入，松手发送，上滑取消") : L10n.text("按回车键发送")
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        context.coordinator.installPlaceholder(in: view)
         return view
     }
     func updateUIView(_ view: UITextView, context: Context) {
@@ -55,7 +58,10 @@ struct ChatTextInput: UIViewRepresentable {
         let focusChanged = context.coordinator.lastFocusID != focus.id
         context.coordinator.lastFocusID = focus.id
         context.coordinator.parent = self
-        if view.text != text { view.text = text; view.invalidateIntrinsicContentSize() }
+        if view.markedTextRange == nil, view.text != text {
+            view.text = text
+            view.invalidateIntrinsicContentSize()
+        }
         if view.isEditable != canEdit { view.isEditable = canEdit }
         if view.isSelectable != canEdit { view.isSelectable = canEdit }
         if view.isAccessibilityElement != canEdit { view.isAccessibilityElement = canEdit }
@@ -63,6 +69,7 @@ struct ChatTextInput: UIViewRepresentable {
         if view.writingToolsBehavior != behavior { view.writingToolsBehavior = behavior }
         let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: view.traitCollection)
         if view.font != font { view.font = font; view.invalidateIntrinsicContentSize() }
+        context.coordinator.updatePlaceholder(in: view)
         if focusChanged && focus.focused && canEdit && !view.isFirstResponder {
             let request = focus.id
             DispatchQueue.main.async { [weak view, weak coordinator = context.coordinator] in
@@ -85,7 +92,35 @@ struct ChatTextInput: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
         var parent: ChatTextInput
         var lastFocusID: UUID?
+        private let placeholderLabel = UILabel()
+
         init(parent: ChatTextInput) { self.parent = parent }
+
+        func installPlaceholder(in view: UITextView) {
+            placeholderLabel.textColor = UIColor(ToraColor.inputHint)
+            placeholderLabel.lineBreakMode = .byTruncatingTail
+            placeholderLabel.isUserInteractionEnabled = false
+            placeholderLabel.isAccessibilityElement = false
+            placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(placeholderLabel)
+            // The hint shares the native editor's viewport throughout the keyboard animation.
+            let viewport = view.frameLayoutGuide
+            NSLayoutConstraint.activate([
+                placeholderLabel.leadingAnchor.constraint(equalTo: viewport.leadingAnchor),
+                placeholderLabel.trailingAnchor.constraint(equalTo: viewport.trailingAnchor),
+                placeholderLabel.topAnchor.constraint(equalTo: viewport.topAnchor),
+                placeholderLabel.bottomAnchor.constraint(lessThanOrEqualTo: viewport.bottomAnchor)
+            ])
+            updatePlaceholder(in: view)
+        }
+
+        func updatePlaceholder(in view: UITextView) {
+            if placeholderLabel.text != parent.placeholder { placeholderLabel.text = parent.placeholder }
+            if placeholderLabel.font != view.font { placeholderLabel.font = view.font }
+            placeholderLabel.textAlignment = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
+            placeholderLabel.isHidden = !(view.text ?? "").isEmpty
+        }
+
         @objc func activateEditor(_ gesture: UITapGestureRecognizer) {
             guard let view = gesture.view as? UITextView, view.isEditable, parent.canEdit, !parent.isRecording else { return }
             view.becomeFirstResponder()
@@ -95,7 +130,17 @@ struct ChatTextInput: UIViewRepresentable {
         }
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
         func textViewShouldBeginEditing(_ textView: UITextView) -> Bool { !parent.isRecording && parent.canEdit }
+        func textViewDidBeginEditing(_ textView: UITextView) { reportFocus(true, view: textView) }
+        func textViewDidEndEditing(_ textView: UITextView) { reportFocus(false, view: textView) }
+        private func reportFocus(_ focused: Bool, view: UITextView) {
+            // Programmatic dismissal can call the delegate during a SwiftUI update.
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard let view, view.isFirstResponder == focused else { return }
+                self?.parent.focusChanged(focused)
+            }
+        }
         func textViewDidChange(_ view: UITextView) {
+            updatePlaceholder(in: view)
             parent.text = view.text
             view.invalidateIntrinsicContentSize()
         }

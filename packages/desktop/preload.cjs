@@ -27,8 +27,6 @@ contextBridge.exposeInMainWorld('toraWindow', {
 	// 弹出系统文件夹选择对话框（macOS NSOpenPanel / Windows IFileOpenDialog）。
 	// 返回用户选中的绝对路径；用户取消返回 null。浏览器环境无此 API，需调用方判空。
 	openFolderDialog: () => ipcRenderer.invoke('dialog:open-folder'),
-	startMusic: () => ipcRenderer.invoke('music:start'),
-	musicSurface: 'webview',
 	// 上报当前实际深浅，同步窗口原生背景（加载页/首帧前那块底色）。
 	reportTheme: (isDark) => ipcRenderer.send('win:set-background', Boolean(isDark)),
 	// 更新检查由主进程完成：macOS / Windows 均使用 electron-updater 后台下载。
@@ -59,6 +57,7 @@ contextBridge.exposeInMainWorld('toraWindow', {
 		return () => ipcRenderer.removeListener('updates:required', handler);
 	},
 	updateAction: (action) => ipcRenderer.invoke('updates:action', action),
+	getAccountService: () => ipcRenderer.sendSync('account:service'),
 	refreshAccount: () => ipcRenderer.invoke('account:refresh'),
 	reportLanguage: (language) => ipcRenderer.send('app:language', language),
 	// 固定文案的系统消息通知：渲染层不能指定系统通知标题或正文。
@@ -75,6 +74,25 @@ contextBridge.exposeInMainWorld('toraWindow', {
 		return () => ipcRenderer.removeListener('app:menu-command', handler);
 	},
 });
+
+if (process.isMainFrame) {
+	const request = (action, ...args) => ipcRenderer.invoke('desktop-plugins:request', action, ...args);
+	contextBridge.exposeInMainWorld('toraPlugins', {
+		list: () => request('list'),
+		contributions: () => request('contributions'),
+		preview: input => request('preview', input),
+		previewDirectory: expectedId => request('previewDirectory', expectedId),
+		indexes: () => request('indexes'),
+		addIndex: url => request('addIndex', url),
+		catalog: url => request('catalog', url),
+		removeIndex: url => request('removeIndex', url),
+		connectGithub: token => request('connectGithub', token),
+		disconnectGithub: () => request('disconnectGithub'),
+		install: reviewId => request('install', reviewId),
+		setEnabled: (id, revision, enabled) => request('enable', id, revision, enabled),
+		remove: (id, revision) => request('remove', id, revision),
+	});
+}
 
 // 凭证安全存储桥：token/email/username 用 safeStorage 加密存主进程，
 // 替代明文 localStorage。get 同步（与 localStorage.getItem 同步语义，减少前端改动），

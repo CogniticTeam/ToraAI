@@ -1,6 +1,6 @@
 import { loadConfig } from '../config.js';
 import { createClient, chatCompletion } from '../model.js';
-import { BUILTIN_PROVIDER_TYPE, builtinModelAllowed, getBuiltinModels, isBuiltinCredential } from '../builtin-models.js';
+import { BUILTIN_PROVIDER_TYPE, isBuiltinCredential } from '../builtin-models.js';
 import { CODEX_CREDENTIAL_ID, CODEX_PROVIDER } from '../codex-auth.js';
 import { defaultModelConfig, getCredential } from './store.js';
 import { resolveRunCfg } from './bridge.js';
@@ -30,25 +30,20 @@ const ERRORS = {
 function reviewClient(data) {
   const cfg = loadConfig();
   const model = data.chat_model_config ?? defaultModelConfig(cfg);
-  const builtin = isBuiltinCredential(model.credential_id);
   const codex = model.credential_id === CODEX_CREDENTIAL_ID;
-  if ((model.type === BUILTIN_PROVIDER_TYPE) !== builtin || (model.type === CODEX_PROVIDER) !== codex) throw new Error('Invalid review model identity');
-  if (!builtin && !codex && model.type !== 'openai_compatible') throw new Error('Invalid review model type');
-  if (model.credential_id && model.credential_id !== 'cocode-models' && !builtin && !codex) {
+  if (isBuiltinCredential(model.credential_id) || model.type === BUILTIN_PROVIDER_TYPE ||
+      (model.type === CODEX_PROVIDER) !== codex) throw new Error('Invalid review model identity');
+  if (!codex && model.type !== 'openai_compatible') throw new Error('Invalid review model type');
+  if (model.credential_id && model.credential_id !== 'cocode-models' && !codex) {
     const credential = getCredential(model.credential_id);
     if (typeof credential?.data?.base_url !== 'string' || !credential.data.base_url.trim()) throw new Error('Review credential unavailable');
   }
-  const mode = builtin ? ['chat', 'work', 'tocode'].find(mode => builtinModelAllowed(model.model, mode)) : 'chat';
-  if (!mode) throw new Error('Review model unavailable');
   const resolved = resolveRunCfg({ config: {
-    application_mode: mode === 'tocode' ? 'tocode' : 'tochat', task_mode: mode === 'chat' ? 'chat' : 'work',
-    model_source: builtin ? 'official' : 'custom', chat_model_config: model,
+    application_mode: 'tocode', model_source: 'custom', chat_model_config: model,
   } });
   const endpoint = new URL(resolved.baseURL);
   if (!['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password || !resolved.model) throw new Error('Invalid review endpoint');
-  const efforts = builtin ? getBuiltinModels().find(item => item.id === model.model)?.efforts : undefined;
-  const thinkingEffort = efforts?.length ? ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].find(effort => efforts.includes(effort)) ?? efforts[0] : 'low';
-  return createClient({ ...resolved, thinking: false, thinkingEffort, temperature: 0, mode: 'ask' });
+  return createClient({ ...resolved, thinking: false, thinkingEffort: 'low', temperature: 0, mode: 'ask' });
 }
 
 function parseVerdict(message) {

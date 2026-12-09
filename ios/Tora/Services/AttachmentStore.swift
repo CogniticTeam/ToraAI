@@ -81,7 +81,7 @@ actor AttachmentStore {
         try data.write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         #if os(iOS)
-        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: file.path)
+        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: file.path)
         #endif
         return attachment
     }
@@ -90,6 +90,17 @@ actor AttachmentStore {
         let file = path(attachment.id, owner)
         guard (try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? -1) == attachment.byteCount else { throw ChatError.invalidResponse(L10n.text("附件已丢失或改变，请重新添加。")) }
         return try Data(contentsOf: file)
+    }
+
+    func restore(_ attachment: ChatAttachment, data: Data, owner: String) throws {
+        guard data.count == attachment.byteCount, data.count <= 30_000_000 else { throw ChatError.storage }
+        try MediaInputPolicy.validate([attachment],capabilities:MediaCapabilities(images:true,videos:true,files:true,documentParsing:true))
+        let directory = folder(owner); try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        let file = path(attachment.id,owner); try data.write(to:file,options:.atomic)
+        try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:file.path)
+        #if os(iOS)
+        try FileManager.default.setAttributes([.protectionKey:FileProtectionType.completeUntilFirstUserAuthentication],ofItemAtPath:file.path)
+        #endif
     }
 
     func wire(_ attachment: ChatAttachment, owner: String) throws -> WireAttachment {
@@ -109,7 +120,7 @@ actor AttachmentStore {
         try JSONEncoder().encode(reference).write(to: url, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         #if os(iOS)
-        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
+        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path)
         #endif
     }
 

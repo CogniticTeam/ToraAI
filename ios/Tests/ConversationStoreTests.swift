@@ -372,6 +372,71 @@ final class ConversationStoreTests: XCTestCase {
         }
     }
 
+    func testSidebarSearchFindsTheMatchingMessageAndRealMaterialNames() async throws {
+        let store = try ConversationStore(url: databaseURL())
+        var chat = conversation(title: "问候对话")
+        let earlier = ChatMessage(role: .assistant, text: String(repeating: "先聊一会儿。", count: 45) + "你好，今天去哪里？")
+        var resources = ChatMessage(role: .user, text: "附件都在这里")
+        let document = ChatAttachment(id: UUID(), kind: .file, mimeType: "application/pdf", name: "Sketch%_plan.pdf", byteCount: 250)
+        resources.attachments = [document]
+        resources.citations = [ChatCitation(url: "https://example.com/guide", title: "参考网页", startIndex: 0, endIndex: 2)]
+        chat.messages = [earlier, resources, ChatMessage(role: .tool, text: "私有工具串"), ChatMessage(role: .assistant, text: "无关的最后一条")]
+        try await store.save(chat)
+        try await store.save(conversation(owner: "another", title: "你好"))
+        let short = try await store.sidebarSearch(owner: chat.owner, query: .init(text: "你好"))
+        XCTAssertEqual(short.hits.count, 1)
+        XCTAssertEqual(short.hits.first?.messageID, earlier.id)
+        XCTAssertTrue(short.hits.first?.excerpt.contains("你好") == true)
+        let files = try await store.sidebarSearch(owner: chat.owner, query: .init(text: "%_", category: .documents))
+        XCTAssertEqual(files.hits.map(\.target), [.file(document)])
+        let page = try await store.sidebarSearch(owner: chat.owner, query: .init(text: "参考网", category: .pages))
+        XCTAssertEqual(page.hits.first?.messageID, resources.id)
+        let privateText = try await store.sidebarSearch(owner: chat.owner, query: .init(text: "私有工具串"))
+        XCTAssertTrue(privateText.hits.isEmpty)
+        let empty = try await store.sidebarSearch(owner: chat.owner, query: .init())
+        XCTAssertTrue(empty.hits.isEmpty)
+    }
+
+    func testSidebarPinsPersistAndMaterialPaginationResumesWithinAChat() async throws {
+        let url = try databaseURL(), store = try ConversationStore(url: url)
+        var chat = conversation(title: "相册")
+        chat.messages[0].attachments = (0..<5).map { ChatAttachment(id: UUID(), kind: .image, mimeType: "image/png", name: "照片-\($0).png", byteCount: 12) }
+        try await store.save(chat)
+        try await store.setPinned(true, id: chat.id, owner: chat.owner)
+        let reopened = try ConversationStore(url: url)
+        let pins = try await reopened.list(owner: chat.owner, pinnedOnly: true)
+        XCTAssertEqual(pins.map(\.id), [chat.id])
+        let query = SidebarSearchQuery(text: "照片", category: .images, pinnedOnly: true)
+        let first = try await reopened.sidebarSearch(owner: chat.owner, query: query, limit: 2)
+        let second = try await reopened.sidebarSearch(owner: chat.owner, query: query, after: try XCTUnwrap(first.next), limit: 2)
+        let third = try await reopened.sidebarSearch(owner: chat.owner, query: query, after: try XCTUnwrap(second.next), limit: 2)
+        let all = first.hits + second.hits + third.hits
+        XCTAssertEqual(all.count, 5)
+        XCTAssertEqual(Set(all.map(\.id)).count, 5)
+        XCTAssertNil(third.next)
+        try await reopened.delete(id: chat.id, owner: chat.owner)
+        let remaining = try await store.list(owner: chat.owner, pinnedOnly: true)
+        XCTAssertTrue(remaining.isEmpty)
+    }
+
+    func testSidebarIndexBackfillsAFileFromAnOlderInstallationAndTracksEdits() async throws {
+        let url = try databaseURL(), original = try ConversationStore(url: url)
+        var item = conversation(title: "旧记录")
+        item.messages[0].attachments = [ChatAttachment(id: UUID(), kind: .file, mimeType: "text/plain", name: "行程资料.txt", byteCount: 30)]
+        try await original.save(item)
+        try executeSQLite("DELETE FROM local_metadata WHERE key='sidebar_search_v2'", at: url)
+        try executeSQLite("UPDATE conversation_search SET text='旧记录' WHERE owner=? AND id=?", at: url, bindings: [item.owner, item.id.uuidString])
+        let reopened = try ConversationStore(url: url)
+        let query = SidebarSearchQuery(text: "行程资料", category: .documents)
+        let backfilled = try await reopened.sidebarSearch(owner: item.owner, query: query)
+        XCTAssertEqual(backfilled.hits.first?.title, "行程资料.txt")
+        item.revision += 1
+        item.messages[0].attachments = []
+        try await reopened.save(item)
+        let afterEdit = try await reopened.sidebarSearch(owner: item.owner, query: query)
+        XCTAssertTrue(afterEdit.hits.isEmpty)
+    }
+
     private func conversation(id: UUID = UUID(), owner: String = "alice", title: String, timestamp: Double = 1_000, revision: Int = 0) -> Conversation {
         Conversation(
             id: id, owner: owner, title: title, modelID: "test-model", reasoningEffort: "medium",

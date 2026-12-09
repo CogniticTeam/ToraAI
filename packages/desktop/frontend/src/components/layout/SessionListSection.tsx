@@ -1,4 +1,3 @@
-import { format } from 'date-fns';
 import {
 	BotMessageSquare,
 	Cable,
@@ -16,8 +15,8 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import {sessionHistoryKind} from '../../../../../core/src/session-mode.js';
 import type { SessionRecord, SessionSourceKind, SessionView } from '@/api';
 import { DeleteDialog } from '@/components/dialog/DeleteDialog';
-import { NavHighlight } from '@/components/layout/NavHighlight';
 import { RenameSessionDialog } from '@/components/dialog/RenameSessionDialog';
+import { NavHighlight } from '@/components/layout/NavHighlight';
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -37,7 +36,6 @@ import {
 	SidebarGroupLabel,
 	SidebarMenu,
 	SidebarMenuAction,
-	SidebarMenuBadge,
 	SidebarMenuButton,
 	SidebarMenuItem,
 } from '@/components/ui/sidebar';
@@ -59,7 +57,7 @@ function parseChatPath(pathname: string): {
 	agentId: string | null;
 	sessionId: string | null;
 } {
-	const m = pathname.match(/^\/(?:chat|tochat)(?:\/([\w-]+))?(?:\/([\w-]+))?/);
+	const m = pathname.match(/^\/chat(?:\/([\w-]+))?(?:\/([\w-]+))?/);
 	return { agentId: m?.[1] ?? null, sessionId: m?.[2] ?? null };
 }
 
@@ -72,8 +70,7 @@ function parseChatPath(pathname: string): {
 export function SessionListSection() {
 	const navigate = useNavigate();
 	const location = useLocation();
-	const tochat = location.pathname.startsWith('/tochat');
-	const routeBase = tochat ? '/tochat' : '/chat';
+	const routeBase = '/chat';
 	const { t } = useTranslation();
 	const { agents } = useAgents();
 	const { agentId: urlAgentId, sessionId: urlSessionId } = parseChatPath(location.pathname);
@@ -109,9 +106,8 @@ export function SessionListSection() {
 		? [...sessions, deletingSession.view] : sessions, [sessions, deletingSession, agentId]);
 	// 单一列表按 updated_at desc 排；服务端 listSessionRecords 已按此序排过，
 	// 这里再 sort 一次保险（refetch 后可能保持原序）。
-	const selected = visibleSessions.find(view=>view.session.id===urlSessionId);
-	const historyKind = tochat ? selected ? sessionHistoryKind(selected.session.config) : new URLSearchParams(location.search).get('task')==='work'?'work':'chat' : 'work';
-	const routeQuery = tochat ? `?task=${historyKind}` : '';
+	const historyKind = 'work';
+	const routeQuery = '';
 	const sortedSessions = useMemo<SessionView[]>(
 		() => visibleSessions.filter(view=>sessionHistoryKind(view.session.config)===historyKind)
 			.sort((a,b)=>String(b.session.updated_at??b.session.created_at??'').localeCompare(String(a.session.updated_at??a.session.created_at??''))),
@@ -181,7 +177,7 @@ export function SessionListSection() {
 			>
 				<NavHighlight active={active} />
 				<SidebarMenuButton
-					className="text-muted-foreground transition-colors duration-150 hover:text-foreground disabled:opacity-100 group-has-data-[sidebar=menu-action]/menu-item:pr-16"
+					className="text-sidebar-foreground transition-colors duration-150 disabled:opacity-100 group-has-data-[sidebar=menu-action]/menu-item:pr-16"
 					isActive={active}
 					disabled={deleting}
 					onClick={() => navigate(`${routeBase}/${agentId}/${session.id}${routeQuery}`)}
@@ -191,9 +187,6 @@ export function SessionListSection() {
 						{session.config.name || t('chat.newConversation')}
 					</span>
 				</SidebarMenuButton>
-				<SidebarMenuBadge className="max-md:hidden group-hover/menu-item:hidden group-has-focus-visible/menu-item:hidden group-has-data-[state=open]/menu-item:hidden text-text-tertiary! font-mono">
-					{format(new Date(session.created_at), 'HH:mm')}
-				</SidebarMenuBadge>
 				<DropdownMenu>
 					<DropdownMenuTrigger asChild disabled={deleting}>
 						<SidebarMenuAction className="md:opacity-0 group-hover/menu-item:opacity-100 group-has-focus-visible/menu-item:opacity-100 aria-expanded:opacity-100 peer-data-active/menu-button:text-sidebar-accent-foreground">

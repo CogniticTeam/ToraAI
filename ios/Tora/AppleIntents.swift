@@ -11,6 +11,9 @@ final class AppleIntentRouter: ObservableObject {
         let createdAt = Date()
         let owner: String?
         let action: Action
+        /// System search, Live Activities and the share sheet also route through here; only Siri
+        /// and Shortcuts requests depend on Apple Intelligence being available.
+        var requiresAppleIntelligence = true
     }
     @Published var request: Request?
     private(set) weak var model: AppModel?
@@ -23,9 +26,9 @@ final class AppleIntentRouter: ObservableObject {
         await model.refreshAppleIntelligence()
         return model.identityGeneration == identity && model.canUseAccount && model.appleCapabilities.localModel ? model : nil
     }
-    func enqueue(_ action: Request.Action, owner: String? = nil) {
+    func enqueue(_ action: Request.Action, owner: String? = nil, requiresAppleIntelligence: Bool = true) {
         let currentOwner = model.flatMap { $0.canUseAccount ? $0.owner : nil }
-        request = Request(owner: owner ?? currentOwner, action: action)
+        request = Request(owner: owner ?? currentOwner, action: action, requiresAppleIntelligence: requiresAppleIntelligence)
     }
 }
 
@@ -34,14 +37,14 @@ enum AppleIntentError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unavailable: L10n.text("此设备当前无法使用 Apple 智能。")
-        case .login: L10n.text("请先在 Tora 中完成登录。")
+        case .login: L10n.text("请先在 Covey 中完成登录。")
         case .missing: L10n.text("此对话不存在，或不属于当前登录身份。")
         }
     }
 }
 
 struct NewToraConversationIntent: AppIntent {
-    static var title: LocalizedStringResource = "新建 Tora 对话"
+    static var title: LocalizedStringResource = "新建 Covey 对话"
     static var supportedModes: IntentModes = .foreground
     static var authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
     static var isDiscoverable: Bool { true }
@@ -54,7 +57,7 @@ struct NewToraConversationIntent: AppIntent {
 }
 
 struct DraftToraQuestionIntent: AppIntent {
-    static var title: LocalizedStringResource = "将文字交给 Tora"
+    static var title: LocalizedStringResource = "将文字交给 Covey"
     static var supportedModes: IntentModes = .foreground
     static var authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
     static var isDiscoverable: Bool { true }
@@ -70,7 +73,7 @@ struct DraftToraQuestionIntent: AppIntent {
 }
 
 struct ToraConversationEntity: AppEntity {
-    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Tora 对话"
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Covey 对话"
     static var defaultQuery = ToraConversationQuery()
     let id: String
     let title: String
@@ -103,7 +106,7 @@ struct ToraConversationQuery: EntityQuery {
 }
 
 struct OpenToraConversationIntent: AppIntent {
-    static var title: LocalizedStringResource = "打开 Tora 对话"
+    static var title: LocalizedStringResource = "打开 Covey 对话"
     static var supportedModes: IntentModes = .foreground
     static var authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
     static var isDiscoverable: Bool { true }
@@ -122,7 +125,7 @@ struct OpenToraConversationIntent: AppIntent {
 struct ToraAppleShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: NewToraConversationIntent(), phrases: ["在 \(.applicationName) 开始新对话"], shortTitle: "新对话", systemImageName: "square.and.pencil")
-        AppShortcut(intent: DraftToraQuestionIntent(), phrases: ["用 \(.applicationName) 提问"], shortTitle: "交给 Tora", systemImageName: "bubble.left")
+        AppShortcut(intent: DraftToraQuestionIntent(), phrases: ["用 \(.applicationName) 提问"], shortTitle: "交给 Covey", systemImageName: "bubble.left")
         AppShortcut(intent: OpenToraConversationIntent(), phrases: ["打开 \(.applicationName) 对话"], shortTitle: "打开对话", systemImageName: "clock")
     }
 }

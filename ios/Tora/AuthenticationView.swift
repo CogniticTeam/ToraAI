@@ -2,33 +2,47 @@ import SwiftUI
 import UIKit
 
 struct AuthenticationView: View {
+    var closedDuo = false
+    var hidesDuoChrome = false
     @EnvironmentObject private var model: AppModel
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.appWindowLayout) private var windowLayout
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.openURL) private var openURL
+    @State private var showsSignInFlow = false
     @State private var stage: Stage = .entry
     @State private var method: Method = .password
     @State private var hasAgreedToTerms = false
+    @State private var hasAgreedToQQPrivacy = false
+    @State private var agreementIncludesQQ = false
+    @State private var showAgreement = false
+    @State private var agreementAction: (() -> Void)?
+    @State private var afterFlowDismissal: (() -> Void)?
+    @State private var recent: RecentPasswordAccount?
+    @State private var quickAccount: RecentPasswordAccount?
     @State private var passwordVisible = false
     @State private var showHelp = false
     @State private var account = ""
+    @State private var username = ""
     @State private var password = ""
     @State private var code = ""
-    @State private var codeSent = false
+    @State private var formCodeSent = false
     @State private var busy = false
-    @State private var error: String?
     @State private var notice: String?
-    @State private var cooldownUntil = Date.distantPast
+    @State private var formCodeCooldown = Date.distantPast
+    @State private var loginCodeDelivery: LoginCodeDelivery?
+    @State private var formHistory: [Method] = []
     @State private var resetChallenge: ResetChallenge?
+    @State private var registration: PendingRegistration?
     @State private var operation: Task<Void, Never>?
     @State private var operationID: UUID?
     @StateObject private var appleAuthorization = AppleAccountAuthorization()
+    @StateObject private var gitHubAuthorization = GitHubAccountSignIn()
     @FocusState private var focusedField: Field?
 
-    private enum Stage { case entry, form }
-    private enum Method: String { case password, code, signup, reset }
-    private enum Field { case account, password, code }
+    private enum Stage { case entry, methods, form }
+    private enum Method: String { case password, code, signup, federatedSignup, reset }
+    private enum Field { case account, username, password, visiblePassword, code }
 
     private struct FormContext: Equatable {
         let method: Method
@@ -37,39 +51,80 @@ struct AuthenticationView: View {
         let owner: String
     }
 
+    private struct LoginCodeDelivery {
+        let context: FormContext
+        let sentAt: Date?
+        let resendAt: Date
+    }
+
     private struct ResetChallenge: Identifiable {
         let id = UUID()
         let context: FormContext
     }
 
+    private struct PendingRegistration {
+        let proof: FederatedRegistration
+        let identity: Int
+    }
+
     private var title: String {
         switch method {
         case .password: L10n.text("密码登录")
-        case .code: L10n.text("邮箱验证码登录")
-        case .signup: L10n.text("创建 Tora 账号")
+        case .code: currentLoginCode != nil ? L10n.text("请查收验证码") : L10n.text("邮箱验证码登录")
+        case .signup, .federatedSignup: L10n.text("创建 Covey 账号")
         case .reset: L10n.text("重置密码")
         }
     }
 
-    private var accountLabel: String { method == .password ? L10n.text("邮箱或用户名") : L10n.text("邮箱") }
+    private var accountLabel: String {
+        if stage == .methods || method == .password { return L10n.text("邮箱或用户名") }
+        if method == .federatedSignup, registration?.proof.allowsEmailVerification == true {
+            return L10n.text("联系邮箱（选填）")
+        }
+        return L10n.text("邮箱")
+    }
     private var needsPassword: Bool { method == .password || method == .signup || method == .reset }
-    private var needsCode: Bool { method == .code || method == .signup || method == .reset }
+    private var offersFederatedEmail: Bool {
+        guard method == .federatedSignup, let proof = registration?.proof else { return false }
+        return proof.requiresEmailVerification || proof.allowsEmailVerification
+    }
+    private var needsFederatedEmail: Bool {
+        offersFederatedEmail && (registration?.proof.requiresEmailVerification == true || !cleanAccount.isEmpty)
+    }
+    private var needsCode: Bool { method == .code || method == .signup || method == .reset || needsFederatedEmail }
+    private var isRegistering: Bool { method == .signup || method == .federatedSignup }
     private var cleanAccount: String { account.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var emailValid: Bool {
         cleanAccount.range(of: "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$", options: .regularExpression) != nil && cleanAccount.count <= 254
     }
     private var passwordValid: Bool { (8...128).contains(password.count) }
     private var codeValid: Bool { code.utf8.count == 6 && code.utf8.allSatisfy { (48...57).contains($0) } }
+    private var usernameValid: Bool { AuthInputPolicy.username(username) != nil }
+    private var passwordFocus: Field { passwordVisible ? .visiblePassword : .password }
+    private var currentLoginCode: LoginCodeDelivery? {
+        guard let loginCodeDelivery, loginCodeDelivery.context == formContext else { return nil }
+        let expiresAt = loginCodeDelivery.sentAt?.addingTimeInterval(600) ?? .distantPast
+        return max(expiresAt, loginCodeDelivery.resendAt) > Date() ? loginCodeDelivery : nil
+    }
+    private var codeSent: Bool { method == .code ? currentLoginCode?.sentAt != nil : formCodeSent }
+    private var cooldownUntil: Date {
+        if method == .code { return currentLoginCode?.resendAt ?? .distantPast }
+        return formCodeCooldown
+    }
     private var canSubmit: Bool {
-        if busy || appleAuthorization.working || model.isSigningOut || !hasAgreedToTerms { return false }
+        if busy || appleAuthorization.working || model.isSigningOut { return false }
         if method == .password { return !cleanAccount.isEmpty && !password.isEmpty && password.count <= 128 }
-        return emailValid && codeSent && codeValid && (method == .code || passwordValid)
+        if method == .code { return emailValid && codeValid }
+        if method == .federatedSignup {
+            return registration != nil && usernameValid && (!needsFederatedEmail || (emailValid && codeSent && codeValid))
+        }
+        return emailValid && codeSent && codeValid && passwordValid && (method != .signup || usernameValid)
     }
     private var canCloseAuthentication: Bool {
         model.isAuthenticated && !model.isSigningOut && model.sheet == .login
     }
     private var formContext: FormContext {
-        FormContext(method: method, account: cleanAccount, serviceURL: model.serviceURL, owner: model.owner)
+        FormContext(method: method, account: cleanAccount, serviceURL: model.activeServiceURL, owner: model.owner)
     }
     private var pageTransition: AnyTransition {
         reduceMotion ? .opacity : .opacity.combined(with: .offset(x: 12))
@@ -82,59 +137,96 @@ struct AuthenticationView: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            VStack(spacing: 0) {
-                topBar
-                ZStack {
-                    if stage == .entry {
-                        entryContent
-                            .transition(pageTransition)
-                    } else {
-                        formContent
-                            .id(method)
-                            .transition(pageTransition)
+        entryContent
+            .accessibilityHidden(stage != .entry)
+            .overlay(alignment: .topTrailing) {
+                if canCloseAuthentication {
+                    closeButton(action: closeAuthentication)
+                        .keyboardShortcut(.cancelAction)
+                        .padding(.trailing, 16)
+                        .padding(.top, 16)
+                }
+            }
+            .background(ToraColor.paper.ignoresSafeArea())
+            .foregroundStyle(ToraColor.ink)
+            .tint(ToraColor.accentText)
+            .toolbar(.hidden, for: .navigationBar)
+            .disabled(appleAuthorization.working)
+            .fullScreenCover(isPresented: $showsSignInFlow, onDismiss: finishFlowDismissal) {
+                signInFlow
+            }
+            .task(id: model.serviceURL) { recent = model.recentPasswordAccount() }
+            .onChange(of: account) { _, _ in
+                code = ""
+                formCodeSent = false
+                resetChallenge = nil
+                notice = nil
+            }
+            .onChange(of: model.serviceURL) { _, _ in returnToEntry() }
+            .onDisappear {
+                guard !showsSignInFlow else { return }
+                cancel()
+                appleAuthorization.cancel()
+                clearSensitiveFields()
+            }
+            .accessibilityAction(.escape) {
+                if canCloseAuthentication { closeAuthentication() }
+            }
+    }
+
+    private var signInFlow: some View {
+        Group {
+            if closedDuo {
+                NavigationStack {
+                    signInPages
+                        .ignoresSafeArea(.container, edges: showsSignInChrome ? .top : [])
+                        .background(ToraColor.paper.ignoresSafeArea())
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar(showsSignInChrome ? .visible : .hidden, for: .navigationBar)
+                        .toolbar {
+                            if showsSignInChrome {
+                                ToolbarItem(placement: .cancellationAction) {
+                                    Button(L10n.text("关闭登录"), systemImage: "xmark", action: dismissSignIn)
+                                        .labelStyle(.iconOnly)
+                                        .accessibilityIdentifier("sign-in-close")
+                                        .keyboardShortcut(stage == .methods ? .cancelAction : nil)
+                                }
+                            }
+                        }
+                }
+            } else {
+                signInPages.safeAreaInset(edge: .top, spacing: 0) {
+                    if showsSignInChrome {
+                        signInToolbar
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(
-                maxWidth: CGFloat(windowLayout.authenticationWidth),
-                maxHeight: CGFloat(windowLayout.authenticationHeight(available: Double(geometry.size.height)))
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .ignoresSafeArea(.container, edges: windowLayout.expandedHandset ? .trailing : [])
         .background(ToraColor.paper.ignoresSafeArea())
         .foregroundStyle(ToraColor.ink)
         .tint(ToraColor.accentText)
-        .toolbar(.hidden, for: .navigationBar)
-        .disabled(appleAuthorization.working)
-        .onDisappear { appleAuthorization.cancel() }
-        .onChange(of: account) { _, _ in
-            code = ""
-            codeSent = false
-            resetChallenge = nil
-            error = nil
-            notice = nil
-        }
-        .onChange(of: model.serviceURL) { _, _ in returnToEntry() }
-        .sheet(isPresented: $showHelp) {
+        .preferredColorScheme(colorScheme)
+        .statusBarHidden(hidesDuoChrome)
+        .persistentSystemOverlays(hidesDuoChrome ? .hidden : .automatic)
+        .fullScreenCover(isPresented: $showHelp) {
             NavigationStack {
                 AppHelpView()
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button(L10n.text("关闭")) {
+                            Button(L10n.text("关闭"), systemImage: "xmark") {
                                 ToraHaptics.tap()
                                 showHelp = false
                             }
+                            .labelStyle(.iconOnly)
+                            .accessibilityIdentifier("close-authentication-help")
                             .frame(minWidth: 44, minHeight: 44)
                             .keyboardShortcut(.cancelAction)
                         }
                     }
             }
-            .adaptivePanel()
+            .background(ToraColor.paper.ignoresSafeArea())
         }
-        .sheet(item: $resetChallenge) { challenge in
+        .fullScreenCover(item: $resetChallenge) { challenge in
             NavigationStack {
                 VerificationChallengeView(purpose: .login) { token in
                     continueAfterVerification(token, challenge: challenge)
@@ -152,231 +244,425 @@ struct AuthenticationView: View {
                     }
                 }
             }
-            .adaptivePanel(idealWidth: 560, idealHeight: 440, compactDetents: [.medium, .large])
-        }
-        .onDisappear {
-            cancel()
-            clearSensitiveFields()
+            .background(ToraColor.paper.ignoresSafeArea())
         }
         .accessibilityAction(.escape) {
-            guard showHelp || resetChallenge != nil || stage == .form || canCloseAuthentication else { return }
             ToraHaptics.tap()
-            if showHelp {
+            if showAgreement {
+                declineAgreement()
+            } else if showHelp {
                 showHelp = false
             } else if resetChallenge != nil {
                 resetChallenge = nil
-            } else if stage == .form {
-                returnToEntry()
-            } else if canCloseAuthentication {
-                closeAuthentication()
+            } else {
+                back()
             }
         }
     }
 
-    private var topBar: some View {
-        HStack {
-            if stage == .form {
-                Button {
-                    ToraHaptics.tap()
-                    returnToEntry()
-                } label: {
-                    Image(systemName: "chevron.backward")
+    private var showsSignInChrome: Bool { !showAgreement && stage != .entry }
+
+    private var signInPages: some View {
+        ZStack(alignment: .top) {
+            if showAgreement {
+                agreementPage.transition(pageTransition)
+            } else if stage == .methods {
+                methodsContent.transition(pageTransition)
+            } else if stage == .form {
+                VStack(spacing: 0) {
+                    // Keep the native close button in the same slot on the folded display.
+                    if closedDuo { signInToolbar }
+                    if method == .password || method == .code {
+                        loginFormContent.id(method)
+                            .frame(maxWidth: min(600, CGFloat(windowLayout.authenticationWidth)))
+                    } else {
+                        formContent.id(method)
+                            .frame(maxWidth: CGFloat(windowLayout.authenticationWidth))
+                    }
                 }
-                .buttonStyle(ChromeButtonStyle())
-                .accessibilityLabel(L10n.text("返回登录方式"))
-                .keyboardShortcut(.cancelAction)
-            }
-            Spacer()
-            Button(L10n.text("帮助")) {
-                ToraHaptics.tap()
-                showHelp = true
-            }
-            .font(.subheadline)
-            .foregroundStyle(stage == .entry ? ToraColor.stone : ToraColor.ink)
-            .frame(minWidth: 44, minHeight: 44)
-            .buttonStyle(AuthenticationTextButtonStyle())
-            if canCloseAuthentication {
-                Button {
-                    ToraHaptics.tap()
-                    closeAuthentication()
-                } label: {
-                    Image(systemName: "xmark")
-                }
-                .buttonStyle(ChromeButtonStyle())
-                .accessibilityLabel(L10n.text("关闭登录"))
+                .transition(pageTransition)
             }
         }
-        .padding(.horizontal, 28)
-        .padding(.top, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var signInToolbar: some View {
+        HStack(spacing: 12) {
+            if stage == .form {
+                signInCircleButton("chevron.backward", label: L10n.text("返回登录方式"),
+                                   diameter: closedDuo ? 38 : 48, action: goBack)
+                    .keyboardShortcut(.cancelAction)
+            }
+            Spacer()
+            if stage == .form { helpButton }
+            if !closedDuo {
+                closeButton(action: dismissSignIn)
+                    .keyboardShortcut(stage == .methods ? .cancelAction : nil)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 16)
+        .background(ToraColor.paper)
+    }
+
+    private var helpButton: some View {
+        Button(L10n.text("帮助")) {
+            ToraHaptics.tap()
+            showHelp = true
+        }
+        .font(.subheadline)
+        .buttonStyle(AuthenticationTextButtonStyle())
+    }
+
+    private func goBack() {
+        ToraHaptics.tap()
+        back()
+    }
+
+    private func dismissSignIn() {
+        ToraHaptics.tap()
+        if stage == .form && canCloseAuthentication { closeAuthentication() }
+        else { returnToEntry() }
     }
 
     private var entryContent: some View {
         GeometryReader { geometry in
-            let compactHeight = geometry.size.height < 520
+            let buttonHeight: CGFloat = 56
             ScrollView {
                 VStack(spacing: 0) {
-                    Spacer(minLength: compactHeight ? 16 : 44)
-                    VStack(spacing: compactHeight ? 8 : 14) {
-                        ToraMark(size: compactHeight ? 36 : 50)
-                        Text("Tora")
-                            .font(.system(compactHeight ? .title2 : .largeTitle, design: .rounded).weight(.semibold))
+                    VStack(spacing: 26) {
+                        ToraMark(size: 48)
+                        Text("Covey")
+                            .font(.system(size: 30, weight: .semibold))
+                            .frame(minHeight: 36)
                     }
-                    .foregroundStyle(ToraColor.brand)
+                    .foregroundStyle(.primary)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Tora")
-                    Spacer(minLength: compactHeight ? 24 : 96)
+                    .accessibilityLabel("Covey")
 
-                    if model.account != nil && !model.isAuthenticated {
-                        cachedIdentityStatus
-                            .padding(.bottom, 20)
-                    } else if !model.isAuthenticated {
-                        Text(L10n.text("登录后开始聊天"))
-                            .font(.subheadline)
-                            .foregroundStyle(ToraColor.stone)
-                            .padding(.bottom, 20)
+                    Spacer(minLength: 32)
+                    if let recent, !model.isAuthenticated {
+                        recentAccountButton(recent)
+                        alternativeDivider.frame(height: 40)
                     }
 
-                    VStack(spacing: 10) {
-                        AppleAccountButton(authorization: appleAuthorization, model: model, enabled: !busy && !model.isSigningOut, authorize: requireAgreement)
-                            .frame(height: 48)
-                        Button(L10n.text("邮箱验证码登录")) {
-                            ToraHaptics.selection()
-                            enterForm(.code)
-                        }
-                        .buttonStyle(MonochromeButtonStyle())
-                        Button(L10n.text("密码登录")) {
-                            ToraHaptics.selection()
-                            enterForm(.password)
-                        }
-                        .buttonStyle(MistButtonStyle())
+                    providerButton(.apple, minimumHeight: buttonHeight, authorize: signInWithApple)
+                    Button(L10n.text("登录或注册")) {
+                        ToraHaptics.tap()
+                        stage = .methods
+                        showsSignInFlow = true
                     }
-                    .disabled(busy || appleAuthorization.working || model.isSigningOut)
-
-                    Button(L10n.text("注册账号")) {
-                        ToraHaptics.selection()
-                        enterForm(.signup)
-                    }
-                    .frame(minWidth: 44, minHeight: 44)
-                    .disabled(busy || model.isSigningOut)
-                    .font(.subheadline)
-                    .foregroundStyle(ToraColor.stone)
-                    .buttonStyle(AuthenticationTextButtonStyle())
-                    .padding(.top, 8)
-
-                    statusMessages
-                        .padding(.top, 8)
-                    agreementRow
+                    .buttonStyle(LoginPillStyle(outlined: true, height: buttonHeight))
+                    .accessibilityIdentifier("login-or-register")
+                    .padding(.top, 12)
+                    statusNotice
+                    Text(legalNotice)
+                        .font(.system(size: 13))
+                        .tint(ToraColor.authSecondary)
+                        .foregroundStyle(ToraColor.authSecondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(minHeight: 24)
                         .padding(.top, 12)
                 }
-                .padding(.horizontal, 28)
-                .padding(.bottom, 20)
+                .frame(maxWidth: 600)
+                .padding(.horizontal, 20)
+                .padding(.top, min(100, geometry.size.height * 0.133))
+                .padding(.bottom, min(44, geometry.size.height * 0.066))
                 .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+                .disabled(busy || model.isSigningOut)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("auth-welcome-surface")
     }
 
-    private var cachedIdentityStatus: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let profile = model.account, !model.isAuthenticated {
-                Text(profile.banned == true ? L10n.text("当前账号已被停用") : L10n.text("登录尚未确认"))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(profile.banned == true ? ToraColor.danger : ToraColor.ink)
-                Text(profile.email)
-                    .font(.footnote)
-                    .foregroundStyle(ToraColor.stone)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(profile.banned == true
-                     ? L10n.text("此账号已被服务停用，不能进入聊天或配置模型。请退出当前身份后换号，或查看帮助。")
-                     : L10n.text("暂时无法确认此账号，可能是网络不可用或登录已失效。请检查网络后重试，确认前不能进入聊天或配置模型。"))
-                    .font(.footnote)
-                    .foregroundStyle(ToraColor.stone)
-                    .fixedSize(horizontal: false, vertical: true)
-                if busy { ProgressView(L10n.text("正在处理当前身份…")).font(.footnote) }
-                if !model.sessionVerified {
-                    Button(L10n.text("重试恢复登录")) {
-                        ToraHaptics.tap()
-                        retryAccount()
-                    }
-                    .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-                    .disabled(busy || model.isRefreshingModels || model.isSigningOut)
-                }
-                Button(L10n.text("退出当前身份并换号"), role: .destructive) {
-                    ToraHaptics.tap()
-                    signOutCurrentIdentity()
-                }
-                .foregroundStyle(ToraColor.danger)
-                .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-                .disabled(busy || model.isSigningOut)
+    private var legalNotice: AttributedString {
+        let terms = L10n.text("条款")
+        let privacy = L10n.text("隐私政策")
+        var copy = AttributedString(L10n.text("Covey 是 AI。使用 Covey 即表示你同意我们的\(terms)和\(privacy)。"))
+        for (title, url) in [(terms, SettingsLinks.terms), (privacy, SettingsLinks.privacy)] {
+            if let range = copy.range(of: title) {
+                copy[range].link = url
+                copy[range].underlineStyle = Text.LineStyle(pattern: .dot)
             }
         }
-        .font(.subheadline)
-        .buttonStyle(AuthenticationTextButtonStyle())
-        .frame(maxWidth: .infinity, alignment: .leading)
+        return copy
     }
 
-    private var agreementRow: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 2) {
-                agreementToggle
-                agreementLinks
-            }
-            .fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: 0) {
-                agreementToggle
-                agreementLinks
-            }
+    private var alternativeDivider: some View {
+        HStack(spacing: 12) {
+            Rectangle().fill(ToraColor.line).frame(height: 1)
+            Text(L10n.text("或")).font(.system(size: 13)).fixedSize()
+            Rectangle().fill(ToraColor.line).frame(height: 1)
         }
-        .frame(maxWidth: .infinity)
+        .accessibilityHidden(true)
     }
 
-    private var agreementToggle: some View {
+    private func recentAccountButton(_ summary: RecentPasswordAccount) -> some View {
         Button {
-            ToraHaptics.selection()
-            hasAgreedToTerms.toggle()
-            error = nil
+            ToraHaptics.tap()
+            clearSensitiveFields()
+            // Saved only after a successful password login or registration on this device.
+            hasAgreedToTerms = true
+            account = summary.email
+            quickAccount = summary
+            method = .password
+            stage = .form
+            showsSignInFlow = true
         } label: {
-            HStack(spacing: 7) {
-                Image(systemName: hasAgreedToTerms ? "checkmark.circle.fill" : "circle")
-                    .font(.body)
-                    .foregroundStyle(hasAgreedToTerms ? ToraColor.ink : ToraColor.stone)
-                Text(L10n.text("已阅读并同意"))
-                    .font(.caption)
-                    .foregroundStyle(ToraColor.stone)
-            }
-            .frame(minWidth: 44, minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(AuthenticationTextButtonStyle())
-        .accessibilityLabel(L10n.text("已阅读并同意用户协议与隐私政策"))
-        .accessibilityValue(hasAgreedToTerms ? L10n.text("已勾选") : L10n.text("未勾选"))
-        .accessibilityAddTraits(hasAgreedToTerms ? .isSelected : [])
-    }
-
-    private var agreementLinks: some View {
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-            : AnyLayout(HStackLayout(spacing: 2))
-        return layout {
-            Button(L10n.text("用户协议")) {
-                ToraHaptics.tap()
-                openURL(URL(string: "https://cogniticteam.com/terms/")!)
-            }
-            .frame(minWidth: 44, minHeight: 44)
-            if !dynamicTypeSize.isAccessibilitySize {
-                Text(L10n.text("与"))
+            HStack(spacing: 12) {
+                Text(summary.displayName.prefix(1).uppercased())
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(.white)
+                    .frame(width: 36, height: 36)
+                    .background(Color(red: 0.50, green: 0.54, blue: 1), in: Circle())
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(summary.displayName).font(.system(size: 16, weight: .semibold))
+                    Text(summary.email).font(.system(size: 14)).foregroundStyle(ToraColor.authSecondary)
+                }
+                .lineLimit(1)
+                Spacer()
+                Image(systemName: "chevron.forward")
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(ToraColor.stone)
                     .accessibilityHidden(true)
             }
-            Button(L10n.text("隐私政策")) {
-                ToraHaptics.tap()
-                openURL(URL(string: "https://cogniticteam.com/privacy/")!)
+            .padding(.horizontal, 16)
+            .padding(.trailing, 8)
+            .frame(minHeight: 66)
+            .foregroundStyle(.primary)
+            .overlay { RoundedRectangle(cornerRadius: 25).strokeBorder(ToraColor.line, lineWidth: 1) }
+            .contentShape(RoundedRectangle(cornerRadius: 25))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("recent-password-account")
+    }
+
+    private var methodsContent: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                ToraMark(size: 36)
+                    .foregroundStyle(.primary)
+                    .padding(.top, closedDuo ? 68 : 6)
+                Text(L10n.text("登录或注册"))
+                    .font(.title2.weight(.semibold))
+                    .padding(.top, 12)
+                    .accessibilityAddTraits(.isHeader)
+                accountField.padding(.top, 22)
+                Button {
+                    if cleanAccount.isEmpty { focusedField = .account }
+                    else { continueWithAccount() }
+                } label: {
+                    HStack(spacing: 8) {
+                        if busy { ProgressView().tint(ToraColor.authPrimaryText) }
+                        Text(L10n.text("继续"))
+                    }
+                }
+                .buttonStyle(LoginPillStyle(outlined: false, height: 54))
+                .disabled(busy || appleAuthorization.working || model.isSigningOut)
+                .accessibilityIdentifier("continue-with-account")
+                .padding(.top, 16)
+                alternativeDivider.frame(height: 42)
+                signInMethods
+                statusNotice
             }
-            .frame(minWidth: 44, minHeight: 44)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 24)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxWidth: CGFloat(windowLayout.authenticationWidth), maxHeight: .infinity)
+    }
+
+    private func closeButton(action: @escaping () -> Void) -> some View {
+        signInCircleButton("xmark", label: L10n.text("关闭登录"), action: action)
+            .accessibilityIdentifier("sign-in-close")
+    }
+
+    private func signInCircleButton(_ symbol: String, label: String, diameter: CGFloat = 48,
+                                    action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: diameter * (23.0 / 48.0), weight: .medium))
+                .frame(width: diameter, height: diameter)
+                .glassEffect(.regular.interactive(), in: Circle())
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private var signInMethods: some View {
+        VStack(spacing: 12) {
+            providerButton(.google, authorize: signInWithGoogle)
+            providerButton(.apple, authorize: signInWithApple)
+            providerButton(.github, authorize: signInWithGitHub)
+            providerButton(.qq) { _ in signInWithQQ() }
+        }
+        .disabled(busy || appleAuthorization.working || model.isSigningOut)
+    }
+
+    private func providerButton(_ provider: LoginProviderButton.Provider, minimumHeight: CGFloat = 48,
+                                authorize: @escaping (UIWindow) -> Void) -> some View {
+        LoginProviderButton(provider: provider, minimumHeight: minimumHeight, authorize: authorize)
+            .frame(maxWidth: .infinity)
+            .background(provider == .apple ? .white : ToraColor.signInProviderSurface, in: Capsule())
+            .clipShape(Capsule())
+            .overlay {
+                Capsule().strokeBorder(ToraColor.line, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+            .contentShape(Capsule())
+    }
+
+    private var agreementPage: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                ToraMark(size: 24)
+                    .foregroundStyle(ToraColor.settingsPlanInk)
+                    .frame(width: 52, height: 52)
+                    .background(ToraColor.settingsPlanSurface, in: RoundedRectangle(cornerRadius: 16))
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L10n.text("协议与隐私"))
+                        .font(.largeTitle.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    Text(L10n.text("请阅读用户协议与隐私政策。"))
+                        .font(.body)
+                        .foregroundStyle(ToraColor.stone)
+                }
+                SettingsGroup(outlined: true) {
+                    Link(destination: SettingsLinks.terms) {
+                        SettingsRow(icon: "doc.text", title: L10n.text("用户协议"))
+                    }
+                    .accessibilityIdentifier("agreement-terms")
+                    SettingsDivider()
+                    Link(destination: SettingsLinks.privacy) {
+                        SettingsRow(icon: "lock.shield", title: L10n.text("隐私政策"))
+                    }
+                    .accessibilityIdentifier("agreement-privacy")
+                    if agreementIncludesQQ {
+                        SettingsDivider()
+                        Link(destination: QQAccountSignIn.privacyURL) {
+                            SettingsRow(icon: "person.badge.shield.checkmark", title: L10n.text("QQ 互联 SDK 隐私保护声明"))
+                        }
+                        .accessibilityIdentifier("agreement-qq-privacy")
+                    }
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 24)
+            .frame(maxWidth: 540, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 8) {
+                Button(L10n.text("同意并继续"), action: acceptAgreement).buttonStyle(InkButtonStyle())
+                Button(L10n.text("取消"), role: .cancel, action: declineAgreement).buttonStyle(MistButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 12)
+            .frame(maxWidth: 540)
+            .frame(maxWidth: .infinity)
+            .background(ToraColor.paper)
+        }
+        .accessibilityIdentifier("authentication-agreement")
+    }
+
+    private var loginFormContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 12) {
+                    ToraMark(size: 26)
+                        .foregroundStyle(ToraColor.controlInk)
+                        .frame(width: 44, height: 44)
+                    Text(title)
+                        .font(.title2.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                }
+
+                if method == .code {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(codeSent ? L10n.text("验证码已发送至 \(cleanAccount)。") : cleanAccount)
+                        if !codeSent, currentLoginCode != nil {
+                            Text(L10n.text("如已收到验证码，可直接使用。"))
+                        }
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(ToraColor.authSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    fieldCapsule { codeInput }
+                        .disabled(busy || model.isSigningOut)
+                        .background(KeyboardDismissExclusion())
+                    submitButton.background(KeyboardDismissExclusion())
+                    codeDeliveryButton
+                        .frame(maxWidth: .infinity)
+                } else {
+                    VStack(spacing: 10) {
+                        if let quickAccount {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(quickAccount.displayName).font(.body.weight(.medium))
+                                Text(quickAccount.email)
+                                    .font(.subheadline)
+                                    .foregroundStyle(ToraColor.authSecondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(accountLabel)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(ToraColor.authSecondary)
+                                    .accessibilityHidden(true)
+                                accountField
+                            }
+                        }
+                        passwordField
+                    }
+                    .disabled(busy || model.isSigningOut)
+                    .background(KeyboardDismissExclusion())
+
+                    submitButton.background(KeyboardDismissExclusion())
+                    Button(L10n.text("忘记密码")) {
+                        ToraHaptics.selection()
+                        chooseMethod(.reset)
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .disabled(busy || model.isSigningOut)
+                    .frame(maxWidth: .infinity)
+                }
+
+                if method == .code || (emailValid && quickAccount == nil) {
+                    VStack(spacing: 12) {
+                        alternativeDivider
+                        if method == .code {
+                            Button(L10n.text("密码登录")) {
+                                ToraHaptics.selection()
+                                chooseMethod(.password)
+                            }
+                            .accessibilityIdentifier("use-password-login")
+                        } else {
+                            Button(L10n.text("邮箱验证码登录"), action: useEmailCode)
+                                .accessibilityIdentifier("use-email-code")
+                        }
+                    }
+                    .buttonStyle(MistButtonStyle())
+                    .disabled(busy || model.isSigningOut)
+                    .background(KeyboardDismissExclusion())
+                }
+                statusNotice
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
+            .frame(maxWidth: .infinity)
         }
         .buttonStyle(AuthenticationTextButtonStyle())
-        .font(.caption)
-        .foregroundStyle(ToraColor.accentText)
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private var formContent: some View {
@@ -390,38 +676,36 @@ struct AuthenticationView: View {
                     .padding(.bottom, 16)
 
                 VStack(spacing: 12) {
-                    accountField
+                    if method == .federatedSignup { usernameField }
+                    if method != .federatedSignup || offersFederatedEmail {
+                        accountField
+                    }
+                    if method == .signup { usernameField }
                     if needsPassword { passwordField }
                     if needsCode { codeField }
                 }
                 .disabled(busy || model.isSigningOut)
 
-                if method == .password {
-                    Button(L10n.text("忘记密码")) {
-                        ToraHaptics.selection()
-                        switchMethod(.reset)
-                    }
-                    .font(.subheadline)
-                    .foregroundStyle(ToraColor.accentText)
-                    .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-                    .disabled(busy || model.isSigningOut)
-                }
                 if needsCode && codeSent {
                     Text(L10n.text("验证码请求已提交。请查看邮箱及垃圾邮件文件夹。"))
                         .font(.footnote)
                         .foregroundStyle(ToraColor.faint)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                statusMessages
+                statusNotice
                 if method == .signup || method == .reset {
                     Button(L10n.text("返回密码登录")) {
                         ToraHaptics.selection()
-                        switchMethod(.password)
+                        chooseMethod(.password)
                     }
                     .font(.subheadline)
                     .foregroundStyle(ToraColor.accentText)
                     .frame(minWidth: 44, minHeight: 44, alignment: .leading)
                     .disabled(busy || model.isSigningOut)
+                }
+                if windowLayout.compactHeight {
+                    submitButton
+                        .padding(.top, 8)
                 }
             }
             .padding(.horizontal, 28)
@@ -432,60 +716,115 @@ struct AuthenticationView: View {
         .buttonStyle(AuthenticationTextButtonStyle())
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Button {
-                ToraHaptics.tap()
-                submit()
-            } label: {
-                HStack(spacing: 10) {
-                    if busy { ProgressView().tint(ToraColor.accentForeground) }
-                    Text(busy ? L10n.text("正在处理…") : method == .signup ? L10n.text("注册并登录") : method == .reset ? L10n.text("重置密码") : L10n.text("登录"))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+            if !windowLayout.compactHeight {
+                submitButton
+                    .padding(.horizontal, 28)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity)
+                    .background(ToraColor.paper)
             }
-            .buttonStyle(InkButtonStyle())
-            .disabled(!canSubmit)
-            .padding(.horizontal, 28)
-            .padding(.top, 12)
-            .padding(.bottom, 12)
-            .frame(maxWidth: .infinity)
-            .background(ToraColor.paper)
+        }
+    }
+
+    private var submitButton: some View {
+        Button {
+            ToraHaptics.tap()
+            submit()
+        } label: {
+            HStack(spacing: 10) {
+                if busy { ProgressView().tint(ToraColor.accentForeground) }
+                Text(busy ? L10n.text("正在处理…") : submitTitle)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .buttonStyle(InkButtonStyle())
+        .accessibilityIdentifier("submit-authentication")
+        .disabled(!canSubmit)
+    }
+
+    private var submitTitle: String {
+        switch method {
+        case .password, .code: L10n.text("继续")
+        case .signup, .federatedSignup: L10n.text("注册并登录")
+        case .reset: L10n.text("重置密码")
         }
     }
 
     private var accountField: some View {
-        fieldCapsule {
-            TextField(L10n.text("请输入\(accountLabel)"), text: $account)
+        let placeholder = switch (stage, method) {
+        case (.methods, _): accountLabel
+        case (_, .federatedSignup): accountLabel
+        default: L10n.text("请输入\(accountLabel)")
+        }
+        return fieldCapsule {
+            TextField(placeholder, text: $account, prompt: Text(placeholder).foregroundStyle(ToraColor.inputHint))
                 .accessibilityLabel(accountLabel)
-                .textContentType(.username)
+                .textContentType(method == .federatedSignup ? .emailAddress : .username)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(.emailAddress)
-                .submitLabel(.next)
+                .submitLabel(method == .federatedSignup && !codeSent ? .done : .next)
                 .focused($focusedField, equals: .account)
                 .frame(minHeight: 44)
                 .onSubmit {
-                    if needsPassword { focusedField = .password }
+                    if stage == .methods { continueWithAccount() }
+                    else if method == .federatedSignup { focusedField = codeSent ? .code : nil }
+                    else if isRegistering { focusedField = .username }
+                    else if needsPassword { focusedField = passwordFocus }
                     else if needsCode { focusedField = .code }
                 }
         }
     }
 
-    private var passwordField: some View {
-        fieldCapsule {
-            HStack(spacing: 4) {
-                Group {
-                    if passwordVisible {
-                        TextField(method == .password ? L10n.text("请输入密码") : L10n.text("新密码（8 至 128 位）"), text: $password)
-                    } else {
-                        SecureField(method == .password ? L10n.text("请输入密码") : L10n.text("新密码（8 至 128 位）"), text: $password)
+    private var usernameField: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            fieldCapsule {
+                TextField(L10n.text("用户名"), text: $username)
+                    .textContentType(.username)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(needsCode || needsPassword ? .next : .go)
+                    .focused($focusedField, equals: .username)
+                    .accessibilityIdentifier("registration-username")
+                    .frame(minHeight: 44)
+                    .onSubmit {
+                        if method == .signup { focusedField = passwordFocus }
+                        else if canSubmit { submit() }
+                        else if needsFederatedEmail { focusedField = codeSent ? .code : .account }
                     }
+            }
+            Text(L10n.text("用户名需为 2–32 位字母、数字、下划线或连字符。"))
+                .font(.footnote)
+                .foregroundStyle(ToraColor.stone)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
+        }
+    }
+
+    private var passwordField: some View {
+        let label = method == .password ? L10n.text("密码") : L10n.text("新密码")
+        let placeholder = method == .password ? L10n.text("请输入密码") : L10n.text("新密码（8 至 128 位）")
+        let prompt = method == .password ? Text(placeholder).foregroundStyle(ToraColor.authSecondary) : nil
+        return fieldCapsule {
+            HStack(spacing: 4) {
+                ZStack {
+                    SecureField(placeholder, text: $password, prompt: prompt)
+                        .focused($focusedField, equals: .password)
+                        .opacity(passwordVisible ? 0 : 1)
+                        .allowsHitTesting(!passwordVisible)
+                        .accessibilityHidden(passwordVisible)
+                        .accessibilityLabel(label)
+                    TextField(placeholder, text: $password, prompt: prompt)
+                        .focused($focusedField, equals: .visiblePassword)
+                        .opacity(passwordVisible ? 1 : 0)
+                        .allowsHitTesting(passwordVisible)
+                        .accessibilityHidden(!passwordVisible)
+                        .accessibilityLabel(label)
                 }
-                .accessibilityLabel(method == .password ? L10n.text("密码") : L10n.text("新密码"))
                 .textContentType(method == .password ? .password : .newPassword)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(needsCode ? .next : .go)
-                .focused($focusedField, equals: .password)
                 .frame(minHeight: 44)
                 .onSubmit {
                     if needsCode { focusedField = .code }
@@ -496,8 +835,9 @@ struct AuthenticationView: View {
                 }
                 Button {
                     ToraHaptics.selection()
+                    let wasEditing = focusedField == passwordFocus
                     passwordVisible.toggle()
-                    focusedField = .password
+                    if wasEditing { focusedField = passwordFocus }
                 } label: {
                     Image(systemName: passwordVisible ? "eye.slash" : "eye")
                         .foregroundStyle(ToraColor.stone)
@@ -512,83 +852,247 @@ struct AuthenticationView: View {
     private var codeField: some View {
         fieldCapsule {
             adaptiveRow {
-                TextField(L10n.text("六位邮箱验证码"), text: $code)
-                    .accessibilityLabel(L10n.text("邮箱验证码"))
-                    .textContentType(.oneTimeCode)
-                    .keyboardType(.numberPad)
-                    .submitLabel(.go)
-                    .focused($focusedField, equals: .code)
-                    .frame(minHeight: 44)
-                    .onChange(of: code) { _, value in
-                        code = AuthInputPolicy.verificationCode(value)
-                    }
-                    .onSubmit {
-                        if canSubmit {
-                            ToraHaptics.tap()
-                            submit()
-                        }
-                    }
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    let remaining = max(0, Int(ceil(cooldownUntil.timeIntervalSince(context.date))))
-                    Button(remaining > 0 ? L10n.text("\(remaining) 秒") : codeSent ? L10n.text("重新发送") : L10n.text("获取验证码")) {
-                        ToraHaptics.tap()
-                        requestCode()
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(ToraColor.accentText)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .disabled(!emailValid || remaining > 0 || busy || model.isSigningOut || (method == .signup && !passwordValid))
-                }
-                .fixedSize(horizontal: true, vertical: false)
+                codeInput
+                codeDeliveryButton.fixedSize(horizontal: true, vertical: false)
             }
         }
     }
 
-    private var statusMessages: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let error {
-                Text(error)
-                    .font(.subheadline)
-                    .foregroundStyle(ToraColor.danger)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel(L10n.text("操作失败，\(error)"))
+    private var codeInput: some View {
+        let placeholder = L10n.text("六位邮箱验证码")
+        let prompt = method == .code ? Text(placeholder).foregroundStyle(ToraColor.authSecondary) : nil
+        return TextField(placeholder, text: $code, prompt: prompt)
+            .accessibilityLabel(L10n.text("邮箱验证码"))
+            .textContentType(.oneTimeCode)
+            .keyboardType(.numberPad)
+            .submitLabel(.go)
+            .focused($focusedField, equals: .code)
+            .frame(minHeight: 44)
+            .onChange(of: code) { _, value in
+                code = AuthInputPolicy.verificationCode(value)
             }
-            if let notice {
-                Text(notice)
-                    .font(.subheadline)
-                    .foregroundStyle(ToraColor.faint)
-                    .fixedSize(horizontal: false, vertical: true)
+            .onSubmit {
+                if canSubmit {
+                    ToraHaptics.tap()
+                    submit()
+                }
             }
+    }
+
+    private var codeDeliveryButton: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { timeline in
+            let remaining = max(0, Int(ceil(cooldownUntil.timeIntervalSince(timeline.date))))
+            Button {
+                ToraHaptics.tap()
+                requestCode()
+            } label: {
+                if method == .code, remaining > 0 {
+                    HStack(spacing: 8) {
+                        Text(L10n.text("重新发送"))
+                        Text(L10n.text("\(remaining) 秒")).monospacedDigit()
+                    }
+                } else {
+                    Text(remaining > 0 ? L10n.text("\(remaining) 秒") : codeSent ? L10n.text("重新发送") : L10n.text("获取验证码"))
+                }
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(ToraColor.accentText)
+            .frame(minWidth: 44, minHeight: 44)
+            .accessibilityIdentifier(method == .code ? "resend-login-code" : "send-account-code")
+            .disabled(!emailValid || remaining > 0 || busy || model.isSigningOut || (method == .signup && (!passwordValid || !usernameValid)))
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var statusNotice: some View {
+        if let notice {
+            Text(notice)
+                .font(.subheadline)
+                .foregroundStyle(ToraColor.faint)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     private func fieldCapsule<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         content()
-            .font(.body)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 3)
-            .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-            .background(ToraColor.card, in: Capsule())
+            .font(.system(size: 16))
+            .padding(.horizontal, 13)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .background(ToraColor.paper, in: RoundedRectangle(cornerRadius: 16))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(ToraColor.line, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
     }
 
-    private func requireAgreement() -> Bool {
-        guard hasAgreedToTerms else {
-            let message = L10n.text("请先阅读并勾选用户协议与隐私政策。")
-            error = message
-            UIAccessibility.post(notification: .announcement, argument: message)
-            return false
+    private func authorizeAfterTerms(includingQQ: Bool = false, _ action: @escaping () -> Void) {
+        guard !busy, !appleAuthorization.working, !model.isSigningOut else { return }
+        agreementIncludesQQ = includingQQ && !hasAgreedToQQPrivacy
+        if hasAgreedToTerms && !agreementIncludesQQ {
+            action()
+        } else {
+            focusedField = nil
+            agreementAction = action
+            if showsSignInFlow {
+                withAnimation(ToraMotion.page(reduceMotion: reduceMotion)) { showAgreement = true }
+            } else {
+                showAgreement = true
+                showsSignInFlow = true
+            }
         }
-        return true
     }
 
-    private func enterForm(_ selected: Method) {
-        guard !busy, !model.isSigningOut, requireAgreement() else { return }
+    private func acceptAgreement() {
+        guard let action = agreementAction else { return }
+        ToraHaptics.tap()
+        hasAgreedToTerms = true
+        if agreementIncludesQQ { hasAgreedToQQPrivacy = true }
+        agreementAction = nil
+        if stage == .entry {
+            afterFlowDismissal = action
+            showsSignInFlow = false
+        } else {
+            withAnimation(ToraMotion.page(reduceMotion: reduceMotion)) { showAgreement = false }
+            action()
+        }
+    }
+
+    private func declineAgreement() {
+        agreementAction = nil
+        agreementIncludesQQ = false
+        if stage == .entry {
+            showsSignInFlow = false
+        } else {
+            withAnimation(ToraMotion.page(reduceMotion: reduceMotion)) { showAgreement = false }
+        }
+    }
+
+    private func continueWithAccount() {
+        guard stage == .methods, !cleanAccount.isEmpty else { return }
+        let submitted = cleanAccount
+        let identity = model.identityGeneration
+        authorizeAfterTerms {
+            perform(requiresForm: false) {
+                let service = try model.authenticationService()
+                let exists = try await service.accountExists(submitted)
+                try Task.checkCancellation()
+                guard stage == .methods, submitted == cleanAccount, identity == model.identityGeneration else { throw CancellationError() }
+                if !exists, !emailValid {
+                    model.showError()
+                    return
+                }
+                clearFormCredentials()
+                withAnimation(ToraMotion.page(reduceMotion: reduceMotion)) {
+                    if exists {
+                        method = emailValid ? .code : .password
+                    } else {
+                        method = .signup
+                    }
+                    stage = .form
+                }
+                if method == .code, currentLoginCode == nil {
+                    try await sendFormCode(using: service, context: formContext)
+                }
+            }
+        }
+    }
+
+    private func useEmailCode() {
+        guard method == .password, emailValid, !busy else { return }
+        ToraHaptics.selection()
+        chooseMethod(.code)
+        if currentLoginCode == nil { requestCode() }
+    }
+
+    private func beginFederatedSignup(_ proof: FederatedRegistration) {
+        guard stage != .form, hasAgreedToTerms, !model.isSigningOut else { return }
         clearSensitiveFields()
+        registration = PendingRegistration(proof: proof, identity: model.identityGeneration)
         withAnimation(ToraMotion.page(reduceMotion: reduceMotion)) {
-            method = selected
+            method = .federatedSignup
             stage = .form
         }
+        showsSignInFlow = true
+    }
+
+    private func signInWithGoogle(_ window: UIWindow) {
+        guard stage != .form else { return }
+        ToraHaptics.tap()
+        let identity = model.identityGeneration
+        authorizeAfterTerms {
+            perform(requiresForm: false) {
+                let service = try model.authenticationService()
+                let challenge = try await service.googleChallenge()
+                try Task.checkCancellation()
+                guard identity == model.identityGeneration else { throw CancellationError() }
+                let token = try await GoogleAccountSignIn.identityToken(in: window, nonce: challenge.nonceHash)
+                guard identity == model.identityGeneration else { throw CancellationError() }
+                let result = try await service.googleSignIn(identityToken: token, challengeID: challenge.id)
+                try await acceptProviderSignIn(result, service: service, identity: identity)
+            }
+        }
+    }
+
+    private func signInWithApple(_ window: UIWindow) {
+        authorizeAfterTerms {
+            appleAuthorization.start(model: model, linking: false, window: window,
+                                     onRegistration: beginFederatedSignup)
+        }
+    }
+
+    private func signInWithGitHub(_ window: UIWindow) {
+        guard stage != .form else { return }
+        ToraHaptics.tap()
+        let identity = model.identityGeneration
+        authorizeAfterTerms {
+            perform(requiresForm: false) {
+                let service = try model.authenticationService()
+                let flow = try await service.beginGitHubSignIn()
+                try Task.checkCancellation()
+                guard identity == model.identityGeneration else { throw CancellationError() }
+                let callback = try await gitHubAuthorization.authorize(flow.authorization_url, in: window)
+                try Task.checkCancellation()
+                guard identity == model.identityGeneration else { throw CancellationError() }
+                let result = try await service.completeGitHubSignIn(flow, callback: callback)
+                try await acceptProviderSignIn(result, service: service, identity: identity)
+            }
+        }
+    }
+
+    private func signInWithQQ() {
+        guard stage == .methods else { return }
+        ToraHaptics.tap()
+        let identity = model.identityGeneration
+        authorizeAfterTerms(includingQQ: true) {
+            perform(requiresForm: false) {
+                let service = try model.authenticationService()
+                let token = try await QQAccountSignIn.shared.accessToken()
+                try Task.checkCancellation()
+                guard identity == model.identityGeneration else { throw CancellationError() }
+                let result = try await service.qqSignIn(accessToken: token)
+                try await acceptProviderSignIn(result, service: service, identity: identity)
+            }
+        }
+    }
+
+    private func acceptProviderSignIn(_ result: FederatedAuthResult, service: AuthService, identity: Int) async throws {
+        if let proof = try await model.acceptFederatedAuthorization(result, from: service.baseURL, expectedIdentity: identity) {
+            beginFederatedSignup(proof)
+            ToraHaptics.success()
+        }
+    }
+
+    private func chooseMethod(_ selected: Method) {
+        guard selected != method else { return }
+        if formHistory.last == selected {
+            formHistory.removeLast()
+        } else {
+            formHistory.append(method)
+        }
+        switchMethod(selected)
     }
 
     private func switchMethod(_ selected: Method) {
@@ -600,10 +1104,35 @@ struct AuthenticationView: View {
 
     private func returnToEntry() {
         cancel()
+        appleAuthorization.cancel()
+        focusedField = nil
+        afterFlowDismissal = nil
+        agreementAction = nil
+        if showsSignInFlow { showsSignInFlow = false }
+        else { finishFlowDismissal() }
+    }
+
+    private func finishFlowDismissal() {
+        let action = afterFlowDismissal
+        afterFlowDismissal = nil
+        agreementAction = nil
+        showAgreement = false
+        agreementIncludesQQ = false
+        showHelp = false
+        stage = .entry
         clearSensitiveFields()
-        withAnimation(ToraMotion.page(reduceMotion: reduceMotion)) {
-            stage = .entry
+        action?()
+    }
+
+    private func back() {
+        guard stage == .form, quickAccount == nil else { returnToEntry(); return }
+        cancel()
+        if let previous = formHistory.popLast() {
+            switchMethod(previous)
+            return
         }
+        clearFormCredentials()
+        withAnimation(ToraMotion.page(reduceMotion: reduceMotion)) { stage = .methods }
     }
 
     private func closeAuthentication() {
@@ -614,17 +1143,20 @@ struct AuthenticationView: View {
 
     private func clearSensitiveFields() {
         account = ""
+        formHistory.removeAll()
         clearFormCredentials()
     }
 
     private func clearFormCredentials() {
         focusedField = nil
+        quickAccount = nil
+        username = ""
         password = ""
         code = ""
-        codeSent = false
+        formCodeSent = false
         passwordVisible = false
         resetChallenge = nil
-        error = nil
+        registration = nil
         notice = nil
     }
 
@@ -634,8 +1166,13 @@ struct AuthenticationView: View {
     }
 
     private func submit() {
-        guard stage == .form, requireAgreement(), canSubmit else { return }
+        guard stage == .form, canSubmit else { return }
+        authorizeAfterTerms { submitApproved() }
+    }
+
+    private func submitApproved() {
         let context = formContext
+        let submittedUsername = AuthInputPolicy.username(username)
         let submittedPassword = password
         let submittedCode = code
         perform {
@@ -648,53 +1185,77 @@ struct AuthenticationView: View {
             case .code:
                 session = try await service.emailLogin(email: context.account, code: submittedCode)
             case .signup:
-                session = try await service.signUp(email: context.account, code: submittedCode, password: submittedPassword)
+                guard let submittedUsername else { throw CancellationError() }
+                session = try await service.signUp(email: context.account, username: submittedUsername, code: submittedCode, password: submittedPassword)
+            case .federatedSignup:
+                guard let submittedUsername, let registration, registration.identity == model.identityGeneration else {
+                    throw CancellationError()
+                }
+                session = try await service.completeRegistration(registration.proof, username: submittedUsername,
+                                                                  email: context.account, code: submittedCode)
             case .reset:
                 try await service.resetPassword(email: context.account, code: submittedCode, password: submittedPassword)
                 try checkContext(context)
-                switchMethod(.password)
+                chooseMethod(.password)
                 notice = L10n.text("密码已重置，请使用新密码登录。")
                 UIAccessibility.post(notification: .announcement, argument: notice)
                 return
             }
             try checkContext(context)
-            try await model.acceptSession(session, from: service.baseURL)
+            try await model.acceptSession(session, from: service.baseURL,
+                                          rememberPasswordAccount: context.method == .password || context.method == .signup)
             try Task.checkCancellation()
             if model.account?.banned == true {
-                clearSensitiveFields()
-                withAnimation(ToraMotion.page(reduceMotion: reduceMotion)) {
-                    stage = .entry
-                }
+                returnToEntry()
             }
         }
     }
 
     private func requestCode() {
         guard stage == .form, needsCode, !busy, !model.isSigningOut, emailValid,
-              method != .signup || passwordValid, cooldownUntil <= Date(), requireAgreement() else { return }
+              method != .signup || (passwordValid && usernameValid), cooldownUntil <= Date() else { return }
+        authorizeAfterTerms { requestApprovedCode() }
+    }
+
+    private func requestApprovedCode() {
         focusedField = nil
         let context = formContext
         if method == .reset {
             resetChallenge = ResetChallenge(context: context)
         } else {
-            let emailPurpose: EmailPurpose = method == .signup ? .signup : .login
             perform {
-                try checkContext(context)
                 let service = try model.authenticationService()
-                try await service.sendCode(email: context.account, purpose: emailPurpose)
-                try checkContext(context)
-                didSendCode()
+                try await sendFormCode(using: service, context: context)
             }
         }
+    }
+
+    private func sendFormCode(using service: AuthService, context: FormContext) async throws {
+        try checkContext(context)
+        if context.method == .federatedSignup {
+            guard let registration, registration.identity == model.identityGeneration else { throw CancellationError() }
+            try await service.sendQQRegistrationCode(registration.proof, email: context.account)
+        } else {
+            do {
+                try await service.sendCode(email: context.account, purpose: context.method == .signup ? .signup : .login)
+            } catch ChatError.http(429, "email_cooldown", _) where context.method == .code {
+                try checkContext(context)
+                loginCodeDelivery = LoginCodeDelivery(context: context, sentAt: currentLoginCode?.sentAt,
+                                                      resendAt: Date().addingTimeInterval(60))
+                return
+            }
+        }
+        try checkContext(context)
+        didSendCode()
     }
 
     private func continueAfterVerification(_ token: String, challenge: ResetChallenge) {
         guard resetChallenge?.id == challenge.id else { return }
         resetChallenge = nil
         guard stage == .form, method == .reset, challenge.context == formContext,
-              !busy, !model.isSigningOut, cooldownUntil <= Date(), requireAgreement() else { return }
+              !busy, !model.isSigningOut, cooldownUntil <= Date(), hasAgreedToTerms else { return }
         guard !token.isEmpty, token.count <= 2048, token.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
-            presentError(L10n.text("安全验证尚未完成，请重新获取验证码。"))
+            model.showError()
             return
         }
         perform {
@@ -707,61 +1268,26 @@ struct AuthenticationView: View {
     }
 
     private func didSendCode() {
-        cooldownUntil = Date().addingTimeInterval(60)
+        let sentAt = Date()
+        if method == .code {
+            loginCodeDelivery = LoginCodeDelivery(context: formContext, sentAt: sentAt, resendAt: sentAt.addingTimeInterval(60))
+        } else {
+            formCodeCooldown = sentAt.addingTimeInterval(60)
+            formCodeSent = true
+        }
         code = ""
-        codeSent = true
         UIAccessibility.post(notification: .announcement, argument: L10n.text("验证码请求已提交，请查看邮箱及垃圾邮件文件夹。"))
     }
 
-    private func retryAccount() {
-        guard let identityID = model.account?.id, !model.sessionVerified,
-              !model.isRefreshingModels, !model.isSigningOut else { return }
-        let serviceURL = model.serviceURL
-        perform(requiresForm: false) {
-            await model.refreshAccount()
-            try Task.checkCancellation()
-            guard model.serviceURL == serviceURL,
-                  model.account == nil || model.account?.id == identityID else { throw CancellationError() }
-            if model.isAuthenticated {
-                if canCloseAuthentication { closeAuthentication() }
-            } else if model.account?.banned == true {
-                presentError(L10n.text("当前账号已被停用。请退出当前身份后换号，或查看帮助。"))
-            } else if model.account == nil {
-                presentError(L10n.text("登录已失效，请重新登录。"))
-            } else {
-                presentError(L10n.text("仍无法确认登录。请检查网络后重试，或退出当前身份后重新登录。"))
-            }
-        }
-    }
-
-    private func signOutCurrentIdentity() {
-        guard let identityID = model.account?.id, !model.isSigningOut else { return }
-        let serviceURL = model.serviceURL
-        perform(requiresForm: false) {
-            await model.signOut()
-            try Task.checkCancellation()
-            guard model.serviceURL == serviceURL else { throw CancellationError() }
-            if let remaining = model.account {
-                guard remaining.id == identityID else { throw CancellationError() }
-                presentError(L10n.text("退出尚未完成，请解锁设备后重试。当前身份仍不能进入聊天。"))
-                return
-            }
-            clearSensitiveFields()
-            notice = L10n.text("本机已退出当前身份，请重新登录后继续使用。")
-            UIAccessibility.post(notification: .announcement, argument: notice)
-        }
-    }
-
     private func perform(requiresForm: Bool = true, _ action: @escaping @MainActor () async throws -> Void) {
-        guard !busy, !model.isSigningOut else { return }
+        guard !busy, !appleAuthorization.working, !model.isSigningOut else { return }
         if requiresForm {
-            guard stage == .form, requireAgreement() else { return }
+            guard stage == .form, hasAgreedToTerms else { return }
         }
         let id = UUID()
         operationID = id
         busy = true
         focusedField = nil
-        error = nil
         notice = nil
         operation = Task { @MainActor in
             defer {
@@ -778,18 +1304,17 @@ struct AuthenticationView: View {
             } catch {
                 guard operationID == id, !Task.isCancelled, !(error is CancellationError),
                       (error as? URLError)?.code != .cancelled else { return }
-                presentError(authenticationMessage(for: error))
+                if method == .federatedSignup, case ChatError.http(_, let code, _) = error,
+                   code == "registration_expired" || code == "identity_registered" {
+                    model.show(error)
+                    back()
+                    return
+                }
+                _ = await model.recoverChinaLoginRoute(after: error)
+                guard operationID == id, !Task.isCancelled else { return }
+                model.show(error)
             }
         }
-    }
-
-    private func presentError(_ message: String) {
-        error = message
-        UIAccessibility.post(notification: .announcement, argument: message)
-    }
-
-    private func authenticationMessage(for failure: Error) -> String {
-        AuthService.errorMessage(for: failure, passwordReset: method == .reset)
     }
 
     private func cancel() {
@@ -797,6 +1322,26 @@ struct AuthenticationView: View {
         operation = nil
         operationID = nil
         busy = false
+    }
+}
+
+private struct LoginPillStyle: ButtonStyle {
+    @ScaledMetric(relativeTo: .body) private var titleSize = LoginProviderButton.titlePointSize
+
+    let outlined: Bool
+    let height: CGFloat
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: titleSize, weight: .medium))
+            .foregroundStyle(outlined ? Color.primary : Color(uiColor: .systemBackground))
+            .frame(maxWidth: .infinity, minHeight: height)
+            .background(outlined ? Color(uiColor: .systemBackground) : Color.primary, in: Capsule())
+            .overlay {
+                if outlined { Capsule().strokeBorder(ToraColor.line, lineWidth: 1).allowsHitTesting(false) }
+            }
+            .contentShape(Capsule())
+            .opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
 

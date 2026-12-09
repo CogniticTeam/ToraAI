@@ -3,7 +3,6 @@ import { ChevronDownIcon, CircleAlert, Loader2, PlusCircle } from 'lucide-react'
 import * as React from 'react';
 
 import type { ChatModelConfig, PermissionMode } from '@/api';
-import { AgentSelect } from '@/components/select/AgentSelect';
 import { LlmSelect } from '@/components/select/LlmSelect';
 import { PermissionModeSelect } from '@/components/select/PermissionModeSelect';
 import { TimezoneSelect } from '@/components/select/TimezoneSelect';
@@ -272,17 +271,6 @@ export function CreateScheduleDialog({ open, onOpenChange, onCreated }: Props) {
 								onSelect={(d) => set('endDate', d)}
 								placeholder={t('schedule.pickDate')}
 								disabled={form.freq === 'once'}
-							/>
-						</Field>
-
-						<Field orientation={'horizontal'}>
-							<FieldLabel>{t('common.agent')}</FieldLabel>
-							<AgentSelect
-								size="default"
-								agents={agents}
-								value={form.agentId || null}
-								onChange={(id) => set('agentId', id)}
-								placeholder={t('common.selectAgent')}
 							/>
 						</Field>
 

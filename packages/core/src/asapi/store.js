@@ -1,11 +1,12 @@
 // ASAPI 存储：agents / credentials / sessions（~/.tora/asapi/）
 // sessions 双轨存储：internal（OpenAI 格式，供 runAgent/压缩治理）+ display（agentscope Msg[]，供前端）
 import { readFileSync, writeFileSync, readdirSync, unlinkSync, mkdirSync, existsSync, statSync, renameSync, copyFileSync, rmSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { loadConfig, saveConfig, TORA_DIR } from '../config.js';
-import { projectSessionEvents, readSessionEvents, sessionEventPath } from './session-events.js';
+import { JOURNAL_VERSION, assertWritableSession, readSessionSnapshot, projectSessionEvents, readSessionEvents, sessionEventPath } from './session-events.js';
+import { clearSessionToolOutputs, copySessionToolOutputs, deleteSessionToolOutputs } from './tool-outputs.js';
 import { LEGACY_AGENT_NAME, PREVIOUS_AGENT_NAME } from '../legacy-migration.js';
 // 规则里的工具名必须归一化到 PascalCase，否则 decidePermission 查表时
 // 对不上（用户从 UI 存 "bash"，agent 里问的是 "Bash"）。builtin.js 不反向
@@ -244,6 +245,27 @@ export function getSkill(id) {
   return readSkillsDb().skills.find((s) => s.id === id) || null;
 }
 
+export function setSkillEnabled(id, enabled) {
+  const db = readSkillsDb();
+  const skill = db.skills.find(row => row.id === id);
+  if (!skill) return null;
+  if ((skill.enabled !== false) !== enabled) {
+    skill.enabled = enabled;
+    writeSkillsDb(db);
+  }
+  const { markdown, ...view } = skill;
+  return { ...view, enabled };
+}
+
+function requireUniqueSkillName(db, name) {
+  const conflict = db.skills.find(skill => skill.name === name);
+  if (!conflict) return;
+  const err = new Error('name conflict');
+  err.code = 'NAME_CONFLICT';
+  err.existing = conflict;
+  throw err;
+}
+
 /**
  * Install 落盘：把 hub card 转成 SkillView，自动拉一次 detail 拿 markdown（best-effort）。
  * 失败：name 冲突 → 抛 'NAME_CONFLICT'；其他 → 'CONFLICT'。
@@ -251,21 +273,16 @@ export function getSkill(id) {
  * @returns {{ created: boolean, skill: SkillView & { markdown?: string|null } }}
  */
 export async function installSkill({ hub_id, card_id, name, display_name, description, description_zh, tags, author, icon_url, url, version, fetchMarkdown }) {
-  const db = readSkillsDb();
   const desiredName = name || card_id || 'skill';
-  // name 唯一性：同一 hub 内的 name 不冲突；不同 hub 可以重名
-  const conflict = db.skills.find((s) => s.name === desiredName);
-  if (conflict) {
-    const err = new Error('name conflict');
-    err.code = 'NAME_CONFLICT';
-    err.existing = conflict;
-    throw err;
-  }
+  requireUniqueSkillName(readSkillsDb(), desiredName);
 
   let markdown = null;
   if (typeof fetchMarkdown === 'function') {
     try { markdown = await fetchMarkdown(); } catch { /* markdown 拉不到不阻塞安装 */ }
   }
+
+  const db = readSkillsDb();
+  requireUniqueSkillName(db, desiredName);
 
   const skill = {
     id: uid(),
@@ -303,13 +320,16 @@ export function deleteSkill(id) {
  * 若已有 markdown 直接返回；若网络不可达返回现有库的（可能为 null）。
  */
 export async function loadSkillMarkdown(id, fetcher) {
-  const db = readSkillsDb();
-  const i = db.skills.findIndex((s) => s.id === id);
-  if (i < 0) return null;
-  if (db.skills[i].markdown) return db.skills[i].markdown;
+  const skill = getSkill(id);
+  if (!skill) return null;
+  if (skill.markdown) return skill.markdown;
   if (typeof fetcher !== 'function') return null;
   try {
     const md = await fetcher();
+    const db = readSkillsDb();
+    const i = db.skills.findIndex(row => row.id === id);
+    if (i < 0) return null;
+    if (db.skills[i].markdown) return db.skills[i].markdown;
     if (typeof md === 'string' && md.length > 0) {
       db.skills[i] = { ...db.skills[i], markdown: md };
       writeSkillsDb(db);
@@ -331,12 +351,12 @@ export async function loadSkillMarkdown(id, fetcher) {
  * 失败：目录不存在 / 没有 SKILL.md / name 冲突，都抛带 code 的 Error。
  */
 export function importSkillFromLocal({ path } = {}) {
-  if (!path || typeof path !== 'string' || !path.startsWith('/')) {
+  if (typeof path !== 'string' || !isAbsolute(path)) {
     const err = new Error('需要本地文件夹的绝对路径');
     err.code = 'INVALID_PATH';
     throw err;
   }
-  const root = path.replace(/\/+$/, '');
+  const root = resolve(path);
   let stat;
   try { stat = statSync(root); } catch {
     const err = new Error(`目录不存在：${root}`);
@@ -370,13 +390,7 @@ export function importSkillFromLocal({ path } = {}) {
   const rawName = (fm.name || base).trim().replace(/\s+/g, '-');
   const name = rawName.replace(/[^\w.-]/g, '-').slice(0, 64) || base;
   const db = readSkillsDb();
-  const conflict = db.skills.find((sk) => sk.name === name);
-  if (conflict) {
-    const err = new Error('name conflict');
-    err.code = 'NAME_CONFLICT';
-    err.existing = conflict;
-    throw err;
-  }
+  requireUniqueSkillName(db, name);
 
   const tags = (fm.tags ? String(fm.tags).split(/[,，\s]+/).filter(Boolean) : []).slice(0, 8);
   const skill = {
@@ -486,36 +500,75 @@ export function listSessionRecords() {
     .sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
 }
 
+function replayJournal(record) {
+  const { events, legacyOffset, v2Offset } = readSessionEvents(record.id, record);
+  if (events.length) {
+    // Keep the compatibility snapshot intact if a later event in this tail
+    // is unsupported or belongs to another history.
+    const draft = { ...record, display: record.display?.slice(), internal: record.internal?.slice() };
+    projectSessionEvents(draft, events);
+    Object.assign(record, draft);
+  }
+  record.__journal_offset = legacyOffset;
+  record.__journal_v2_offset = v2Offset;
+  if (v2Offset) record.__journal_version = JOURNAL_VERSION;
+}
+
 export function loadSessionRecord(id) {
   const p = sessionPath(id);
   if (!existsSync(p)) return null;
   let record;
   try {
-    record = JSON.parse(readFileSync(p, 'utf8'));
+    record = readSessionSnapshot(p);
   } catch { return null; }
   try {
-    const { events, nextOffset } = readSessionEvents(id, record.__journal_offset || 0);
-    projectSessionEvents(record, events);
-    record.__journal_offset = nextOffset;
+    replayJournal(record);
     return record;
   } catch (error) {
+    if (error.code !== 'SESSION_JOURNAL_CORRUPT') {
+      Object.defineProperty(record, '__journal_readonly', { value: error });
+    }
     console.warn(`[store] 会话 ${id} 事件日志读取失败，使用 JSON 快照: ${error?.message || error}`);
     return record;
   }
 }
 
+/** Permission updates write the JSON snapshot atomically. Transcript events do not change state. */
+export function createSessionPermissionReader(id) {
+  const path = sessionPath(id);
+  let revision = null;
+  let mode = 'default';
+  return () => {
+    try {
+      const stat = statSync(path, { bigint: true });
+      const current = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+      if (current !== revision) {
+        const { state } = JSON.parse(readFileSync(path, 'utf8'));
+        mode = state?.permission_mode ?? state?.permission_context?.mode ?? 'default';
+        revision = current;
+      }
+      return mode;
+    } catch {
+      revision = null;
+      mode = 'default';
+      return mode;
+    }
+  };
+}
+
 export function saveSessionRecord(record) {
+  assertWritableSession(record.id, record);
   try {
-    const { events, nextOffset } = readSessionEvents(record.id, record.__journal_offset || 0);
-    projectSessionEvents(record, events);
-    record.__journal_offset = nextOffset;
+    replayJournal(record);
   } catch (error) {
+    if (error.code !== 'SESSION_JOURNAL_CORRUPT') throw error;
     // Keep the damaged log for manual recovery, then let the intact JSON
     // snapshot become the new baseline instead of making the session unwritable.
-    const path = sessionEventPath(record.id);
+    const path = error.path;
     const backup = `${path}.corrupt-${Date.now()}`;
     if (existsSync(path)) renameSync(path, backup);
-    record.__journal_offset = 0;
+    if (path === sessionEventPath(record.id, 1)) record.__journal_offset = 0;
+    else record.__journal_v2_offset = 0;
     console.warn(`[store] 会话 ${record.id} 事件日志损坏，已隔离为 ${basename(backup)}: ${error?.message || error}`);
   }
   record.updated_at = now();
@@ -526,9 +579,12 @@ export function saveSessionRecord(record) {
 export function deleteSession(id) {
   const p = sessionPath(id);
   if (existsSync(p)) unlinkSync(p);
-  const journal = sessionEventPath(id);
-  if (existsSync(journal)) unlinkSync(journal);
+  for (const version of [1, JOURNAL_VERSION]) {
+    const journal = sessionEventPath(id, version);
+    if (existsSync(journal)) unlinkSync(journal);
+  }
   rmSync(join(FORK_SNAPSHOTS_DIR, id), { recursive: true, force: true });
+  deleteSessionToolOutputs(id);
   return true;
 }
 
@@ -586,6 +642,7 @@ export function searchSessions(q, { agent_id, limit = 50 } = {}) {
 export function forkSession(id, { upto, name } = {}) {
   const src = loadSessionRecord(id);
   if (!src) return null;
+  if (src.__journal_readonly) return { error: src.__journal_readonly.message };
   const display = Array.isArray(src.display) ? src.display : [];
   const internal = Array.isArray(src.internal) ? src.internal : [];
   const keep = Number.isFinite(upto) ? Math.max(0, Math.min(Math.floor(upto), display.length)) : display.length;
@@ -617,6 +674,13 @@ export function forkSession(id, { upto, name } = {}) {
   record.internal = (snapshot?.internal ?? internal).map((m) => JSON.parse(JSON.stringify(m)));
   try {
     saveSessionRecord(record);
+    const references = new Set(record.internal.map(message => message.tool_metadata?.tool_output_id).filter(Boolean));
+    for (const message of record.display) {
+      for (const block of message.content ?? []) {
+        if (block.type === 'tool_result' && block.metadata?.tool_output_id) references.add(block.metadata.tool_output_id);
+      }
+    }
+    copySessionToolOutputs(id, record.id, references);
     for (const message of record.display) {
       if (message.role !== 'assistant' || !message.id) continue;
       const source = forkSnapshotPath(id, message.id);
@@ -728,6 +792,7 @@ export function clearPermissionRules() {
     }
   }
   rmSync(FORK_SNAPSHOTS_DIR, { recursive: true, force: true });
+  clearSessionToolOutputs();
   const credentials = listCredentials().length;
   if (existsSync(CREDS_PATH)) { try { unlinkSync(CREDS_PATH); } catch { /* 忽略 */ } }
   const agents = listAgents().length;

@@ -1,4 +1,10 @@
 import Foundation
+
+struct ApprovedAIConsentFixture: AIDataConsentStorage {
+    func aiDataConsents(owner: String) -> Set<String> { [] }
+    func setAIDataConsents(_ consents: Set<String>, owner: String) {}
+    func hasAIDataConsent(_ recipientID: String, owner: String) -> Bool { true }
+}
 import XCTest
 @testable import ToraChatCore
 
@@ -24,9 +30,12 @@ final class TestURLProtocol: URLProtocol, @unchecked Sendable {
     private static var captured: [URLRequest] = []
     private var delivery: Task<Void, Never>?
 
-    static func install(handleDirectAccess: Bool = true, _ handler: @escaping (URLRequest) throws -> HTTPFixture) {
+    static func install(handleDirectAccess: Bool = true, handleMobileAccess: Bool = true, _ handler: @escaping (URLRequest) throws -> HTTPFixture) {
         lock.lock()
         self.handler = { request in
+            if handleMobileAccess, request.url?.path == "/mobile/moderation" { return try .json(["allowed": true, "closed": false]) }
+            if handleMobileAccess, request.url?.path == "/mobile/entitlements" { return try .json(["internal": false, "unlimited": false, "moderationExempt": false]) }
+            if handleMobileAccess, request.url?.path == "/mobile/agents" { return try .json(["agents": []] as [String: Any]) }
             if handleDirectAccess, request.url?.path == "/tochat/deepseek/direct" {
                 XCTAssertEqual(request.httpMethod, "GET")
                 XCTAssertNotNil(request.value(forHTTPHeaderField: "Authorization"))
@@ -243,23 +252,6 @@ func fixtureTemporaryDirectory() throws -> URL {
     return directory
 }
 
-func fixtureImageToolReply(_ request: URLRequest, text: String, prompt: String, reference: Bool = false, delay: UInt64 = 0) throws -> HTTPFixture {
-    let body = try fixtureRequestBody(request)
-    let messages = body["messages"] as? [[String: Any]] ?? []
-    if messages.last?["role"] as? String == "tool" {
-        XCTAssertEqual(body["tool_choice"] as? String, "none")
-        XCTAssertNotNil(messages.last?["tool_call_id"] as? String)
-        if (messages.last?["content"] as? String)?.contains("pending_review") == true {
-            return .stream([try fixtureDelta(text: text, finish: "stop"), "[DONE]"], delayNanoseconds: delay)
-        }
-        return .stream([try fixtureDelta(text: "图片结果已返回。", finish: "stop"), "[DONE]"])
-    }
-    let tools = body["tools"] as? [[String: Any]] ?? []
-    XCTAssertTrue(tools.contains { ($0["function"] as? [String: Any])?["name"] as? String == ImageGenerationTool.name })
-    let arguments = String(data: try JSONEncoder().encode(ImageToolArguments(prompt: prompt, use_reference_image: reference)), encoding: .utf8)!
-    let call: [String: Any] = ["choices": [["delta": ["tool_calls": [["index": 0, "id": "image-fixture-call", "type": "function", "function": ["name": ImageGenerationTool.name, "arguments": arguments]]]], "finish_reason": "tool_calls"]]]
-    return .stream([try fixtureDelta(text: text), String(data: try JSONSerialization.data(withJSONObject: call), encoding: .utf8)!, "[DONE]"], delayNanoseconds: delay)
-}
 
 func fixtureLastUserText(_ request: URLRequest) throws -> String {
     let body = try fixtureRequestBody(request)

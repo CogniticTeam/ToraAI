@@ -13,6 +13,7 @@ const storeCode=compile('./authStore.ts');
 const flowCode=compile('../components/auth/AuthFlow.tsx');
 const accountCode=compile('../components/dialog/AccountSection.tsx');
 const requestCode=compile('../lib/authFlow.ts');
+const toraService={ authBaseURL:()=> 'https://api.fixture.invalid' };
 const mainSource=source('../../../main.js');
 const mainAuthBlock=mainSource.slice(mainSource.indexOf('  const AUTH_FILE ='),mainSource.indexOf('\n  // 权限白名单'));
 const senderGuard=mainSource.match(/function isMainWindowSender\(event\) \{[\s\S]*?\n\}/)?.[0];
@@ -24,7 +25,7 @@ const operation=(controller=new AbortController(),initialToken=null)=>({id:crypt
 // Evaluate only the real auth block, with an in-memory encrypted-file fixture.
 // No Electron process, credentials, model services or filesystem writes are used.
 function mainStore(){
- let disk=null,writes=0,disconnects=0,hold=null;
+ let disk=null,writes=0,disconnects=0,pluginStops=0,hold=null;
  const records=[],handlers=new Map(),listeners=new Map();
  const mainFrame={},webContents={mainFrame},win={webContents};
  const trusted={sender:webContents,senderFrame:mainFrame};
@@ -32,14 +33,23 @@ function mainStore(){
   const text=bytes.toString();assert.ok(text.startsWith('fixture-encrypted:'));return text.slice('fixture-encrypted:'.length);
  }};
  runInNewContext(senderGuard+'\n'+mainAuthBlock,{
-  win,Buffer,join,app:{getPath:()=>'/fixture-memory-only'},safeStorage,
+  win,Buffer,join,storageEdition:null,toraService:{origin:toraService.authBaseURL()},app:{getPath:()=>'/fixture-memory-only'},safeStorage,
   existsSync:()=>disk!==null,readFileSync:()=>disk,
   writeFileSync(_path,text){disk=text;writes++;records.push(JSON.parse(text));},
   disconnectCodex(){disconnects++;},setDesktopAccessBlocked(){},
+  desktopPlugins:{stopMcp(){pluginStops++;}},
   net:{fetch:async()=>Response.json({})},AbortSignal,
   windowIpc:{on:(name,listener)=>listeners.set(name,listener),handle:(name,handler)=>handlers.set(name,handler)},
  });
- const sync=(name,args,event=trusted)=>{const e={...event};const listener=listeners.get(name);assert.ok(listener,name);listener(e,...args);return e.returnValue;};
+ const sync=(name,args,event=trusted)=>{
+  const e={...event},replies=[];
+  // Electron sends the first assignment immediately. A later assignment cannot replace it.
+  Object.defineProperty(e,'returnValue',{set:value=>replies.push(value)});
+  const listener=listeners.get(name);assert.ok(listener,name);
+  listener(e,...args);
+  assert.equal(replies.length,1,`${name} must reply exactly once to its synchronous caller`);
+  return replies[0];
+ };
  const invoke=(name,args,event=trusted)=>{const handler=handlers.get(name);assert.ok(handler,name);return handler(event,...args);};
  const bridge={
   getToken:()=>sync('auth:get-token',[]),getEmail:()=>sync('auth:get-email',[]),getUsername:()=>sync('auth:get-username',[]),
@@ -56,7 +66,7 @@ function mainStore(){
   },
  };
  return{bridge,sync,invoke,trusted,webContents,mainFrame,records,
-  get writes(){return writes;},get disk(){return disk;},get disconnects(){return disconnects;},
+  get writes(){return writes;},get disk(){return disk;},get disconnects(){return disconnects;},get pluginStops(){return pluginStops;},
   holdNext(phase='before'){const wait=deferred();hold={phase,wait};return wait;},
  };
 }
@@ -91,9 +101,9 @@ function loginUI(main){
   throw Error('Unexpected auth request '+path);
  };
  const load=(code,imports)=>{const module={exports:{}};runInNewContext(code,{...context,fetch:fetcher,module,exports:module.exports,require:name=>{assert.ok(name in imports,name);return imports[name];}});return module.exports;};
- const authRequests=load(requestCode,{'@/utils/authStore':store});
- const shared={'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'framer-motion':{motion:{section:'motion.section'},AnimatePresence:'AnimatePresence',useReducedMotion:()=>false},'lucide-react':{},'@/i18n/useI18n':{useTranslation:()=>({t:key=>key,i18n:{language:'en'}})},'@/utils/authStore':store};
- const{AuthFlow}=load(flowCode,{...shared,react:flowHooks.hooks,'./Turnstile':{Turnstile},'@/hooks/useMotionSettings':{useMotionSettings:()=>({effective:'off',pageEnabled:false,clickEnabled:false})},'@/lib/authFlow':authRequests,'./login-surface.css':{}});
+ const authRequests=load(requestCode,{'@/utils/authStore':store,'./toraService':toraService});
+ const shared={'@/lib/toraService':toraService,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'framer-motion':{motion:{section:'motion.section'},AnimatePresence:'AnimatePresence',useReducedMotion:()=>false},'lucide-react':{},'@/i18n/useI18n':{useTranslation:()=>({t:key=>key,i18n:{language:'en'}})},'@/utils/authStore':store};
+ const{AuthFlow}=load(flowCode,{...shared,react:flowHooks.hooks,'./Turnstile':{Turnstile},'./DesktopQRLogin':{DesktopQRLogin:()=>null,DesktopProviderButtons:()=>null},'@/hooks/useMotionSettings':{useMotionSettings:()=>({effective:'off',pageEnabled:false,clickEnabled:false})},'@/lib/authFlow':authRequests,'./login-surface.css':{}});
  const{AccountSection}=load(accountCode,{...shared,react:accountHooks.hooks,'../auth/login-surface.css':{},'./AccountBenefits':{},'@/components/auth/AuthFlow':{AuthFlow},'@/components/auth/EnforcementPanel':{},'@/components/ui/button':{},'@/components/ui/dialog':{},'@/utils/authLogout':{signOutAccount:async()=>{}}});
  const account=()=>accountHooks.render(()=>AccountSection({mode:'auth',onAuthenticated:value=>callbacks.push(value)}));
  let tree;const render=()=>{const node=account();assert.equal(node.type,AuthFlow);tree=flowHooks.render(()=>AuthFlow(node.props));return tree;};
@@ -170,6 +180,7 @@ test('Main-process CAS rejects changed-token, canceled and superseded operations
  assert.equal(await main.bridge.commitProfile(idA,c,profile('a')),false);
  const d=main.bridge.beginProfileCommit(idA,profile('b').token);await main.bridge.delToken();
  assert.equal(await main.bridge.commitProfile(idA,d,profile('a')),false);assert.equal(main.disconnects,1);
+ assert.equal(main.pluginStops,1);
  assert.equal(main.bridge.getToken(),null);assert.equal(main.bridge.getEmail(),profile('b').email);
 });
 
@@ -198,9 +209,8 @@ test('Unmount while persistence is held cancels the fence and never writes late 
  assert.equal(main.writes,0);assert.equal(ui.store.getToken(),null);assert.equal(ui.store.getEmail(),null);assert.equal(ui.callbacks.length,0);
 });
 
-test('LoginGate never opens the workspace after credentials disappear during the success animation',()=>{
- for(const broadcastsLogout of [false,true]){
-  let token=null;
+function loginGateUI(refreshAccount, initialToken=null) {
+  let token=initialToken;
   const hooks=componentHooks(),timers=new Map(),listeners=new Map();
   const schedule=(callback,delay)=>{const id=Symbol();timers.set(id,{callback,delay});return id;};
   const cancel=id=>timers.delete(id);
@@ -209,27 +219,91 @@ test('LoginGate never opens the workspace after credentials disappear during the
    react:hooks.hooks,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'./login-surface.css':{},
    '@/components/auth/LoginAnimation':{BrandLogo:'BrandLogo',LogoLoader:'LogoLoader',SuccessCheck:'SuccessCheck'},
    '@/components/ui/button':{Button:'Button'},'@/i18n/useI18n':{useTranslation:()=>({t:key=>key})},
+   '@/lib/toraService':toraService,'@/utils/authLogout':{signOutAccount:async()=>{token=null;}},
    '@/utils/authStore':{getToken:()=>token,delToken:async()=>{token=null;},delEmail:async()=>{}},
    '@/utils/modelSync':{syncModelsFromCloud:async()=>{}},
   };
   const module={exports:{}};
   runInNewContext(compile('../components/auth/LoginGate.tsx'),{
    module,exports:module.exports,require:name=>{assert.ok(name in imports,name);return imports[name];},
-   window:{setTimeout:schedule,clearTimeout:cancel,addEventListener:(name,fn)=>listeners.set(name,fn),removeEventListener:name=>listeners.delete(name)},
+   window:{toraWindow:refreshAccount&&{refreshAccount},setTimeout:schedule,clearTimeout:cancel,
+    addEventListener:(name,fn)=>listeners.set(name,fn),removeEventListener:name=>listeners.delete(name)},
    localStorage:{getItem:()=>null},setTimeout:schedule,clearTimeout:cancel,AbortController,
-   fetch:async()=>{throw Error('This gate test starts without credentials and must not call a service');},
+   fetch:async()=>{throw Error('Native verification should not need a second renderer request');},
   });
   const render=()=>hooks.render(()=>module.exports.LoginGate({children:'private-workspace'}));
   const walk=node=>Array.isArray(node)?node.flatMap(walk):node&&typeof node==='object'?[node,...walk(node.props?.children)]:[];
   render();const entry=render();
-  const form=walk(entry).find(node=>typeof node.props?.onAuthenticated==='function');assert.ok(form);
-  token='fixture-authenticated-session';form.props.onAuthenticated();render();
-  assert.equal(hooks.cells[0],'success');
-  const transition=[...timers.values()].find(timer=>timer.delay===1000);assert.ok(transition);
-  token=null;
-  if(broadcastsLogout){listeners.get('tora-auth-changed')();render();assert.equal(hooks.cells[0],'login');}
-  // Even an already-queued callback must recheck credentials, not blindly expose the workspace.
-  transition.callback();const result=render();
-  assert.equal(hooks.cells[0],'login');assert.notEqual(result,'private-workspace');hooks.unmount();
+  const form=walk(entry).find(node=>typeof node.props?.onAuthenticated==='function');
+  if (!initialToken) assert.ok(form);
+  return{hooks,timers,listeners,walk,render,
+    signIn(){token='fixture-authenticated-session';form.props.onAuthenticated();return render();},
+    signOut(){token=null;},
+  };
+}
+
+test('LoginGate never opens the workspace after credentials disappear during the success animation',()=>{
+ for(const broadcastsLogout of [false,true]){
+  const ui=loginGateUI();
+  ui.signIn();
+  assert.equal(ui.hooks.cells[0],'success');
+  const transition=[...ui.timers.values()].find(timer=>timer.delay===1000);assert.ok(transition);
+  ui.signOut();
+  if(broadcastsLogout){ui.listeners.get('tora-auth-changed')();ui.render();assert.equal(ui.hooks.cells[0],'login');}
+  transition.callback();const result=ui.render();
+  assert.equal(ui.hooks.cells[0],'login');assert.notEqual(result,'private-workspace');ui.hooks.unmount();
+ }
+});
+
+test('The native account gate waits for confirmation and retries an unavailable connection',async()=>{
+ const first=deferred(), second=deferred();
+ let count=0;
+ const ui=loginGateUI(()=>++count===1?first.promise:second.promise);
+ assert.notEqual(ui.signIn(),'private-workspace');
+ assert.equal(ui.hooks.cells[0],'checking');
+ assert.equal([...ui.timers.values()].some(timer=>timer.delay===1000),false);
+
+ first.resolve({status:'unavailable'});await flush();
+ const error=ui.render();
+ assert.equal(ui.hooks.cells[0],'unavailable');
+ ui.walk(error).find(node=>node.props?.children==='error.retry').props.onClick();
+ ui.render();
+ second.resolve({status:'ok'});await flush();ui.render();
+ assert.equal(ui.hooks.cells[0],'success');
+ [...ui.timers.values()].find(timer=>timer.delay===1000).callback();
+ assert.equal(ui.render().props.children,'private-workspace');
+ ui.hooks.unmount();
+});
+
+test('A hung native account check offers retry and ignores a late success',async()=>{
+ const pending=deferred();
+ const ui=loginGateUI(()=>pending.promise);
+ ui.signIn();
+ [...ui.timers.values()].find(timer=>timer.delay===12000).callback();
+ await flush();
+ assert.equal(ui.hooks.cells[0],'unavailable');
+ pending.resolve({status:'ok'});await flush();
+ assert.notEqual(ui.render().props.children,'private-workspace');
+ assert.equal(ui.hooks.cells[0],'unavailable');
+ ui.hooks.unmount();
+});
+
+test('Clearing the cached token during startup returns to login even when the old check finishes later',async()=>{
+ for(const broadcastsLogout of [false,true]){
+  const pending=deferred();
+  const ui=loginGateUI(()=>pending.promise,'cached-session-fixture');
+  assert.equal(ui.hooks.cells[0],'checking');
+  ui.signOut();
+  if(broadcastsLogout){
+   ui.listeners.get('tora-auth-changed')();
+   ui.render();
+   assert.equal(ui.hooks.cells[0],'login');
+  }
+  pending.resolve({status:'ok'});
+  await flush();
+  const result=ui.render();
+  assert.equal(ui.hooks.cells[0],'login');
+  assert.ok(ui.walk(result).some(node=>typeof node.props?.onAuthenticated==='function'));
+  ui.hooks.unmount();
  }
 });

@@ -2,23 +2,23 @@
 
 <div align="center">
 
-<img src="logo.PNG" width="120" alt="Tora logo" />
+<img src="logo.PNG" width="120" alt="Covey logo" />
 
-# Tora — A Comprehensive Coding Agent
+# Covey — A Comprehensive Coding Agent
 
 **Bring Your Own Model · Low-Token, High-Efficiency · CLI / Electron / iOS**
 
 </div>
 
-A self-hosting-friendly coding agent with a **CLI, an Electron desktop edition and a native iOS client**. The desktop edition adopts an [agentscope](https://github.com/agentscope-ai/agentscope)-style UI (sidebar session list + tool call cards + streaming chat + permission confirmation cards), while the core engine is **zero-dependency**, protocol-complete, and works with any OpenAI-compatible endpoint, the native Anthropic Messages API, or a ChatGPT/Codex subscription.
+A self-hosting-friendly coding agent with a **CLI, an Electron desktop edition and a native iOS client**. The desktop edition adopts an [agentscope](https://github.com/agentscope-ai/agentscope)-style UI (sidebar session list + tool call cards + streaming chat + permission confirmation cards), while the core engine is **zero-dependency**, protocol-complete, and works with OpenAI Chat Completions and Responses, native Anthropic Messages, native Gemini GenerateContent, or a ChatGPT/Codex subscription.
 
 ## ✨ Features
 
-This repository covers the Tora application and its included tools (CLI, Electron desktop edition, iOS client and the optional account worker). Website source, website assets and operational content are maintained separately and are not part of this open-source repository.
+This repository covers the Covey application and its included tools (CLI, Electron desktop edition, iOS client and the optional account worker). Website source, website assets and operational content are maintained separately and are not part of this open-source repository.
 
 Website history was removed from public branches and tags on 2026-10-01. If you cloned this repository earlier, clone it again rather than merging or pushing the old history. Before publishing, run `npm run verify:public-source` and `node scripts/test-public-source-boundary.mjs --history`.
 
-- **Bring your own model**: any OpenAI-compatible endpoint (OpenAI / DeepSeek / Zhipu / Moonshot / Ollama / vLLM…), plus the native Anthropic Messages API and ChatGPT/Codex subscriptions (device-code authorization, Responses streaming); when the model doesn't support `tool_calls`, it automatically falls back to text-based ReAct instead of breaking entirely
+- **Bring your own model**: OpenAI-compatible endpoints (OpenAI / DeepSeek / Zhipu / Moonshot / Ollama / vLLM…), OpenAI Responses, native Anthropic Messages, native Gemini GenerateContent, and ChatGPT/Codex subscriptions; when the model doesn't support `tool_calls`, it automatically falls back to text-based ReAct instead of breaking entirely
 - **Do more with fewer tokens**: repo map + local code index (symbol / semantic inverted) + automatic context management (evicting old tool outputs + history summarization) + tool output truncation + prompt cache + change-aware context
 - **Zero-dependency core**: the core package depends on no npm modules — pure Node.js (≥18) + fetch
 - **35 built-in tools (excluding dynamic MCP tools)**:
@@ -31,18 +31,18 @@ Website history was removed from public branches and tags on 2026-10-01. If you 
   - Computer control: `Computer`
 - **Agent teams**: a captain spawns workers in-session (`AgentCreate` / `AgentRun`) with git-worktree isolation; permissions can only go down, never up
 - **Long-term memory & skills**: `MemorySave` / `MemorySearch` / `MemoryList` / `MemoryForget` plus memory distillation; skill packs, Skill Hub and MCP Hub, custom tools and slash commands
-- **ToCode / ToChat dual modes**: work mode and ordinary chat are separate but share work history; built-in terminal, change previews, webpage previews and a checkpoints panel
+- **Covey Code / Covey Chat dual modes**: work mode and ordinary chat are separate but share work history; built-in terminal, change previews, webpage previews and a checkpoints panel
 - **Scheduled tasks**: schedules (list / calendar) and automation tasks are dispatched by the engine
 - **Multilingual**: 20 languages/variants on desktop and 15 language/region options on iOS (follow the system, switchable manually)
 - **Optional account service**: auth-worker provides sign-up/login, email codes, passkeys, model-config sync, speech transcription and quotas
 - **MCP server support**: `mcpServers` in `config.json` (stdio transport, same shape as Claude Desktop); tools enter the session as `mcp__server__tool`; visual add/remove and probing in Settings → Advanced
 - **Built-in browser**: the right-side "Browser" panel is a real browser built into the app (Electron `<webview>`) — you can type URLs, log in, and read docs yourself; the Agent can use the `Browser` tool to open pages, read content, click, and type in the very same view
-- **Human-in-the-loop (HITL)**: 5 permission modes + ask-confirmation cards + an allowlist ("always allow" persists in one click)
+- **Human-in-the-loop (HITL)**: three desktop approval modes, confirmation cards, and persistent allow rules
 - **Lifecycle hooks**: four hook points — `UserPromptSubmit` / `PreToolUse` / `PostToolUse` / `Stop` — driven by arbitrary commands for decisions and context injection
 - **Rollback-able**: a checkpoint is created automatically before every write/execution round; one-click rollback via CLI `/restore` or the desktop "Checkpoints" panel
 - **Three editions**:
   - **CLI** — terminal REPL with ANSI streaming output and interactive permission confirmations
-  - **Electron desktop** — agentscope-style web UI with a built-in browser / terminal / music player (Folia) and UI hot updates
+  - **Electron desktop** — agentscope-style web UI with a built-in browser, terminal, and UI hot updates
   - **iOS native** — SwiftUI, iOS 26+, chat / model picker / voice / image & video / Apple Intelligence / ChatGPT subscription
 
 ## 📸 Screenshots
@@ -52,7 +52,7 @@ Updated on 2026-10-03 using a demo account and sample conversation. No real cred
 | | |
 |---|---|
 | ![Chat home](docs/screenshots/2026-10-03-chat-home.jpg) | ![Dark theme](docs/screenshots/2026-10-03-dark-chat.jpg) |
-| *Chat home · ToCode and project navigation* | *Dark theme · grouped tool calls and change previews* |
+| *Chat home · Covey Code and project navigation* | *Dark theme · grouped tool calls and change previews* |
 | ![Settings window](docs/screenshots/2026-10-03-settings.jpg) | ![Add model](docs/screenshots/2026-10-03-add-model.jpg) |
 | *Settings · general preferences and notification sounds* | *Add model · API key and advanced configuration* |
 
@@ -62,8 +62,10 @@ Updated on 2026-10-03 using a demo account and sample conversation. No real cred
 packages/
 ├── core/                        # Engine + ASAPI protocol adapter (zero-dependency)
 │   ├── src/
-│   │   ├── model.js             OpenAI-compatible streaming Chat Completions + SSE parsing + capability probing
+│   │   ├── model.js             Protocol routing + OpenAI Chat Completions + capability probing
+│   │   ├── openai-responses.js  OpenAI Responses protocol (streaming / tools / multimodal)
 │   │   ├── anthropic.js         Native Anthropic Messages protocol
+│   │   ├── gemini.js            Native Gemini GenerateContent protocol
 │   │   ├── codex.js / codex-auth.js   ChatGPT/Codex subscription (device-code auth + Responses streaming)
 │   │   ├── model-transport.js   HTTP transport, system proxy and error normalization
 │   │   ├── agent.js             Agent loop (permission gates / parallel tools / HITL / critic rework / fallback)
@@ -75,7 +77,6 @@ packages/
 │   │   ├── config.js            Model wiring & low-token config (TORA_HOME redirects the data root)
 │   │   ├── discover.js          Local model auto-discovery (Ollama / LM Studio / vLLM …)
 │   │   ├── commands.js          Custom slash commands (~/.tora/commands/*.md)
-│   │   ├── catgirl.js           Optional catgirl persona (re-injected every round)
 │   │   ├── tools/               35 built-in tools
 │   │   │   ├── builtin.js       Bash / Read / Write / Edit / Glob / Grep / AskUserQuestion
 │   │   │   ├── web.js           WebFetch / WebSearch
@@ -94,10 +95,9 @@ packages/
 │   │   └── index.js
 │   └── test/                    End-to-end integration tests (mock SSE)
 ├── cli/                         # Terminal edition (zero-dependency)
-│   └── src/{index,repl,render,config-wizard}.js
+│   └── src/{index,repl,render,config-wizard,sessions}.js
 ├── desktop/                     # Electron desktop edition
 │   ├── main.js / preload.cjs    Main process, windows/updates/notifications, renderer bridge
-│   ├── folia/                   Built-in music player (Folia, AGPL upstream)
 │   └── frontend/                React 19 + Vite + Tailwind 4 (chat/work/schedule/skills/MCP/knowledge/settings)
 └── auth-worker/                 # Optional cloud service: accounts, verification codes, passkeys, model sync, speech and quotas (Cloudflare Worker + D1)
     ├── src/                     Routes and business modules
@@ -123,18 +123,30 @@ export TORA_API_KEY="sk-xxx"
 export TORA_MODEL="deepseek-flash"
 ```
 
-Or run the interactive wizard (it can also probe model services already running on your machine):
+Or run the interactive wizard (also opened automatically on the first interactive launch when no configuration exists):
 
 ```bash
 node packages/cli/src/index.js config
 node packages/cli/src/index.js models   # scans Ollama 11434 / LM Studio 1234 / vLLM 8000
 ```
 
+CLI and Desktop share `packages/core/src/provider-presets.js` for provider IDs, endpoints, key links, and default models, including OpenAI, DeepSeek, MiniMax, Kimi, Alibaba Cloud, OpenRouter, and Ollama. The wizard can also discover other local models. API keys are hidden while typing, and settings are saved only after a successful connection test; a failed test does not overwrite existing configuration by default. Use `node packages/cli/src/index.js config --list` to inspect the current configuration with the key redacted.
+
 ### 1. CLI edition
 
 ```bash
 # One-shot task (bypass permissions by default; only the interactive REPL asks)
 node packages/cli/src/index.js "Analyze this project's code structure"
+
+# Read a task from a pipe or file
+printf 'Analyze this project' | node packages/cli/src/index.js -
+
+# List and resume sessions (a unique ID prefix works; omit the task to enter the REPL)
+node packages/cli/src/index.js sessions
+node packages/cli/src/index.js --session <id> "Continue the previous task"
+
+# Read-only analysis for this run: no file changes or command execution
+node packages/cli/src/index.js --permission explore "Analyze this project's code structure"
 
 # Interactive REPL (default permission mode: reads auto-approved, writes/executions ask first)
 node packages/cli/src/index.js
@@ -189,6 +201,7 @@ The Electron main process will:
 Native SwiftUI client (iOS 26+, Xcode 26 toolchain) for iPhone and iPad:
 
 ```bash
+bash ios/prepare-qq-sdk.sh     # install the pinned Tencent QQ login SDK
 open ios/Tora.xcodeproj        # run in the simulator or on a device from Xcode
 bash ios/test-core.sh          # Foundation core tests (no simulator required)
 python3 ios/test-interactions.py   # simulator touch regressions (needs an iOS runtime)
@@ -230,27 +243,32 @@ Other common regressions: `npm run test:ui` (headless UI), `npm run test:ui:crit
 | Zhipu GLM | `https://open.bigmodel.cn/api/paas/v4` |
 | Moonshot Kimi | `https://api.moonshot.cn/v1` |
 | Anthropic (native Messages) | `https://api.anthropic.com/v1` |
+| Google Gemini (native GenerateContent) | `https://generativelanguage.googleapis.com/v1beta` |
 | Ollama (local) | `http://127.0.0.1:11434/v1` |
 | vLLM / SGLang | `http://your-host:8000/v1` |
 | ChatGPT / Codex subscription | Device-code authorization, no API key (Responses streaming) |
 
+### API protocols
+
+CLI and Desktop share `packages/core/src/api-protocols.js`: `openai_chat` (Chat Completions), `openai_responses`, `anthropic_messages`, and `gemini_generate`. Provider identity and wire protocol are configured independently, and the protocol is preserved in local settings and account sync. Use `--protocol <name>` or `TORA_PROTOCOL` to override it for a CLI run.
+
 Credential management (desktop UI "Credentials" page): each credential is of type `openai_compatible`, storing `base_url` + `api_key`, reusable across sessions on demand. Session-level settings (model name / parameters / working directory) live to the right of the sidebar.
 
-Besides your own credentials, the desktop edition ships provider presets (OpenAI / Anthropic / Zhipu / Moonshot / Shuliuyun / Volcengine Ark …) and supports ChatGPT/Codex subscription login; when a unified official model catalog and billing are needed, the optional auth-worker can proxy requests (keys stay server-side, see [docs/providers](docs/providers/)).
+Besides your own credentials, the desktop edition ships provider presets (OpenAI / Anthropic / Zhipu / Moonshot / xAI / Mistral / Groq / StepFun / Baidu Qianfan …) and supports ChatGPT/Codex subscription login; when a unified official model catalog and billing are needed, the optional auth-worker can proxy requests (keys stay server-side, see [docs/providers](docs/providers/)).
 
 **Capability probing**: if an endpoint rejects the `tools` parameter, the Agent remembers that capability, switches to the text ReAct protocol automatically, and keeps going (the round never fails wholesale); vision capability is inferred from the model name, and can be set manually via `vision` when detection fails.
 
 ## 🔐 Permissions & security
 
-### 5 permission modes
+### Desktop approval modes
 
-| Mode | Read | Write | Execute |
-|---|---|---|---|
-| `default` | allow | **ask** | ask (read-only shell commands auto-approved, e.g. `ls`/`git status`) |
-| `accept_edits` | allow | allow | ask |
-| `explore` | allow | deny | deny (read-only contract; even the allowlist can't override it) |
-| `bypass` | allow | allow | allow (deny rules still apply) |
-| `dont_ask` | allow | deny | deny (don't disturb the user = don't ask = deny; never silently approves) |
+| Mode | Behavior |
+|---|---|
+| Ask for approval (`default`) | File writes, risky commands, and website access require approval by default |
+| Approve for me (`accept_edits`) | Approves workspace edits automatically and asks about Git writes, browser interactions, and checkpoint restores |
+| Full access (`bypass`) | The terminal can access local files and the network with system permissions, subject to the user's deny rules |
+
+The CLI and existing background jobs also support the `explore` and `dont_ask` policies.
 
 When asked, the card presents `suggested_rules` (Bash: first words; paths: directory globs; Git: subcommands; WebFetch: host). Choosing "always allow" persists the rule into `permissionRules`, and similar calls skip confirmation afterwards.
 
@@ -377,9 +395,15 @@ Hooks receive the event JSON on stdin (`hook_event_name` / `tool_name` / `tool_i
 - Output `{"additionalContext":"…"}` to inject context, or print plain text (equivalent to injection)
 - `exit 2` to block, with stderr as the reason
 
+Set `"required": true` on a `Stop` command to make an existing test or build a completion condition. For example, `{"Stop":[{"command":"npm test","timeout":90,"required":true}]}`. A failed check, timeout, or launch error blocks completion.
+
+For Covey Desktop work sessions, set `"repair": true` to return a failed check (exit code 1) to the agent. A different check can request a repair, as can a new failure from the same check after a file edit. The run allows up to three repairs within its action budget and stops on a repeated failure. The agent receives redacted diagnostics and must pass the check again. Exit code 2 and explicit denials block completion immediately.
+
 ⚠️ **Project-level hooks are untrusted by default**: they come from repository content — cloning a repo and executing its commands equals arbitrary code execution. You must explicitly trust the directory in settings (or via `POST /hooks/trust`) before they run; while untrusted, the event stream and UI show "detected but skipped".
 
 ### Custom tools
+
+In Covey Desktop, Covey Code and Covey Chat work mode start with basic tools. The agent can use `ToolSearch` to find Browser, Git, task tools, or enabled MCP and custom tools on demand. [Session recovery and tool outputs](docs/session-event-journal.md)
 
 `<project>/.tora/tools/*.js` or `~/.tora/tools/*.js`, `export default` a tool object or an array of tools:
 
@@ -394,7 +418,7 @@ export default {
 
 ## 📋 Protocol notes
 
-The agentscope frontend relies on the `@agentscope-ai/agentscope` npm SDK's `appendEvent` for event merging (no manual handling on the frontend). The AgentEvents produced by Tora's ASAPI server are fully compatible with that SDK — see the SSE stream validation in `core/test/asapi.js`. Tool names uniformly use **PascalCase** (consistent with the SDK's built-in tool family and the frontend `tool-renderers` mapping); legacy snake_case names in old sessions remain usable through the normalization table.
+The agentscope frontend relies on the `@agentscope-ai/agentscope` npm SDK's `appendEvent` for event merging (no manual handling on the frontend). The AgentEvents produced by Covey's ASAPI server are fully compatible with that SDK — see the SSE stream validation in `core/test/asapi.js`. Tool names uniformly use **PascalCase** (consistent with the SDK's built-in tool family and the frontend `tool-renderers` mapping); legacy snake_case names in old sessions remain usable through the normalization table.
 
 ## 📝 License
 

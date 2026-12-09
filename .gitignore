@@ -72,6 +72,4 @@ output/
 /scripts/test-message-recall.mjs
 /scripts/test-new-user-messages.mjs
 /scripts/test-polls-admin-ui.mjs
-
-# Folia 构建脚本从固定上游版本生成，不提交重复的编译后接口文件。
-/packages/desktop/folia/upstream-api/
+/ios/.qq-sdk/

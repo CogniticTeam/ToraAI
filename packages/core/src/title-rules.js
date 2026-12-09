@@ -5,13 +5,12 @@ export const TITLE_LANGUAGES = Object.freeze({
  'en-US':'English (United States)', 'en-GB':'English (United Kingdom)',
  zh:'Simplified Chinese', 'zh-HK':'Traditional Chinese with Hong Kong vocabulary', 'zh-TW':'Traditional Chinese with Taiwan vocabulary',
  ja:'Japanese', ko:'Korean', fr:'French', de:'German', it:'Italian', ar:'Arabic', es:'Spanish', pt:'Portuguese', ru:'Russian', hi:'Hindi',
- lzh:'Classical Chinese', 'zh-Neko':'Chinese in a catgirl style', 'ja-Neko':'Japanese in a catgirl style',
+ lzh:'Classical Chinese',
 });
 export function normalizeTitleLanguage(value) {
  if(typeof value!=='string'||value.length>40)return null;
  const language=value.trim().replaceAll('_','-').toLowerCase();
  if(!/^[a-z]+(?:-[a-z0-9]+)*$/.test(language))return null;
- if(language==='zh-neko')return 'zh-Neko';if(language==='ja-neko')return 'ja-Neko';
  if(/^(?:lzh|zh-(?:classical|wenyan))(?:-|$)/.test(language))return 'lzh';
  if(/^en-(?:gb|uk)(?:-|$)/.test(language))return 'en-GB';if(/^en(?:-|$)/.test(language))return 'en-US';
  if(/^zh(?:-(?:hans|hant))?-(?:hk|mo)(?:-|$)/.test(language))return 'zh-HK';

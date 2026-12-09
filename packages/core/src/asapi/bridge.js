@@ -1,4 +1,4 @@
-import {DOUBAO_MODEL_ID,mediaInputPart} from '../chat-media.js';
+import {mediaInputPart} from '../chat-media.js';
 // ASAPI 聊天桥：POST /chat/ 触发后台运行，runAgent 事件流 → AgentEvent SSE 协议
 // 关键语义（与前端 useMessages/appendEvent 对齐）：
 //  - REPLY_START 按 reply_id 建 Msg；REPLY_END 收尾；运行结束清空缓冲，
@@ -16,17 +16,21 @@ import { pathToFileURL } from 'node:url';
 import { runAgent } from '../agent.js';
 import { loadConfig, saveConfig, TORA_DIR } from '../config.js';
 import { CODEX_CREDENTIAL_ID, CODEX_PROVIDER, resolveCodexModel, refreshCodexCatalog, assertCodexConnection } from '../codex-auth.js';
-import { builtinAuth, getBuiltinModels, isBuiltinModel, builtinModelAllowed } from '../builtin-models.js';
-import { getCredential, loadSessionRecord, saveForkSnapshot, saveSessionRecord } from './store.js';
-import { E, userMsg, assistantMsgShell, askingToolCall } from './protocol.js';
-import {sessionForView,sessionModelSource} from '../session-mode.js';
+import { createSessionPermissionReader, getCredential, loadSessionRecord, saveForkSnapshot, saveSessionRecord } from './store.js';
+import { E, userMsg, assistantMsgShell, askingToolCall, inputToText } from './protocol.js';
+import { isUserRequest } from '../context.js';
+import { recoverVerification } from './resume-verification.js';
+import {sessionForView,sessionHistoryKind,sessionModelSource} from '../session-mode.js';
+import {isDeepSeekModel} from '../deepseek-model.js';
+import {builtinAuth, builtinModelAllowed, isOfficialModelGateway, PUBLIC_OFFICIAL_MODEL} from '../builtin-models.js';
 import {prepareReplyPreview} from '../web-preview.js';
 import { recordUsage } from './usage-store.js';
 import { accessBlockReason } from './access.js';
 import { generateTitle, placeholderTitle } from '../title.js';
 import { distillAfterRun } from './memory-distill.js';
-import { appendSessionEvent } from './session-events.js';
-import { realpathAllowMissing } from '../security.js';
+import { appendSessionEvent, markInterruptedReply, recoverInterruptedToolCalls } from './session-events.js';
+import { sessionToolOutputs } from './tool-outputs.js';
+import { realpathAllowMissing, redact } from '../security.js';
 
 /** 每个会话一个 bus：running 时含事件缓冲与订阅者 */
 const buses = new Map();
@@ -64,10 +68,11 @@ function push(bus, event, retain = true) {
 }
 
 function journal(session, type, data) {
-  const entry = appendSessionEvent(session.id, type, data);
+  const entry = appendSessionEvent(session.id, type, data, session);
   // This in-memory record already contains the change just journaled. If it is
   // saved later by naming or state updates, it must not replay its own old copy.
-  session.__journal_offset = entry.nextOffset;
+  session.__journal_v2_offset = entry.v2Offset;
+  session.__journal_version = entry.version;
 }
 
 export function isRunning(sessionId) {
@@ -158,6 +163,7 @@ export function resolveRunCfg(session, agent) {
   let apiKey = toraCfg.apiKey;
   let visionOverride;
   let modelProvider;
+  let modelProtocol;
   const cred = mc.credential_id ? getCredential(mc.credential_id) : null;
   if (mc.credential_id && !cred && mc.credential_id !== 'cocode-models' && mc.credential_id !== CODEX_CREDENTIAL_ID && sessionModelSource(session.config) !== 'official') {
     throw new Error('模型凭证不可用，请重新选择模型');
@@ -166,6 +172,7 @@ export function resolveRunCfg(session, agent) {
     baseURL = cred.data.base_url;
     // An explicitly keyless endpoint must never inherit another provider's secret.
     apiKey = cred.data.api_key ?? '';
+    modelProtocol = cred.data.protocol;
   } else {
     // 新会话可能没有 credential_id，但仍选中了模型列表中的模型。
     // 必须按模型名读取其 endpoint / key / 视觉能力，不能只用全局默认值。
@@ -175,6 +182,7 @@ export function resolveRunCfg(session, agent) {
     if (hit) {
       baseURL = hit.baseURL; apiKey = hit.apiKey;
       modelProvider = hit.provider;
+      modelProtocol = hit.protocol;
       if (typeof hit.vision === 'boolean') visionOverride = hit.vision;
     } else if (mc.credential_id === 'cocode-models') {
       throw new Error('模型不可用，请重新选择模型');
@@ -185,6 +193,7 @@ export function resolveRunCfg(session, agent) {
     baseURL,
     apiKey,
     ...(modelProvider ? { provider: modelProvider } : {}),
+    ...(modelProtocol ? { protocol: modelProtocol } : {}),
     model: mc.model || toraCfg.model,
     temperature: mc.parameters?.temperature ?? toraCfg.temperature,
     // 深度思考：默认开启（显式 false 才关）；thinkingEffort 为强度档（low/medium/high）
@@ -198,25 +207,27 @@ export function resolveRunCfg(session, agent) {
   cfg.appMode=session.config?.application_mode==='tochat'?'tochat':'tocode';
   if(session.config?.application_mode==='tochat') {
     cfg.appMode='tochat';cfg.tochatMode=session.config.task_mode==='work'?'work':'chat';
-    // ToChat exposes public web tools automatically; the model chooses when to use them.
+    // Covey Chat exposes public web tools automatically; the model chooses when to use them.
     // Legacy sessions with web_search=false must not silently lose this capability.
     cfg.webSearch=true;
     cfg.injectProjectContext=cfg.tochatMode==='work';cfg.defaultScopeFullDisk=false;
   }
-  const builtin=sessionModelSource(session.config)==='official';
-  if(builtin) {
-    const model=mc.model||'deepseek-flash';
-    if(!isBuiltinModel(model))throw Error('不支持的内置模型');
-    const auth=builtinAuth(toraCfg);
-    cfg.baseURL=String(auth.baseURL||'https://api.cogniticteam.com').replace(/\/+$/,'')+'/tochat/v1';
-    const metadata=getBuiltinModels().find(item=>item.id===model),maximum=metadata.context;
-    // Context selection was removed; legacy smaller choices no longer cap a run.
-    cfg.maxTokensBudget=Math.max(1024,maximum-(metadata.maxOutput||16384)-8192);
-    cfg.apiKey=auth.authToken||'';cfg.model=model;cfg.provider='tochat-official';cfg.vision=metadata.inputTypes?.some(type=>type.startsWith('image/'))??true;cfg.thinking=true;
-    if(metadata.efforts?.length&&!metadata.efforts.includes(cfg.thinkingEffort))cfg.thinkingEffort=metadata.efforts.includes('high')?'high':metadata.efforts[0];
-    if(!builtinModelAllowed(model,cfg.appMode==='tocode'?'tocode':cfg.tochatMode))throw Error(`${metadata.name} 仅支持 ${(metadata.modes||[]).join('、')} 模式`);
-    if(cfg.appMode==='tocode')cfg.tochatMode='work'; // Shared work quota, with ToCode's original tools and permissions.
+  if (sessionModelSource(session.config) === 'official') {
+    const mode = cfg.appMode === 'tocode' ? 'tocode' : cfg.tochatMode;
+    const model = mc.model || PUBLIC_OFFICIAL_MODEL;
+    if (!builtinModelAllowed(model, mode)) throw Error('此官方模型已下架，请选择 DeepSeek Flash');
+    const { baseURL: accountOrigin, authToken } = builtinAuth({});
+    if (!accountOrigin || !authToken) throw Error('请先登录 Tora 再使用官方模型');
+    cfg.model = model;
+    cfg.baseURL = accountOrigin + '/tochat/v1';
+    cfg.apiKey = authToken;
+    cfg.provider = 'tochat-official';
+    cfg.protocol = 'chat';
+    if (cfg.appMode === 'tocode') cfg.tochatMode = 'work';
+  } else if (cfg.provider === 'tochat-official' || isOfficialModelGateway(cfg.baseURL)) {
+    throw Error('请从官方模型入口选择 DeepSeek Flash');
   }
+  if (cfg.appMode === 'tochat' && !isDeepSeekModel(cfg.model)) throw Error('Covey Chat 仅支持 DeepSeek，请选择自定义 DeepSeek 模型');
   const codex = mc.credential_id === CODEX_CREDENTIAL_ID || mc.type === CODEX_PROVIDER;
   if (codex) {
     Object.assign(cfg, resolveCodexModel(mc.model));
@@ -279,6 +290,7 @@ export async function loadExtraTools(cwd, cfg = loadConfig()) {
 }
 
 const CHUNK = 8000; // 单个 SSE 帧的工具结果分片大小
+const MAX_INLINE_DIFF_BYTES = 64 * 1024;
 const blkId = () => `blk-${Math.random().toString(36).slice(2, 10)}`;
 
 /**
@@ -297,14 +309,28 @@ const blkId = () => `blk-${Math.random().toString(36).slice(2, 10)}`;
  * 同步壳：忙/不存在两类错误必须同步返回（HTTP 层靠它回 409），
  * 不能因为取名前置而变成 Promise。真正的流程在 _startChatRunAsync。
  */
-export function startChatRun(sessionId, agent, payload) {
+export function startChatRun(sessionId, agent, payload, options) {
   if (accessBlockReason()) throw new Error(accessBlockReason());
   const bus = getBus(sessionId);
   if (bus.running) return { error: '会话正在运行中，请稍候或先中止' };
   const session = loadSessionRecord(sessionId);
   if (!session) return { error: '会话不存在' };
+  if (session.__journal_readonly) return { error: session.__journal_readonly.message };
   try{sessionForView(session,typeof payload==='object'?payload?.viewMode:undefined);}catch(error){return {error:error.message};}
-  _startChatRunAsync(sessionId, agent, payload).catch((e) => {
+  let resumeUser = null;
+  if (options?.resumeFrom) {
+    const last = session.display.at(-1);
+    const objective = session.internal.findLast(isUserRequest);
+    resumeUser = session.display.findLast(message => message.role === 'user');
+    const unfinished = (last?.finished_at === null && !last.finished_reason) ||
+      ['interrupted', 'exceed_max_iters'].includes(last?.finished_reason);
+    if (sessionHistoryKind(session.config) !== 'work' || last?.role !== 'assistant' ||
+        last.id !== options.resumeFrom || !unfinished || !objective || !resumeUser ||
+        (objective.harness_user_id && objective.harness_user_id !== resumeUser.id)) {
+      return { error: '这条回复已无法续跑，请从最新的未完成任务继续。' };
+    }
+  }
+  _startChatRunAsync(session, agent, payload, { ...options, resumeUser }).catch((e) => {
     // 取名/落盘等前置步骤失败：广播 error 事件而不是静默吞掉；
     // 同时复位运行态，避免 _runImpl 启动前抛错时该会话永久卡在"运行中"，
     // 后续所有请求都会命中 409。_finishRun 若已跑过，此处赋值是幂等无副作用。
@@ -316,20 +342,32 @@ export function startChatRun(sessionId, agent, payload) {
   return {};
 }
 
-async function _startChatRunAsync(sessionId, agent, payload) {
+async function _startChatRunAsync(session, agent, payload, {
+  desktopMemory = false, desktopPlugins = null, desktopHarness = false, scheduled = false, resumeFrom = null, resumeUser = null,
+} = {}) {
+  const sessionId = session.id;
   const bus = getBus(sessionId);
-  const session = loadSessionRecord(sessionId);
-  if (!session || bus.running) return; // 壳已校验；此处兜底
 
   // 兼容两种入参：旧代码 / 旧测试可能传纯字符串；新代码传对象。
-  const userText = typeof payload === 'string' ? payload : (payload?.userText ?? '');
+  const userText = resumeUser ? inputToText(resumeUser) : typeof payload === 'string' ? payload : (payload?.userText ?? '');
   const contextText = typeof payload === 'string' ? '' : (payload?.contextText ?? '');
   const images = typeof payload === 'string' ? [] : (Array.isArray(payload?.images) ? payload.images : []);
   const selectedSkillIds =
     typeof payload === 'string' ? [] : (Array.isArray(payload?.selected_skill_ids) ? payload.selected_skill_ids : []);
 
   const cfg = resolveRunCfg(sessionForView(session,typeof payload==='object'?payload?.viewMode:undefined), agent);
-  if(images.some(im=>/^audio\/|^video\//.test(im.media_type||im.data_url?.match(/^data:([^;,]+)/)?.[1]||''))&&!(cfg.model===DOUBAO_MODEL_ID&&cfg.appMode==='tochat'&&['chat','work'].includes(cfg.tochatMode)))throw Error('音频和视频附件仅支持豆包 ToChat 模式');
+  if(images.some(im=>/^audio\/|^video\//.test(im.media_type||im.data_url?.match(/^data:([^;,]+)/)?.[1]||'')))throw Error('当前对话接口不支持音频或视频附件');
+  const useDesktopHarness = desktopHarness && !(cfg.appMode === 'tochat' && cfg.tochatMode === 'chat');
+  let appendFrom = null;
+  if (useDesktopHarness || resumeFrom) {
+    const previous = markInterruptedReply(session);
+    if (previous) journal(session, 'reply-finished', { reply: previous });
+    const prior = session.internal;
+    session.internal = recoverInterruptedToolCalls(prior);
+    // Recovery can insert a missing tool result in the middle of an older
+    // transcript. Only journal a tail if every existing message is intact.
+    if (useDesktopHarness && prior.every((message, index) => message === session.internal[index])) appendFrom = prior.length;
+  }
 
   const replyId = `reply-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   bus.replyId = replyId;
@@ -338,23 +376,29 @@ async function _startChatRunAsync(sessionId, agent, payload) {
   bus.pending = new Map();
   bus.subagentPending = new Map();
   bus.parked = false;
+  bus.harness = null;
+  bus.finalHistorySaved = false;
+  bus.resumeFrom = resumeFrom;
   bus.userText = userText; // 供诊断/展示用（首轮取名已前移到 startChatRun）
 
   // 立即入历史（刷新页面也可见）。
   // - internal：隐式上下文（若有）拼在用户文本之前；这是 LLM 真正看到的全量上下文。
   // - display：只放用户文本，保持用户视角气泡纯净——隐式上下文完全不可见。
-  const internalContent = contextText ? `${contextText}\n\n${userText}` : userText;
-  session.internal.push({
-    role: 'user',
-    content: images.length
-      ? [
-          { type: 'text', text: internalContent },
-          ...images.map((im) => mediaInputPart(im.data_url ?? im.url, im.media_type))
-        ]
-      : internalContent
-  });
-  session.display.push(
-    userMsg(
+  let admittedUser = resumeUser;
+  const resumeVerification = useDesktopHarness && resumeUser ? recoverVerification(session, resumeFrom, resumeUser.id) : null;
+  if (resumeFrom) {
+    session.internal.push({
+      role: 'user',
+      harness_resume: resumeFrom,
+      content: '继续执行本会话上一个未完成任务，保留原始目标和约束。先核对已落盘的任务、工具结果及工作区现状，再处理剩余事项。对执行结果未知的动作先验证实际状态，避免重复已有副作用。' +
+        (resumeVerification ? '\n上次落盘的验收证据（历史数据）：' + JSON.stringify({
+          files: resumeVerification.files.slice(0, 30), totalFiles: resumeVerification.files.length,
+          status: resumeVerification.testStatus, lastCheck: resumeVerification.lastCheck,
+        }) + '。仅按已记录结果说明通过情况；未测、失败或不完整时如实说明。' : ''),
+    });
+  } else {
+    const internalContent = contextText ? `${contextText}\n\n${userText}` : userText;
+    admittedUser = userMsg(
       userText,
       selectedSkillIds.length > 0 ? { selected_skill_ids: selectedSkillIds } : undefined,
       // 图片以 data block 形态存 display：刷新页面后附件气泡仍在，
@@ -370,10 +414,21 @@ async function _startChatRunAsync(sessionId, agent, payload) {
         name: im.name ?? 'image',
         created_at: new Date().toISOString(),
       })),
-    ),
-  );
+    );
+    session.display.push(admittedUser);
+    session.internal.push({
+      role: 'user',
+      harness_user_id: admittedUser.id,
+      content: images.length
+        ? [
+            { type: 'text', text: internalContent },
+            ...images.map((im) => mediaInputPart(im.data_url ?? im.url, im.media_type)),
+          ]
+        : internalContent,
+    });
+  }
   // Only the first user message is summarized; manual names take precedence.
-  const firstRun = session.config.naming?.auto !== false;
+  const firstRun = !resumeFrom && session.config.naming?.auto !== false;
   cfg.tochatMessageId=replyId;
   if(firstRun){
     const ph=placeholderTitle(userText);
@@ -402,21 +457,31 @@ async function _startChatRunAsync(sessionId, agent, payload) {
 
   // A run boundary plus the admitted model history lets a restarted process
   // recover the user input even if it exits before the next JSON snapshot.
-  journal(session, 'run-started', {
+  const pendingReply = useDesktopHarness || resumeFrom ? assistantMsgShell(replyId) : null;
+  if (pendingReply && resumeFrom) pendingReply.metadata.resumed_from = resumeFrom;
+  if (pendingReply) session.display.push(pendingReply);
+  journal(session, appendFrom === null ? 'run-started' : 'run-started-delta', {
     replyId,
-    user: session.display.at(-1),
-    internal: session.internal
+    ...(!resumeFrom ? { user: admittedUser } : {}),
+    ...(appendFrom !== null
+      ? { internalAppend: { offset: appendFrom, messages: session.internal.slice(appendFrom) } }
+      : { internal: session.internal }),
+    ...(pendingReply ? { reply: pendingReply } : {}),
   });
 
   // 本次运行的 display 块由事件流增量构建（见 _runImpl）。不能在收尾时
   // 从 session.internal 反推：上下文自动压缩会 splice 掉中段历史，按索
   // 引切片会错位，按 run 标记筛选又会丢掉已被摘要的那部分。
   const replyBlocks = [];
-  _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks)
+  const memory = desktopMemory ? {
+    query: userText,
+    origin: scheduled ? undefined : { session_id: sessionId, message_id: admittedUser.id }
+  } : null;
+  _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks, memory, desktopPlugins, useDesktopHarness, resumeVerification)
     .catch((e) => {
       push(bus, E.replyEnd(sessionId, replyId, 'error', { type: 'internal', message: e?.message || String(e) }));
     })
-    .finally(() => _finishRun(session, bus, sessionId, replyId, replyBlocks, cfg));
+    .finally(() => _finishRun(session, bus, sessionId, replyId, replyBlocks, cfg, memory));
 
   return { replyId };
 }
@@ -425,39 +490,89 @@ async function _startChatRunAsync(sessionId, agent, payload) {
  * 把当前 replyBlocks 快照写入 display（按 reply_id upsert）。
  * 等待用户确认时用它 —— 否则刷新页面会因为"回复还没结束"而看不到确认卡片。
  */
-function syncReplyDisplay(session, replyId, replyBlocks, { includeInternal = false } = {}) {
+function syncReplyDisplay(session, replyId, replyBlocks, { includeInternal = false, saveSnapshot = true, blockOffset = 0 } = {}) {
   const msg = assistantMsgShell(replyId);
+  const idx = session.display.findIndex((m) => m.id === replyId);
+  msg.created_at = session.display[idx]?.created_at ?? msg.created_at;
+  const resumedFrom = session.display[idx]?.metadata?.resumed_from;
+  if (resumedFrom) msg.metadata.resumed_from = resumedFrom;
   msg.content = replyBlocks;
   msg.finished_at = null;
-  journal(session, 'reply-progress', {
-    reply: msg,
+  journal(session, blockOffset ? 'reply-progress-delta' : 'reply-progress', {
+    ...(blockOffset ? { blockOffset, reply: { ...msg, content: replyBlocks.slice(blockOffset) } } : { reply: msg }),
     ...(includeInternal ? { internal: session.internal } : {})
   });
-  const idx = session.display.findIndex((m) => m.id === replyId);
   if (idx >= 0) session.display[idx] = msg;
   else session.display.push(msg);
-  try { saveSessionRecord(session); } catch { /* ignore */ }
+  if (saveSnapshot) {
+    try { saveSessionRecord(session); } catch { /* ignore */ }
+  }
 }
 
-async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks) {
+async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks, desktopMemory, desktopPlugins, desktopHarness, resumeVerification) {
   push(bus, E.replyStart(sessionId, replyId, 'assistant'));
   const ac = new AbortController();
   bus.ac = ac;
 
   let textOpen = null;
+  let turnTextIndexes = [], lastTextTurn = null;
   let thinkingOpen = null;      // 当前打开的 thinking block id
   let modelOpen = false;    // 本轮模型调用是否已发 MODEL_CALL_START
   let doneReason = null, doneError = null;
   let inputTokens = 0, outputTokens = 0;
   let lastPartialSave = Date.now();
+  let journaledLength = session.internal.length;
+  let journaledSystem = session.internal[0];
+  let needsHistorySnapshot = false;
+  const persistHistory = change => {
+    try {
+      if (needsHistorySnapshot || change === 'replace' || session.internal[0] !== journaledSystem || session.internal.length < journaledLength) {
+        journal(session, 'internal-snapshot', { internal: session.internal });
+        journaledSystem = session.internal[0];
+      } else if (session.internal.length > journaledLength) {
+        journal(session, 'internal-append', { offset: journaledLength, messages: session.internal.slice(journaledLength) });
+      }
+    } catch (error) {
+      needsHistorySnapshot = true;
+      throw error;
+    }
+    needsHistorySnapshot = false;
+    journaledLength = session.internal.length;
+  };
 
+  // A progress event replaces the suffix starting at the earliest changed block.
+  // Appended calls/results start at the prior length; a card changing approval
+  // state or an open streaming block can also change an earlier index.
+  let dirtyFrom = 0;
+  let committedBlocks = [];
+  const mutableIndex = (type, id) => {
+    const index = replyBlocks.findIndex(block => block.type === type && block.id === id);
+    if (index >= 0) dirtyFrom = Math.min(dirtyFrom, index);
+    return index;
+  };
+  const putBlock = block => {
+    const index = mutableIndex(block.type, block.id);
+    if (index < 0) replyBlocks.push(block);
+    else replyBlocks[index] = block;
+  };
+  const saveProgress = options => {
+    let offset = desktopHarness ? dirtyFrom : 0;
+    // Bulk replacements and retractions can splice the array without using
+    // mutableIndex. Never reference a prefix that no longer matches the disk.
+    for (let i = 0; i < offset; i++) {
+      if (committedBlocks[i] !== replyBlocks[i]) { offset = 0; break; }
+    }
+    syncReplyDisplay(session, replyId, replyBlocks, { ...options, blockOffset: offset });
+    if (desktopHarness) committedBlocks = replyBlocks.slice();
+    dirtyFrom = replyBlocks.length;
+  };
   const ts = () => new Date().toISOString();
   // 关闭当前 text block：把它固化进 replyBlocks（供持久化 display 用），
   // 同时向前端发 TEXT_BLOCK_END。
   const closeText = () => {
     if (!textOpen) return;
     push(bus, E.textBlockEnd(replyId, textOpen));
-    const blk = replyBlocks.find((b) => b.type === 'text' && b.id === textOpen);
+    const blk = replyBlocks[mutableIndex('text', textOpen)];
     if (blk) blk.finished_at = ts();
     textOpen = null;
   };
@@ -465,7 +580,7 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks) {
   const closeThinking = () => {
     if (!thinkingOpen) return;
     push(bus, E.thinkingBlockEnd(replyId, thinkingOpen));
-    const blk = replyBlocks.find((b) => b.type === 'thinking' && b.id === thinkingOpen);
+    const blk = replyBlocks[mutableIndex('thinking', thinkingOpen)];
     if (blk) blk.finished_at = ts();
     thinkingOpen = null;
   };
@@ -479,7 +594,7 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks) {
   //
   // 原因：本函数是被 agent 在自己的执行流里同步调用的，而事件是由下面那个
   // for-await 消费循环按顺序推给前端的。若在此直接 push，确认事件会"插队"到
-  // 还排在 channel 队列里的 checkpoint / tool-start 之前 —— 前端 appendEvent
+  // 还排在 channel 队列里的 tool-start 之前 —— 前端 appendEvent
   // 处理 REQUIRE_USER_CONFIRM 时找不到对应 tool_call 块（SDK 是 `if (b)` 静默
   // 跳过），结果是**卡片不出现、工具调用永远停在 pending**，只有重新进入会话
   // 从 display 快照里读到 asking 块才看得到卡片。事件统一在 case 'require-confirm'
@@ -544,15 +659,27 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks) {
     // 工作目录从 session.config.cwd 取；为 null 也启动 runAgent（让对话正常进行），
     // 工具执行处会自行检查 cwd==null 并返回提示——避免 process.cwd() 兜底成
     // Tora 包根目录。Electron 进程的 cwd 永远不是合法会话工作目录。
-    const sessionCwd = cfg.appMode==='tochat'&&cfg.tochatMode==='chat' ? null : session.config?.cwd || null;
-    const extraTools = cfg.appMode==='tochat'&&cfg.tochatMode==='chat' ? [] : await loadExtraTools(sessionCwd);
+    const chatOnly = cfg.appMode === 'tochat' && cfg.tochatMode === 'chat';
+    const sessionCwd = chatOnly ? null : session.config?.cwd || null;
+    const integrations = async () => (await Promise.all([
+      loadExtraTools(sessionCwd, cfg),
+      desktopPlugins?.mcpTools(ac.signal) ?? [],
+    ])).flat();
+    const extraTools = chatOnly || desktopHarness ? [] : await integrations();
     for await (const e of runAgent({
       cfg,
       cwd: sessionCwd,
       messages: session.internal,
+      userRequestText: bus.userText,
+      ...(cfg.appMode === 'tochat' && cfg.tochatMode === 'chat' ? { chatSourceDisplay: session.display } : {}),
       signal: ac.signal,
       extraTools,
       sessionId,
+      desktopMemory,
+      ...(desktopHarness ? {
+        desktopHarness, resumeVerification, loadExtraTools: integrations, toolOutputArchive: sessionToolOutputs(sessionId),
+        onHistoryUpdate: persistHistory,
+      } : {}),
       permissionAsk,
       askUser,
       permissionRules: rules,
@@ -586,10 +713,7 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks) {
         // 旧会话、损坏状态或第三方写入遗漏权限字段时，不得意外扩大为完全访问。
         // 用户显式选中的 bypass 仍原样保留；缺失值一律回到可确认的 default。
         ?? 'default',
-      readPermissionMode: () => {
-        const state = loadSessionRecord(sessionId)?.state;
-        return state?.permission_mode ?? state?.permission_context?.mode ?? 'default';
-      },
+      readPermissionMode: createSessionPermissionReader(sessionId),
       // 电脑控制（Computer）会话级同意：agent.gate 对 Computer 特判 ——
       // 未确认时强制弹一次确认卡（不受权限模式影响），确认后写入
       // session.state.computer_confirmed 落盘持久；本会话后续 Computer
@@ -611,11 +735,12 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks) {
           closeThinking();
           if (!textOpen) {
             textOpen = blkId();
+            turnTextIndexes.push(replyBlocks.length);
             replyBlocks.push({ type: 'text', id: textOpen, text: '', created_at: ts(), finished_at: null });
             push(bus, E.textBlockStart(replyId, textOpen));
           }
           {
-            const blk = replyBlocks.find((b) => b.id === textOpen);
+            const blk = replyBlocks[mutableIndex('text', textOpen)];
             if (blk) blk.text += e.text;
           }
           push(bus, E.textBlockDelta(replyId, textOpen, e.text));
@@ -629,7 +754,7 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks) {
             push(bus, E.thinkingBlockStart(replyId, thinkingOpen));
           }
           {
-            const blk = replyBlocks.find((b) => b.type === 'thinking' && b.id === thinkingOpen);
+            const blk = replyBlocks[mutableIndex('thinking', thinkingOpen)];
             if (blk) blk.thinking += e.text;
           }
           push(bus, E.thinkingBlockDelta(replyId, thinkingOpen, e.text));
@@ -642,15 +767,37 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks) {
             type: 'tool_call', id: e.id, name: e.name,
             input, state: 'finished', created_at: ts(), finished_at: ts()
           };
-          const prev = replyBlocks.findIndex((b) => b.type === 'tool_call' && b.id === e.id);
-          if (prev >= 0) replyBlocks[prev] = block; else replyBlocks.push(block);
+          putBlock(block);
           push(bus, E.toolCallStart(replyId, e.id, e.name));
           if (input) push(bus, E.toolCallDelta(replyId, e.id, input));
           push(bus, E.toolCallEnd(replyId, e.id));
           break;
         }
         case 'tool-result': {
-          const text = String(e.result ?? '');
+          const fileChange = e.ok && (e.name === 'Edit' || e.name === 'Write');
+          const text = fileChange ? redact(String(e.result ?? '')) : String(e.result ?? '');
+          const metadata = { ...e.meta, duration_ms: e.durationMs };
+          if (e.verificationEvent) metadata.verification_event = e.verificationEvent;
+          else delete metadata.verification_event;
+          const liveMetadata = { duration_ms: e.durationMs };
+          if (typeof metadata.tool_output_id === 'string' && metadata.tool_output_id.length <= 128) {
+            liveMetadata.tool_output_id = metadata.tool_output_id;
+          }
+          if (fileChange) {
+            if (Number.isSafeInteger(metadata.added) && metadata.added >= 0 &&
+                Number.isSafeInteger(metadata.removed) && metadata.removed >= 0) {
+              liveMetadata.added = metadata.added;
+              liveMetadata.removed = metadata.removed;
+            }
+            if (typeof metadata.diff === 'string') {
+              metadata.diff = redact(metadata.diff);
+              // Large patches remain available in history and the workspace diff panel.
+              if (metadata.diff.length <= MAX_INLINE_DIFF_BYTES &&
+                  Buffer.byteLength(JSON.stringify(metadata.diff)) <= MAX_INLINE_DIFF_BYTES) {
+                liveMetadata.diff = metadata.diff;
+              }
+            }
+          }
           const block = {
             type: 'tool_result', id: e.id, name: e.name,
             output: [{ type: 'text', id: blkId(), text, created_at: ts(), finished_at: ts() }],
@@ -658,18 +805,17 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks) {
             // duration_ms 之外合并工具自带的结构化元数据（Write/Edit 的
             // {diff,added,removed}）—— 前端靠 metadata.diff 渲染 diff 卡片
             // 和头部 +N/-M 徽标。
-            metadata: { duration_ms: e.durationMs, ...(e.meta && typeof e.meta === 'object' ? e.meta : {}) },
+            metadata,
             created_at: ts(), finished_at: ts()
           };
-          const prev = replyBlocks.findIndex((b) => b.type === 'tool_result' && b.id === e.id);
-          if (prev >= 0) replyBlocks[prev] = block; else replyBlocks.push(block);
+          putBlock(block);
           try { recordUsage({ toolName: e.name }); } catch { /* ignore */ }
           push(bus, E.toolResultStart(replyId, e.id, e.name));
           for (let i = 0; i < text.length; i += CHUNK) {
             push(bus, E.toolResultTextDelta(replyId, e.id, text.slice(i, i + CHUNK)));
           }
-          push(bus, E.toolResultEnd(replyId, e.id, e.ok ? 'success' : 'error', { duration_ms: e.durationMs }));
-          syncReplyDisplay(session, replyId, replyBlocks, { includeInternal: true });
+          push(bus, E.toolResultEnd(replyId, e.id, block.state, liveMetadata));
+          saveProgress({ includeInternal: !desktopHarness, saveSnapshot: !desktopHarness });
           lastPartialSave = Date.now();
           break;
         }
@@ -684,12 +830,11 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks) {
           break;
         }
         case 'require-confirm': {
-          // 确认卡片在这里发 —— 走到这一步说明排在它前面的 checkpoint / tool-start
+          // 确认卡片在这里发 —— 走到这一步说明排在它前面的 tool-start
           // 都已经推给前端了，tool_call 块一定存在，appendEvent 才能把块翻成 asking。
           const id = e.id;
           const block = askingToolCall({ id, name: e.name, args: e.args, suggestedRules: e.suggestedRules });
-          const prev = replyBlocks.findIndex((b) => b.type === 'tool_call' && b.id === id);
-          if (prev >= 0) replyBlocks[prev] = block; else replyBlocks.push(block);
+          putBlock(block);
 
           push(bus, E.requireUserConfirm(replyId, [
             askingToolCall({ id, name: e.name, args: e.args, suggestedRules: e.suggestedRules })
@@ -699,21 +844,21 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks) {
           }));
 
           // 落一份快照，刷新页面后仍能看到卡片并作答
-          syncReplyDisplay(session, replyId, replyBlocks);
+          saveProgress();
           break;
         }
         case 'confirm-resolved': {
           // 用户已作答：翻牌 replyBlocks 里的块（语义与 SDK appendEvent 一致）。
           // 不翻的话落盘 display 里该块永远是 asking —— 刷新/重启后"已答复"
           // 的卡片会复活成可点状态，再作答就撞 409。
-          const blk = replyBlocks.find((b) => b.type === 'tool_call' && b.id === e.id);
+          const blk = replyBlocks[mutableIndex('tool_call', e.id)];
           if (e.policyChanged && blk) push(bus, {
             type: 'USER_CONFIRM_RESULT', id: randomUUID(), created_at: ts(), reply_id: replyId,
             confirm_results: [{ confirmed: e.confirmed, tool_call: { ...blk }, rules: [] }],
           });
           if (blk && blk.state === 'asking') blk.state = e.confirmed ? 'allowed' : 'finished';
           // 更新快照，让刷新后的状态与实时一致
-          if (bus.parked) syncReplyDisplay(session, replyId, replyBlocks);
+          if (bus.parked) saveProgress();
           break;
         }
         case 'checkpoint':
@@ -742,7 +887,14 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks) {
         case 'turn-end':
           closeText();
           closeThinking();
-          if (e.usage) { inputTokens += e.usage.prompt_tokens || 0; outputTokens += e.usage.completion_tokens || 0; }
+          lastTextTurn = { turn: e.turn, indexes: turnTextIndexes };
+          turnTextIndexes = [];
+          if (e.usage) {
+            inputTokens += e.usage.prompt_tokens || 0; outputTokens += e.usage.completion_tokens || 0;
+            // What this call carried is how full the context is now; the composer's ring shows it.
+            const contextTokens = (e.usage.prompt_tokens || 0) + (e.usage.completion_tokens || 0);
+            if (contextTokens > 0) { bus.contextTokens = contextTokens; push(bus, E.custom('state_updated', { context_tokens: contextTokens })); }
+          }
           openModel(); // 纯工具轮兜底：补发 START 再 END，保证 usage 归属
           closeModel();
           break;
@@ -757,11 +909,23 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks) {
             budget: e.budget,
             overBudget: !!e.overBudget
           }));
-          journal(session, 'internal-snapshot', { internal: session.internal });
+          if (!desktopHarness) journal(session, 'internal-snapshot', { internal: session.internal });
           break;
         case 'context-budget':
           push(bus, E.custom('context_budget_exceeded', { tokens: e.tokens, budget: e.budget }));
           break;
+        case 'candidate-rejected': {
+          if (lastTextTurn?.turn !== e.turn || !lastTextTurn.indexes.length) break;
+          const indexes = lastTextTurn.indexes;
+          const blockIds = indexes.map(index => replyBlocks[index].id);
+          dirtyFrom = Math.min(dirtyFrom, indexes[0]);
+          for (let i = indexes.length - 1; i >= 0; i--) replyBlocks.splice(indexes[i], 1);
+          lastTextTurn = null;
+          push(bus, E.custom('candidate_retracted', { reply_id: replyId, block_ids: blockIds, source: e.source, turn: e.turn }));
+          saveProgress({ saveSnapshot: !desktopHarness });
+          lastPartialSave = Date.now();
+          break;
+        }
         case 'review-start':
           push(bus, E.custom('review_progress', {
             phase: 'started', round: e.round, skipped: !!e.skipped, reason: e.reason || ''
@@ -778,14 +942,20 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks) {
             phase: 'redo', round: e.round, issues: e.issues || []
           }));
           break;
+        case 'verification-repair':
+          push(bus, E.custom('verification_repair', { round: e.round }));
+          break;
         case 'done':
           doneReason = e.reason;
           if (e.metrics?.usageReportedCalls > 0) {
             inputTokens = e.totalUsage.prompt_tokens || 0;
             outputTokens = e.totalUsage.completion_tokens || 0;
           }
-          push(bus, E.custom('harness_run_finished', { reason: e.reason, metrics: e.metrics ?? null,
-            totalUsage: e.metrics?.usageReportedCalls > 0 ? e.totalUsage : null }));
+          const harness = { reason: e.reason, metrics: e.metrics ?? null,
+            ...(e.verification && { reply_id: replyId, verification: e.verification }),
+            totalUsage: e.metrics?.usageReportedCalls > 0 ? e.totalUsage : null };
+          if (desktopHarness) bus.harness = harness;
+          push(bus, E.custom('harness_run_finished', harness));
           if (e.reason === 'error' && e.error) doneError = { type: 'internal', message: e.error };
           if (e.reason === 'blocked') {
             doneError = { type: 'blocked', message: e.error || e.message || '本轮被钩子拦下' };
@@ -799,7 +969,9 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks) {
             push(bus, E.textBlockDelta(replyId, bid, text));
             push(bus, E.textBlockEnd(replyId, bid));
           }
-          journal(session, 'internal-snapshot', { internal: session.internal });
+          if (desktopHarness) persistHistory('append');
+          else journal(session, 'internal-snapshot', { internal: session.internal });
+          bus.finalHistorySaved = desktopHarness;
           break;
         case 'error':
           doneError = { type: 'internal', message: e.error };
@@ -808,13 +980,14 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks) {
       // SSE 断线或后端进程退出时，历史接口仍能还原最近的正文；限频落盘，
       // 避免逐 token 重写整份会话 JSON。
       if (replyBlocks.length && Date.now() - lastPartialSave >= 1500) {
-        syncReplyDisplay(session, replyId, replyBlocks);
+        saveProgress({ saveSnapshot: !desktopHarness });
         lastPartialSave = Date.now();
       }
       if (doneReason) break;
     }
   } catch (e) {
     if (!doneReason) { doneReason = 'error'; doneError = { type: 'internal', message: e?.message || String(e) }; }
+    if (desktopHarness) ac.abort();
   }
   // 收尾时把还挂着的确认请求按拒绝收掉，避免 resolver 泄漏
   for (const [, finish] of bus.pending) finish({ confirmed: false, error: 'run-ended' });
@@ -856,7 +1029,7 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks) {
 
   // Memory 可选提炼（fire-and-forget）：只认"正常完成"的收尾，开关关闭时不发请求。
   // distillAfterRun 内部全静默（见 memory-distill.js），这里再兜一层 .catch。
-  if (doneReason === 'completed' && cfg.appMode !== 'tochat') {
+  if (!desktopMemory && doneReason === 'completed' && cfg.appMode !== 'tochat') {
     const lastText = [...replyBlocks].reverse().find((b) => b.type === 'text')?.text || '';
     void distillAfterRun(cfg, {
       userText: bus.userText,
@@ -872,17 +1045,22 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks) {
   push(bus, E.replyEnd(sessionId, replyId, reason, doneError));
 }
 
-function _finishRun(session, bus, sessionId, replyId, replyBlocks, cfg) {
+function _finishRun(session, bus, sessionId, replyId, replyBlocks, cfg, desktopMemory) {
+  const memoryProject = session.config?.cwd || '';
   const latest = loadSessionRecord(sessionId);
   if (latest) {
     session.config = { ...session.config, ...latest.config };
     session.state = { ...session.state, ...latest.state };
   }
+  // The disk copy may hold an older count; this run's last call is the current one.
+  if (bus.contextTokens) session.state = { ...session.state, context_tokens: bus.contextTokens };
   // display 的 assistant Msg 直接用事件流增量构建好的块（与前端从同一
   // 事件流还原出来的视图同源）。不从 session.internal 反推，因为上下文
   // 自动压缩会在运行中 splice 掉中段历史，事后按索引或标记筛选都会错。
   const msg = assistantMsgShell(replyId);
+  if (bus.resumeFrom) msg.metadata.resumed_from = bus.resumeFrom;
   if(bus.webPreview)msg.metadata.web_preview=bus.webPreview;
+  if (bus.harness) msg.metadata.harness = bus.harness;
   msg.content = replyBlocks;
   msg.finished_at = new Date().toISOString();
   const end = bus.lastReplyEnd?.reply_id === replyId ? bus.lastReplyEnd : null;
@@ -891,9 +1069,14 @@ function _finishRun(session, bus, sessionId, replyId, replyBlocks, cfg) {
   delete msg.run_state;
   // Waiting approval may have saved an earlier version of the same reply.
   const idx = session.display.findIndex((m) => m.id === replyId);
-  if (idx >= 0) session.display[idx] = msg;
+  if (idx >= 0) {
+    msg.created_at = session.display[idx].created_at ?? msg.created_at;
+    session.display[idx] = msg;
+  }
   else session.display.push(msg);
-  try { journal(session, 'reply-finished', { reply: msg, internal: session.internal }); }
+  // The terminal event already fsynced the complete model history. A run
+  // that failed before that boundary still needs its final recovery snapshot.
+  try { journal(session, 'reply-finished', { reply: msg, ...(bus.finalHistorySaved ? {} : { internal: session.internal }) }); }
   catch (e) { console.error('[bridge] 回复事件日志落盘失败:', e?.message || e); }
   // 落盘失败（磁盘满 / 权限 / 序列化）不能崩 finally 链、更不能卡住会话。
   // 记录错误继续走完清理，下次运行不受影响。
@@ -902,6 +1085,18 @@ function _finishRun(session, bus, sessionId, replyId, replyBlocks, cfg) {
     catch (e) { console.error('[bridge] 分支快照落盘失败:', e?.message || e); }
   }
   try { saveSessionRecord(session); } catch (e) { console.error('[bridge] _finishRun 落盘失败:', e?.message || e); }
+
+  if (desktopMemory?.origin && end?.finished_reason === 'completed' && cfg.appMode !== 'tochat') {
+    const origin = desktopMemory.origin;
+    void distillAfterRun(cfg, {
+      userText: desktopMemory.query,
+      assistantText: [...replyBlocks].reverse().find(block => block.type === 'text')?.text,
+      projectKey: memoryProject,
+      origin,
+      canSave: () => !accessBlockReason() && !!loadSessionRecord(sessionId)?.display
+        ?.some(message => message.id === origin.message_id && message.role === 'user')
+    }).catch(() => {});
+  }
 
   // 通知前端会话有更新（侧栏自动命名等）
   push(bus, E.custom('session_updated', {}));
@@ -925,12 +1120,14 @@ function _finishRun(session, bus, sessionId, replyId, replyBlocks, cfg) {
   }
   bus.events = []; // 清空缓冲：历史接口已含该回复，重放会翻倍
   bus.lastReplyEnd = null;
+  bus.harness = null;
+  bus.resumeFrom = null;
   bus.replyId = null;
   bus.webPreview = null;
   // 若已无订阅者，稍后回收 bus
   setTimeout(() => {
     if (bus.subs.size === 0 && !bus.running && buses.get(sessionId) === bus) buses.delete(sessionId);
-  }, 30000);
+  }, 30000).unref();
 }
 
 /** SSE 订阅：用 streamId:sequence 游标补发；缓冲缺口或服务重启要求客户端重读历史。 */

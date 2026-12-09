@@ -8,6 +8,7 @@ struct ChatImageViewer: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let initial: ChatImageReference
+    let gallery: [ChatImageReference]?
     @State private var selection: String
     @State private var items: [ChatImageReference] = []
     @State private var data: Data?
@@ -21,8 +22,9 @@ struct ChatImageViewer: View {
     @State private var exporting = false
     @State private var exportDocument: ImageExportDocument?
 
-    init(initial: ChatImageReference) {
+    init(initial: ChatImageReference, gallery: [ChatImageReference]? = nil) {
         self.initial = initial
+        self.gallery = gallery
         _selection = State(initialValue: initial.id)
     }
     private var current: ChatImageReference { items.first { $0.id == selection } ?? initial }
@@ -102,9 +104,10 @@ struct ChatImageViewer: View {
         .preferredColorScheme(.dark)
         .onAppear {
             owner = model.owner
-            var gallery = model.conversationImages
-            if !gallery.contains(initial) { gallery.append(initial) }
-            items = gallery
+            var gallery = self.gallery ?? model.conversationImages
+            if !gallery.contains(where: { $0.id == initial.id }) { gallery.append(initial) }
+            var seen = Set<String>()
+            items = gallery.filter { seen.insert($0.id).inserted }
         }
         .task(id: selection) {
             data = nil
@@ -121,10 +124,10 @@ struct ChatImageViewer: View {
         .sheet(isPresented: $sharing, onDismiss: cleanupShare) {
             if let shareFile { ImageShareSheet(url: shareFile) { sharing = false } }
         }
-        .fileExporter(isPresented: $exporting, document: exportDocument, contentType: .jpeg, defaultFilename: "Tora-image") { result in
+        .fileExporter(isPresented: $exporting, document: exportDocument, contentType: .jpeg, defaultFilename: "Covey-image") { result in
             switch result {
             case .success: showNotice(L10n.text("已保存"))
-            case .failure(let error): if (error as NSError).code != NSUserCancelledError { showNotice(L10n.text("保存失败，请重试。")) }
+            case .failure(let error): if (error as NSError).code != NSUserCancelledError { model.show(error) }
             }
             exportDocument = nil
         }
@@ -175,11 +178,11 @@ struct ChatImageViewer: View {
             cleanupShare()
             let folder = FileManager.default.temporaryDirectory.appending(path: "tora-image-" + UUID().uuidString, directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            let file = folder.appending(path: "Tora-image.jpg")
+            let file = folder.appending(path: "Covey-image.jpg")
             do { try data.write(to: file, options: [.atomic, .completeFileProtection]) }
             catch { try? FileManager.default.removeItem(at: folder); throw error }
             shareFile = file; sharing = true
-        } catch { showNotice(L10n.text("无法读取生成的图片。")) }
+        } catch { model.show(error) }
     }
     private func savePhoto() {
         guard ready, let data else { return }
@@ -192,11 +195,11 @@ struct ChatImageViewer: View {
             guard status == .authorized || status == .limited else { showNotice(L10n.text("请在系统设置中允许保存图片到相册。")); return }
             do {
                 try await PHPhotoLibrary.shared().performChanges {
-                    let options = PHAssetResourceCreationOptions(); options.originalFilename = "Tora-image.jpg"
+                    let options = PHAssetResourceCreationOptions(); options.originalFilename = "Covey-image.jpg"
                     PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: options)
                 }
                 if model.owner == expectedOwner { showNotice(L10n.text("已保存到相册")) }
-            } catch { if model.owner == expectedOwner { showNotice(L10n.text("保存失败，请重试。")) } }
+            } catch { if model.owner == expectedOwner { model.show(error) } }
         }
     }
 }
@@ -221,8 +224,7 @@ private struct ImageViewerPage: View {
     var body: some View {
         Group {
             if let image { ZoomableChatImage(image: image, onTap: onTap) }
-            else if failed { Label(L10n.text("无法读取此设备保存的配图"), systemImage: "photo.badge.exclamationmark").foregroundStyle(.white.opacity(0.7)) }
-            else { ProgressView().tint(.white) }
+            else if !failed { ProgressView().tint(.white) }
         }
         .task(id: model.owner + reference.id + (isActive ? ":load" : ":idle")) {
             image = nil; failed = false
@@ -231,9 +233,9 @@ private struct ImageViewerPage: View {
             do {
                 let data = try await model.imageData(reference); try Task.checkCancellation()
                 guard model.owner == owner, model.canUseAccount else { return }
-                guard let value = UIImage(data: data) else { failed = true; return }
+                guard let value = UIImage(data: data) else { failed = true; model.showError(); return }
                 image = value
-            } catch { if !Task.isCancelled { failed = true } }
+            } catch { if !Task.isCancelled, model.owner == owner { failed = true; model.show(error) } }
         }
         .onChange(of: model.owner) { _, _ in image = nil }
     }

@@ -27,8 +27,8 @@ with sync_playwright() as p:
  assert page.locator('.composer-context').count()==1
  page.screenshot(path=OUT+'/tochat-work.png')
  page.get_by_test_id('application-mode-switcher').click()
- page.get_by_role('menuitem').filter(has_text='ToCode').click()
+ page.get_by_role('menuitem').filter(has_text='Covey Code').click()
  page.wait_for_url('**/chat/**');assert not page.locator('.tochat-tabs').count()
  assert not errors,errors
- print('Live ASAPI/SSE ToChat send, max effort, tool UI isolation, work workspace and ToCode switch passed.')
+ print('Live ASAPI/SSE Covey Chat send, max effort, tool UI isolation, work workspace and Covey Code switch passed.')
  browser.close()

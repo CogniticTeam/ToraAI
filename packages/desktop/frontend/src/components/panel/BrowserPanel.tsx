@@ -1108,7 +1108,7 @@ export function BrowserPanel({ initialUrl, enableElementPicker = true, presentat
 	};
 	const recommendations=browserRecommendations(infos.filter(tab=>tab.id!==active?.id),[
 		{url:'https://cogniticteam.com/',title:'Cognitic'},
-		{url:'https://cogniticteam.com/products/tora/',title:'Tora'},
+		{url:'https://cogniticteam.com/products/tora/',title:'Covey'},
 		{url:'https://cogniticteam.com/policies/agent-model-usage/',title:t('settings.about.usagePolicy')},
 		{url:'https://github.com/CogniticTeam/ToraAI',title:t('browserPanel.redesign.sourceCode')},
 	]);

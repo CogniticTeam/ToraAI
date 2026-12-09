@@ -1,11 +1,15 @@
 import SwiftUI
 import AVFoundation
 import CryptoKit
+import NaturalLanguage
 
 @MainActor
-final class ChatReadoutController: NSObject, ObservableObject {
+final class ChatReadoutController: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     @Published private(set) var messageID: UUID?
     @Published private(set) var loading = false
+    private let systemSpeaker = AVSpeechSynthesizer()
+    private var systemUtterance: AVSpeechUtterance?
+    override init() { super.init(); systemSpeaker.delegate = self }
     private var engine: AVAudioEngine?
     private var player: AVAudioPlayerNode?
     private var request: UUID?
@@ -29,6 +33,20 @@ final class ChatReadoutController: NSObject, ObservableObject {
               message.finishReason != "content_filter",
               model.conversation?.messages.contains(where: { $0.id == message.id && $0.text == message.text && $0.replyVersionID == message.replyVersionID }) == true else { return }
         stop()
+        if model.speechOutputProvider == .system {
+            do {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playback, mode: .spokenAudio); try session.setActive(true); ownsAudioSession = true
+                let plain = (try? AttributedString(markdown: message.text)).map { String($0.characters) } ?? message.text
+                let utterance = AVSpeechUtterance(string: plain)
+                let recognizer = NLLanguageRecognizer(); recognizer.processString(plain)
+                let language = recognizer.dominantLanguage?.rawValue ?? L10n.locale.identifier
+                utterance.voice = (model.systemVoiceID.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: model.systemVoiceID)) ?? AVSpeechSynthesisVoice(language: language)
+                systemUtterance = utterance; messageID = message.id; loading = false; request = UUID()
+                systemSpeaker.speak(utterance)
+            } catch { model.show(error); stop() }
+            return
+        }
         let id = UUID(); request = id; messageID = message.id; loading = true
         let digest = SHA256.hash(data: Data(message.text.utf8))
         let hash = digest.map { String(format: "%02x", $0) }.joined()
@@ -66,9 +84,16 @@ final class ChatReadoutController: NSObject, ObservableObject {
             } catch {
                 guard self.request == id else { return }
                 self.stop()
-                if !(error is CancellationError), (error as? URLError)?.code != .cancelled { model.banner = error.localizedDescription }
+                model.show(error)
             }
         }
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        guard utterance === systemUtterance else { return }; stop()
+    }
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        guard utterance === systemUtterance else { return }; stop()
     }
 
     private func queue(_ data: Data, request id: UUID) throws {
@@ -108,6 +133,7 @@ final class ChatReadoutController: NSObject, ObservableObject {
 
     func stop() {
         request = nil; work?.cancel(); work = nil
+        systemUtterance = nil; systemSpeaker.stopSpeaking(at: .immediate)
         player?.stop(); engine?.stop(); player = nil; engine = nil
         queuedBuffers = 0; inputFinished = false; receivedAudio = nil
         messageID = nil; loading = false

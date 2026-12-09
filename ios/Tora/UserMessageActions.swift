@@ -62,80 +62,39 @@ struct InlineMessageTextSelection: UIViewRepresentable {
     }
 }
 
-/// The native vertical menu is anchored by a UIKit view owned by SwiftUI. The
-/// text is not a context-menu preview and is never lifted or highlighted.
+struct MessageMenuAction: Identifiable {
+    let title: String
+    let symbol: String
+    let enabled: Bool
+    let action: () -> Void
+    var id: String { title }
+}
+
+/// Uses the system's contextual presentation to focus the Tora message bubble.
 struct MessageLongPressMenu: ViewModifier {
     var isEnabled = true
-    var actions: () -> [UIMenuElement]
-    @State private var request: MessageMenuRequest?
+    var timestamp: Date? = nil
+    var actions: () -> [MessageMenuAction]
 
     func body(content: Content) -> some View {
-        content
-            .background(MessageMenuPresenter(request: request, actions: actions))
-            .gesture(MessageMenuPressGesture(isEnabled: isEnabled) { point in
-                ToraHaptics.tap()
-                request = MessageMenuRequest(point: point)
-            })
-    }
-}
-
-private struct MessageMenuRequest {
-    let id = UUID()
-    let point: CGPoint // Window coordinates, independent of sidebar positioning.
-}
-
-private struct MessageMenuPressGesture: UIGestureRecognizerRepresentable {
-    var isEnabled: Bool
-    var present: (CGPoint) -> Void
-
-    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
-        let recognizer = UILongPressGestureRecognizer()
-        recognizer.minimumPressDuration = 0.4
-        recognizer.allowableMovement = 10
-        recognizer.isEnabled = isEnabled
-        return recognizer
-    }
-    func updateUIGestureRecognizer(_ recognizer: UILongPressGestureRecognizer, context: Context) {
-        recognizer.isEnabled = isEnabled
-    }
-    func handleUIGestureRecognizerAction(_ recognizer: UILongPressGestureRecognizer, context: Context) {
-        guard recognizer.state == .began, let view = recognizer.view, let window = view.window else { return }
-        present(view.convert(recognizer.location(in: view), to: window))
-    }
-}
-
-private struct MessageMenuPresenter: UIViewRepresentable {
-    let request: MessageMenuRequest?
-    var actions: () -> [UIMenuElement]
-    func makeUIView(context: Context) -> PresenterView { PresenterView() }
-    func updateUIView(_ view: PresenterView, context: Context) {
-        guard let request, request.id != view.requestID else { return }
-        view.requestID = request.id
-        let menu = UIMenu(children: actions())
-        DispatchQueue.main.async { [weak view] in view?.present(menu, at: request.point) }
+        content.contextMenu {
+            if isEnabled {
+                if let timestamp {
+                    Section(timestamp.formatted(.dateTime.weekday(.abbreviated).hour().minute().locale(L10n.locale))) {
+                        menuActions
+                    }
+                } else {
+                    menuActions
+                }
+            }
+        }
+        .menuOrder(.fixed)
     }
 
-    final class PresenterView: UIView {
-        var requestID: UUID?
-        private var anchor: UIButton?
-
-        // This background only hosts the menu; all chat touches pass through it.
-        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }
-
-        func present(_ menu: UIMenu, at point: CGPoint) {
-            guard let window else { return }
-            anchor?.removeFromSuperview()
-            let location = convert(point, from: window)
-            let button = UIButton(type: .custom)
-            button.frame = CGRect(x: location.x - 0.5, y: location.y - 0.5, width: 1, height: 1)
-            button.backgroundColor = .clear
-            button.isAccessibilityElement = false
-            button.menu = menu
-            button.showsMenuAsPrimaryAction = true
-            button.preferredMenuElementOrder = .fixed
-            addSubview(button)
-            anchor = button
-            button.performPrimaryAction()
+    private var menuActions: some View {
+        ForEach(actions()) { item in
+            Button(item.title, systemImage: item.symbol, action: item.action)
+                .disabled(!item.enabled)
         }
     }
 }

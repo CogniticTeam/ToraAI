@@ -122,13 +122,11 @@ actor AppleIntelligenceService: AppleIntelligenceServing {
                     defer { busy = false }
                     #if canImport(FoundationModels)
                     if #available(iOS 26, macOS 26, *) {
-                        let broker = NativeImageToolRequests(continuation: continuation)
-                        let tools: [any Tool] = messages.contains(where: \.allowsImageTool) ? [NativeImageGenerationTool(broker: broker)] : []
                         let session: LanguageModelSession
                         if cloud {
-                            if #available(iOS 27, macOS 27, *) { session = LanguageModelSession(model: PrivateCloudComputeLanguageModel(), tools: tools, instructions: CoveyPrompt.render(providedSearchResults: messages.contains(where: \.hasWebContext), writingFocus: messages.contains(where: \.writingFocus), imageGenerationContext: messages.contains(where: \.imageGenerationContext), imageToolsAvailable: messages.contains(where: \.allowsImageTool), imageFocus: messages.contains(where: \.imageFocus))) }
+                            if #available(iOS 27, macOS 27, *) { session = LanguageModelSession(model: PrivateCloudComputeLanguageModel(), instructions: CoveyPrompt.render(providedSearchResults: messages.contains(where: \.hasWebContext), rolePrompt: messages.compactMap(\.rolePrompt).first, personalContext: messages.compactMap(\.personalPrompt).first)) }
                             else { throw AppleIntelligenceError.unavailable }
-                        } else { session = LanguageModelSession(tools: tools, instructions: CoveyPrompt.render(providedSearchResults: messages.contains(where: \.hasWebContext), writingFocus: messages.contains(where: \.writingFocus), imageGenerationContext: messages.contains(where: \.imageGenerationContext), imageToolsAvailable: messages.contains(where: \.allowsImageTool), imageFocus: messages.contains(where: \.imageFocus))) }
+                        } else { session = LanguageModelSession(instructions: CoveyPrompt.render(providedSearchResults: messages.contains(where: \.hasWebContext), rolePrompt: messages.compactMap(\.rolePrompt).first, personalContext: messages.compactMap(\.personalPrompt).first)) }
                         let media = messages.flatMap(\.attachments)
                         let prompt: Prompt
                         if !media.isEmpty {
@@ -164,9 +162,8 @@ actor AppleIntelligenceService: AppleIntelligenceServing {
                                 }
                             }
                         }
-                        let called = await broker.hasCall
-                        guard !previous.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || called else { throw AppleIntelligenceError.failed }
-                        continuation.yield(.finished(called ? "tool_calls" : "stop"))
+                        guard !previous.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AppleIntelligenceError.failed }
+                        continuation.yield(.finished("stop"))
                         continuation.finish()
                     } else { throw AppleIntelligenceError.unavailable }
                     #else
@@ -251,38 +248,3 @@ actor AppleIntelligenceService: AppleIntelligenceServing {
     }
     #endif
 }
-
-#if canImport(FoundationModels)
-private actor NativeImageToolRequests {
-    let continuation: AsyncThrowingStream<ChatEvent, Error>.Continuation
-    private(set) var hasCall = false
-    init(continuation: AsyncThrowingStream<ChatEvent, Error>.Continuation) { self.continuation = continuation }
-    func enqueue(prompt: String, reference: Bool) throws -> String {
-        try Task.checkCancellation()
-        guard !hasCall else { throw AppleIntelligenceError.failed }
-        let arguments = ImageToolArguments(prompt: prompt, use_reference_image: reference)
-        let call = ChatToolCall(id: UUID().uuidString, name: ImageGenerationTool.name,
-                               arguments: String(data: try JSONEncoder().encode(arguments), encoding: .utf8)!)
-        _ = try ImageGenerationTool.arguments(for: call)
-        switch continuation.yield(.toolCall(call)) {
-        case .enqueued: hasCall = true
-        default: throw CancellationError()
-        }
-        return "{\"status\":\"queued\",\"message\":\"Image request accepted. The app delivers the actual result separately; it is not complete yet.\"}"
-    }
-}
-
-@available(iOS 26, macOS 26, *)
-private struct NativeImageGenerationTool: Tool {
-    let broker: NativeImageToolRequests
-    let name = ImageGenerationTool.name
-    let description = ImageGenerationTool.description
-    @Generable struct Arguments {
-        @Guide(description: "Complete visual description and exact captions.") var prompt: String
-        @Guide(description: "Use the supplied or previous image for an edit.") var use_reference_image: Bool
-    }
-    func call(arguments: Arguments) async throws -> String {
-        try await broker.enqueue(prompt: arguments.prompt, reference: arguments.use_reference_image)
-    }
-}
-#endif

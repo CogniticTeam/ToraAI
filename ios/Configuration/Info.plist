@@ -2,7 +2,66 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>ToraCloudKitContainerIdentifier</key>
+	<string>$(TORA_CLOUDKIT_CONTAINER_IDENTIFIER)</string>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).generation.*</string>
+	</array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>tencent1906477145</string>
+				<string>QQ71A28859</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>com.cogniticteam.tora.events</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>cognitic-tora</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>com.googleusercontent.apps.317703780625-ff2m44u3kt6g02k65ngonlpe9afs1atv</string>
+			</array>
+		</dict>
+	</array>
+	<key>GIDClientID</key>
+	<string>317703780625-ff2m44u3kt6g02k65ngonlpe9afs1atv.apps.googleusercontent.com</string>
+	<key>ToraQQAppID</key>
+	<string>1906477145</string>
+	<key>ToraQQUniversalLink</key>
+	<string>https://cogniticteam.com/qq_conn/1906477145/</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>mqq</string>
+		<string>mqqapi</string>
+		<string>tim</string>
+		<string>mqqopensdknopasteboard</string>
+		<string>mqqopensdknopasteboardios16</string>
+		<string>mqqopensdkapiV2</string>
+		<string>mqqOpensdkSSoLogin</string>
+	</array>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>processing</string>
+		<string>remote-notification</string>
+	</array>
 </dict>
 </plist>

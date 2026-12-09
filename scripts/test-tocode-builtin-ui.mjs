@@ -19,16 +19,16 @@ try{const context=await browser.newContext({viewport:{width:1360,height:850},loc
 // A populated conversation anchors the composer near the bottom: the original
 // absolute submenu overflowed here, despite fitting in the empty-state fixture.
 await page.setViewportSize({width:880,height:600});await selector.click();await page.getByRole('button',{name:/思考强度/}).click();
-const thinkingMenu=page.getByTestId('thinking-menu');await thinkingMenu.waitFor();
+const thinkingMenu=page.getByTestId('reasoning-effort');await thinkingMenu.waitFor();
 for(const size of [{width:880,height:600},{width:1024,height:720}]){
  await page.setViewportSize(size);
- for(const label of ['关闭','低','高','极致']){
-  const option=thinkingMenu.getByRole('button',{name:label,exact:true});await option.waitFor();
-  await page.waitForFunction(({width,height})=>{const el=document.querySelector('[data-testid="thinking-menu"]');if(!el)return false;const r=el.getBoundingClientRect();return r.left>=0&&r.top>=0&&r.right<=width&&r.bottom<=height;},size);
+ for(const label of ['off','low','high','max']){
+  const option=thinkingMenu.locator(`[data-effort="${label}"]`);await option.waitFor();
+  await page.waitForFunction(({width,height})=>{const el=document.querySelector('[data-testid="reasoning-effort"]');if(!el)return false;const r=el.getBoundingClientRect();return r.left>=0&&r.top>=0&&r.right<=width&&r.bottom<=height;},size);
   const bounds=await option.boundingBox();assert.ok(bounds&&bounds.y>=0&&bounds.y+bounds.height<=size.height&&bounds.x>=0&&bounds.x+bounds.width<=size.width,`${label} must fit inside ${size.width}×${size.height}`);
  }
 }
-await page.screenshot({path:'/tmp/tora-thinking-menu-edges.png'});await thinkingMenu.getByRole('button',{name:'极致',exact:true}).click();await selector.getByText('极致',{exact:true}).waitFor();await page.keyboard.press('Escape');
+await page.screenshot({path:'/tmp/tora-thinking-menu-edges.png'});await thinkingMenu.locator('[data-effort="max"]').click();await selector.getByText('最高',{exact:true}).waitFor();
 // The chat column must retain padding when the resizable side panel opens.
 await page.getByRole('button',{name:'切换右侧栏',exact:true}).click();await page.getByRole('menuitemcheckbox',{name:'计划',exact:true}).click();await page.keyboard.press('Escape');await page.getByText('暂无任务',{exact:true}).waitFor();
 await page.waitForFunction(()=>{const panel=document.querySelector('.chat-dock > [data-panel]'),message=document.querySelector('[data-slot="message-content"]');if(!panel||!message)return false;const p=panel.getBoundingClientRect(),m=message.getBoundingClientRect();return m.left-p.left>=15&&p.right-m.right>=15;});
@@ -39,5 +39,5 @@ await page.emulateMedia({reducedMotion:'reduce'});await page.waitForFunction(()=
 await page.waitForFunction(()=>document.querySelector('.chat-dock')?.getAttribute('data-motion')==='standard');
 await page.getByRole('button',{name:'关闭侧栏',exact:true}).click();
 await page.locator('[data-dock-exiting="true"]').waitFor({state:'attached'});await page.locator('[data-dock-exiting="true"]').waitFor({state:'detached'});
-await page.screenshot({path:'/tmp/tora-tocode-builtin-model.png'});console.log('ToCode built-in selector, first-send model routing, work billing and full tool availability verified.');await context.close();
+await page.screenshot({path:'/tmp/tora-tocode-builtin-model.png'});console.log('Covey Code built-in selector, first-send model routing, work billing and full tool availability verified.');await context.close();
 }finally{await browser.close();core.closeAllConnections?.();cloud.closeAllConnections?.();await Promise.all([new Promise(resolve=>core.close(resolve)),new Promise(resolve=>cloud.close(resolve))]);rmSync(home,{recursive:true,force:true});}

@@ -1,13 +1,4 @@
-import {
-	BellOff,
-	ChevronDown,
-	Compass,
-	Hand,
-	ShieldCheck,
-	ShieldAlert,
-	TriangleAlert,
-	UserRoundKey,
-} from 'lucide-react';
+import { ChevronDown, UserRoundKey } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import type { PermissionMode } from '@/api/types';
@@ -24,43 +15,25 @@ import { useTranslation } from '@/i18n/useI18n.ts';
 import { requestPanel } from '@/lib/openPanel.ts';
 import { cn } from '@/lib/utils.ts';
 
-const PERMISSION_MODES: {
-	value: PermissionMode;
-	labelKey: string;
-	descKey: string;
-	icon: typeof Hand;
-}[] = [
+const PERMISSION_MODES = [
 	{
 		value: 'default',
 		labelKey: 'permission-mode.default',
 		descKey: 'permission-mode.default-desc',
-		icon: Hand,
 	},
 	{
 		value: 'accept_edits',
 		labelKey: 'permission-mode.accept_edits',
 		descKey: 'permission-mode.accept_edits-desc',
-		icon: ShieldCheck,
-	},
-	{
-		value: 'explore',
-		labelKey: 'permission-mode.explore',
-		descKey: 'permission-mode.explore-desc',
-		icon: Compass,
 	},
 	{
 		value: 'bypass',
 		labelKey: 'permission-mode.bypass',
 		descKey: 'permission-mode.bypass-desc',
-		icon: TriangleAlert,
 	},
-	{
-		value: 'dont_ask',
-		labelKey: 'permission-mode.dont_ask',
-		descKey: 'permission-mode.dont_ask-desc',
-		icon: BellOff,
-	},
-];
+] as const;
+
+type SelectableMode = typeof PERMISSION_MODES[number]['value'];
 
 interface Props extends Omit<React.ComponentPropsWithoutRef<typeof Button>, 'onChange' | 'value'> {
 	className?: string;
@@ -69,7 +42,7 @@ interface Props extends Omit<React.ComponentPropsWithoutRef<typeof Button>, 'onC
 	disabled?: boolean;
 	/** 菜单头部显示「了解更多」，点击打开权限规则面板（聊天页用；表单里不传） */
 	learnMore?: boolean;
-	onChange?: (value: PermissionMode) => void;
+	onChange?: (value: SelectableMode) => void;
 }
 
 export function PermissionModeSelect({
@@ -89,12 +62,11 @@ export function PermissionModeSelect({
 		return () => window.removeEventListener(FIRST_RUN_CLOSE_PERMISSION_EVENT, close);
 	}, []);
 
-	const displayLabel = value
-		? t(PERMISSION_MODES.find((m) => m.value === value)?.labelKey ?? value)
-		: t('permission-mode.placeholder');
-	const ModeIcon = composer
-		? value === 'bypass' ? ShieldAlert : (PERMISSION_MODES.find((mode) => mode.value === value)?.icon ?? UserRoundKey)
-		: UserRoundKey;
+	const selectedMode = PERMISSION_MODES.find((mode) => mode.value === value);
+	const displayLabel = selectedMode
+		? t(selectedMode.labelKey)
+		: t(value === 'explore' ? 'permission-mode.explore'
+			: value === 'dont_ask' ? 'permission-mode.dont_ask' : 'permission-mode.placeholder');
 
 	return (
 		<DropdownMenu modal={false} open={open} onOpenChange={(next) => {
@@ -107,7 +79,7 @@ export function PermissionModeSelect({
 					size="sm"
 					className={cn(
 						'justify-between gap-1 font-normal',
-						composer && 'h-9 border-0 bg-transparent px-2 text-sm hover:bg-muted/60',
+						composer && 'h-7 rounded-lg border-0 bg-transparent px-2 text-[13px] text-foreground hover:bg-accent aria-expanded:bg-accent',
 						composer && value === 'bypass' && 'text-orange-600 hover:text-orange-600 dark:text-orange-400 dark:hover:text-orange-400',
 						className,
 					)}
@@ -115,16 +87,18 @@ export function PermissionModeSelect({
 					tooltip={t('permission-mode.trigger-tooltip')}
 					{...props}
 				>
-					<div className="flex flex-row items-center gap-x-2">
-						<ModeIcon className="size-4" />
-						<span className="truncate">{displayLabel}</span>
-					</div>
+					{composer
+						? <span className="truncate">{displayLabel}</span>
+						: <div className="flex flex-row items-center gap-x-2">
+							<UserRoundKey className="size-4" />
+							<span className="truncate">{displayLabel}</span>
+						</div>}
 					{!composer && <ChevronDown className="size-3.5 text-muted-foreground" />}
 				</Button>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="start" className="w-84! p-1.5">
-				<div className="flex items-center justify-between px-1.5 py-1">
-					<span className="text-sm font-medium">{t('permission-mode.panel-title')}</span>
+			<DropdownMenuContent align={composer ? 'end' : 'start'} sideOffset={6} className="w-80! rounded-2xl! p-1.5">
+				<div className="flex items-center justify-between px-2.5 pb-1 pt-1.5">
+					<span className="text-[13px] text-muted-foreground">{t('permission-mode.panel-title')}</span>
 					{learnMore && (
 						<button
 							type="button"
@@ -139,42 +113,24 @@ export function PermissionModeSelect({
 					)}
 				</div>
 				<DropdownMenuRadioGroup
-					value={value ?? ''}
-					onValueChange={(mode) => onChange?.(mode as PermissionMode)}
+					value={selectedMode?.value ?? ''}
+					onValueChange={(value) => {
+						const mode = PERMISSION_MODES.find((item) => item.value === value);
+						if (mode) onChange?.(mode.value);
+					}}
 				>
-					{PERMISSION_MODES.map((mode) => {
-						const Icon = mode.icon;
-						const selected = value === mode.value;
-						return (
-							<DropdownMenuRadioItem
-								key={mode.value}
-								value={mode.value}
-								className={cn(
-									'items-start! gap-2.5! rounded-lg! py-2! pl-2.5!',
-									selected &&
-										'bg-amber-100! text-amber-900! focus:bg-amber-100! focus:text-amber-900! focus:**:text-amber-900! dark:bg-amber-500/15! dark:text-amber-300! dark:focus:bg-amber-500/15! dark:focus:text-amber-300! dark:focus:**:text-amber-300!',
-								)}
-							>
-								<Icon
-									className={cn(
-										'mt-0.5 size-4 shrink-0',
-										selected ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground',
-									)}
-								/>
-								<span className="flex min-w-0 flex-col gap-0.5">
-									<span className="text-sm leading-4 font-medium">{t(mode.labelKey)}</span>
-									<span
-										className={cn(
-											'text-xs leading-4',
-											selected ? 'text-amber-800/80 dark:text-amber-300/70' : 'text-muted-foreground',
-										)}
-									>
-										{t(mode.descKey)}
-									</span>
-								</span>
-							</DropdownMenuRadioItem>
-						);
-					})}
+					{PERMISSION_MODES.map((mode) => (
+						<DropdownMenuRadioItem
+							key={mode.value}
+							value={mode.value}
+							className="items-start! rounded-lg! py-2! pl-2.5! pr-9! focus:bg-accent! [&_[data-slot=dropdown-menu-radio-item-indicator]]:top-2.5 [&_[data-slot=dropdown-menu-radio-item-indicator]_svg]:size-[18px]! [&_[data-slot=dropdown-menu-radio-item-indicator]_svg]:text-(--toggle)"
+						>
+							<span className="flex min-w-0 flex-col gap-0.5">
+								<span className={cn('text-sm leading-5', mode.value === 'bypass' && 'text-orange-600 dark:text-orange-400')}>{t(mode.labelKey)}</span>
+								<span className="text-[12.5px] leading-[18px] text-muted-foreground">{t(mode.descKey)}</span>
+							</span>
+						</DropdownMenuRadioItem>
+					))}
 				</DropdownMenuRadioGroup>
 			</DropdownMenuContent>
 		</DropdownMenu>

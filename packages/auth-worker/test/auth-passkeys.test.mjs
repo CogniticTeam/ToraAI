@@ -33,7 +33,8 @@ const hash=pbkdf2Sync(password,Buffer.from(salt,'hex'),100000,32,'sha256').toStr
 let workerId=0;
 async function workerFixture(t){
  const fixture=emptyDatabase();t.after(()=>fixture.sqlite.close());
- const{default:worker}=await import(`../src/index.js?auth-contract-${++workerId}`);
+ const entry=process.env.TORA_AUTH_WORKER_ENTRY||'../src/index.js';
+ const{default:worker}=await import(`${entry}?auth-contract-${++workerId}`);
  const env={DB:fixture.DB,TURNSTILE_SECRET:'fixture-only-secret',TURNSTILE_HOSTNAMES:'api.cogniticteam.com'};
  const ctx={waitUntil(promise){promise.catch(()=>{});}};
  const health=await worker.fetch(new Request(origin+'/health'),env,ctx);
@@ -102,10 +103,11 @@ test('Password/email login and both signup contracts work without Captcha and ne
  await addCode(sqlite,'one@fixture.invalid','login');
  const emailLogin=await call('/auth/email-login',{email:'one@fixture.invalid',code:'123456'});
  assert.equal(emailLogin.status,200);results.push(await emailLogin.json());
- for(const [path,email,username] of [['/auth/signup','new@fixture.invalid',null],['/auth/register','legacy@fixture.invalid','legacy-user']]){
+ for(const [path,email,username] of [['/auth/signup','new@fixture.invalid','modern-user'],['/auth/register','legacy@fixture.invalid','legacy-user']]){
   if(path==='/auth/register')addLegacyCode(sqlite,email);else await addCode(sqlite,email,'signup','123456',null);
   const registered=await call(path,{email,username,password,code:'123456','cf-turnstile-response':'not-a-proof'});
-  assert.equal(registered.status,200,await registered.clone().text());results.push(await registered.json());
+  assert.equal(registered.status,200,await registered.clone().text());
+  const profile=await registered.json();assert.equal(profile.username,username);results.push(profile);
  }
  for(const profile of results){
   assert.match(profile.token,/^[a-f0-9]{96}$/);
@@ -178,14 +180,14 @@ test('Legacy dispatch keeps its original pool and in-flight codes, and delivery 
  const before=sqlite.prepare('SELECT * FROM verification_codes WHERE email=?').get(email);
  assert.equal((await call('/auth/code',{email})).status,502);assert.deepEqual(sqlite.prepare('SELECT * FROM verification_codes WHERE email=?').get(email),before);
  env.RESEND_API_KEY=undefined;
- assert.equal((await call('/auth/signup',{email,password,code:'123456'})).status,400);
+ assert.equal((await call('/auth/signup',{email,username:'legacy-test',password,code:'123456'})).status,400);
  assert.equal((await call('/auth/email-login',{email,code:'123456'})).status,400);
  assert.equal((await call('/auth/reset-verify',{email,code:'123456'})).status,400);
  const registered=await call('/auth/register',{email,username:'legacy-user',password,code:'123456'});assert.equal(registered.status,200,await registered.clone().text());
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM verification_codes WHERE email=?').get(email).n,0);
  const modern='modern@fixture.invalid';await addCode(sqlite,modern,'signup','654321',null);
  assert.equal((await call('/auth/register',{email:modern,username:'modern-user',password,code:'654321'})).status,400);
- assert.equal((await call('/auth/signup',{email:modern,password,code:'654321'})).status,200);
+ assert.equal((await call('/auth/signup',{email:modern,username:'modern-user',password,code:'654321'})).status,200);
  sqlite.prepare('INSERT INTO sessions VALUES(?,?,?)').run('change-session',1,now+600000);
  addLegacyCode(sqlite,'changed@fixture.invalid');
  assert.equal((await call('/auth/email',{newEmail:'changed@fixture.invalid',currentPassword:password,code:'123456'},'change-session')).status,200);
@@ -200,21 +202,64 @@ test('Legacy dispatch keeps its original pool and in-flight codes, and delivery 
  assert.deepEqual(sqlite.prepare('SELECT * FROM verification_codes WHERE email=?').get(pendingEmail),pendingBefore);
 });
 
-test('Legacy and current signup dispatch share a 60s delivery reservation and bounded per-mailbox send budget without merging code pools',async t=>{
+test('Login and deletion codes can keep sending throughout the hour at the resend interval',async t=>{
+ let now=1800000000000;t.mock.method(Date,'now',()=>now);
+ const{sqlite,env,call}=await workerFixture(t);addUser(sqlite);env.RESEND_API_KEY='fixture-mail-only';
+ sqlite.prepare('INSERT INTO sessions VALUES(?,?,?)').run('deletion-fixture-session',1,now+3600000);
+ let sends=0;
+ t.mock.method(globalThis,'fetch',async url=>{assert.equal(url,'https://api.resend.com/emails');sends++;return Response.json({});});
+ const body={email:'one@fixture.invalid',purpose:'login'};
+ const send=()=>call('/auth/email-code',body);
+ assert.equal((await send()).status,200);
+ for(let attempt=0;attempt<7;attempt++){
+  const response=await send();
+  assert.equal(response.status,429);
+  assert.equal((await response.json()).code,'email_cooldown');
+ }
+ assert.equal(sends,1);
+ for(let delivery=2;delivery<=45;delivery++){
+  now+=60001;
+  const response=delivery%2===0?await send():await call('/account/deletion/code',{},'deletion-fixture-session');
+  assert.equal(response.status,200,await response.clone().text());
+ }
+ assert.ok(now<1800000000000+3600000);
+ assert.equal(sends,45);
+});
+
+test('Legacy and current signup dispatch share the resend interval and keep separate code pools',async t=>{
  let now=1800000000000;t.mock.method(Date,'now',()=>now);
  const{sqlite,env,call}=await workerFixture(t);env.RESEND_API_KEY='fixture-mail-only';let sends=0;
  t.mock.method(globalThis,'fetch',async url=>{assert.equal(url,'https://api.resend.com/emails');sends++;return Response.json({});});
  const email='bounded@fixture.invalid';
- for(let i=0;i<5;i++){
+ for(let i=0;i<8;i++){
   const path=i%2?'/auth/email-code':'/auth/code';
   assert.equal((await call(path,{email,purpose:'signup'},'',`192.0.2.${i+10}`)).status,200);
-  if(i===0)assert.equal((await call('/auth/email-code',{email,purpose:'signup'})).status,429);
+  if(i===0){
+   assert.equal((await call('/auth/email-code',{email,purpose:'signup'})).status,429);
+   assert.equal((await call('/auth/code',{email})).status,429);
+  }
   now+=60001;
  }
- assert.equal(sends,5);
- assert.equal((await call('/auth/code',{email},'','192.0.2.99')).status,429);
+ assert.equal(sends,8);
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM verification_codes WHERE email=?').get(email).n,1);
  assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM auth_email_codes WHERE email=? AND purpose='signup'").get(email).n,1);
+});
+
+test('Outbound mail pacing resets each second and a paced request can retry',async t=>{
+ let now=1800000000000;t.mock.method(Date,'now',()=>now);
+ const{env,call}=await workerFixture(t);env.RESEND_API_KEY='fixture-mail-only';
+ let sends=0;
+ t.mock.method(globalThis,'fetch',async url=>{assert.equal(url,'https://api.resend.com/emails');sends++;return Response.json({});});
+ for(let index=0;index<4;index++){
+  assert.equal((await call('/auth/email-code',{email:`signup-${index}@fixture.invalid`,purpose:'signup'})).status,200);
+ }
+ const body={email:'paced@fixture.invalid',purpose:'signup'};
+ const busy=await call('/auth/email-code',body);
+ assert.equal(busy.status,429);
+ assert.equal((await busy.json()).code,'email_dispatch_busy');
+ now+=1000;
+ assert.equal((await call('/auth/email-code',body)).status,200);
+ assert.equal(sends,5);
 });
 
 test('Reset dispatch still requires a login-action proof and reset never reuses it as free_trial proof',async t=>{
@@ -248,17 +293,19 @@ test('Reset dispatch still requires a login-action proof and reset never reuses 
 test('Signup validates input before consuming the intended pool; both pools atomically reject five guesses and replays',async t=>{
  const{sqlite,call}=await workerFixture(t);addUser(sqlite);const email='new@fixture.invalid';
  await addCode(sqlite,email,'signup','123456',null);addLegacyCode(sqlite,email);
- for(const input of [
-  {email:'not-an-email',username:'new-user',password},
-  {email,username:'new-user',password:'short'},
-  {email,username:'!',password},
-  {email,username:'one',password},
- ]){
-  assert.ok([400,409].includes((await call('/auth/register',{...input,code:'123456'})).status));
-  assert.equal(sqlite.prepare('SELECT attempts FROM auth_email_codes WHERE email=?').get(email).attempts,0);
-  assert.equal(sqlite.prepare('SELECT attempts FROM verification_codes WHERE email=?').get(email).attempts,0);
- }
  for(const path of ['/auth/signup','/auth/register']){
+  for(const input of [
+   {email:'not-an-email',username:'new-user',password},
+   {email,username:'new-user',password:'short'},
+   {email,password},
+   {email,username:'   ',password},
+   {email,username:'!',password},
+   {email,username:'one',password},
+  ]){
+   assert.ok([400,409].includes((await call(path,{...input,code:'123456'})).status));
+  }
+  const table=path==='/auth/signup'?'auth_email_codes':'verification_codes';
+  assert.equal(sqlite.prepare(`SELECT attempts FROM ${table} WHERE email=?`).get(email).attempts,0);
   assert.equal((await call(path,{email:'one@fixture.invalid',username:'another-user',password,code:'123456'})).status,409);
   const guesses=await Promise.all(Array.from({length:8},()=>call(path,{email,username:'new-user',password,code:'000000'})));
   assert.ok(guesses.every(response=>response.status===400));
@@ -268,10 +315,10 @@ test('Signup validates input before consuming the intended pool; both pools atom
  assert.equal(sqlite.prepare('SELECT attempts FROM verification_codes WHERE email=?').get(email).attempts,5);
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM users').get().n,1);
  await addCode(sqlite,email,'signup','123456',null);
- const concurrent=await Promise.all(Array.from({length:2},()=>call('/auth/signup',{email,password,code:'123456'})));
+ const concurrent=await Promise.all(Array.from({length:2},()=>call('/auth/signup',{email,username:'new-user',password,code:'123456'})));
  assert.equal(concurrent.filter(result=>result.status===200).length,1);
  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM sessions').get().n,1);
- assert.notEqual((await call('/auth/signup',{email,password,code:'123456'})).status,200);
+ assert.notEqual((await call('/auth/signup',{email,username:'new-user',password,code:'123456'})).status,200);
 });
 
 test('Password lock is atomic, shared by username and canonical email, lasts five minutes, and rejects oversized input before hashing',async t=>{
@@ -298,7 +345,7 @@ test('Independent IP and mailbox/account limits still apply without any Captcha 
  t.mock.method(globalThis,'fetch',async()=>{throw Error('No external calls are permitted');});
  for(let i=0;i<40;i++)assert.equal((await call('/auth/email-login',{email:`missing-${i}@fixture.invalid`,code:'000000'},'','192.0.2.20')).status,400);
  assert.equal((await call('/auth/login',{account:'one',password},'','192.0.2.20')).status,429);
- assert.equal((await call('/auth/code',{email:'ip-limited@fixture.invalid'},'','192.0.2.20')).status,429);
+ assert.equal((await call('/auth/code',{email:'ip-limited@fixture.invalid'},'','192.0.2.20')).status,503);
  for(let i=0;i<40;i++)assert.equal((await call('/auth/email-login',{email:'one@fixture.invalid',code:'000000'},'',`198.51.100.${i}`)).status,400);
  assert.equal((await call('/auth/email-login',{email:'ONE@FIXTURE.INVALID',code:'000000'},'','198.51.100.100')).status,429);
  assert.equal((await call('/auth/login',{account:'one',password},'','198.51.100.101')).status,429);

@@ -11,120 +11,69 @@ final class AppModelTests: XCTestCase {
     private var directories: [URL] = []
 
     @MainActor
-    func testDoubaoSearchNeverRequestsDeepSeekAndUsesNativeWebSearch() async throws {
+    func testLegacyPluginConversationContinuesWithoutPluginRequests() async throws {
+        let prompt = "帮我搜这次会议"
         TestURLProtocol.installAccountResponses { request in
-            XCTAssertEqual(request.url?.path, "/tochat/v1/chat/completions")
+            XCTAssertTrue(request.url?.path.hasSuffix("/chat/completions") == true)
             let body = try fixtureRequestBody(request)
-            XCTAssertNotNil(body["web_search_options"] as? [String: Any])
-            XCTAssertTrue((body["tools"] as? [[String: Any]] ?? []).allSatisfy { ($0["function"] as? [String: Any])?["name"] as? String == ImageGenerationTool.name })
-            return .stream([try fixtureDelta(text: "豆包搜索的回答", finish: "stop"), "[DONE]"])
+            let rows = try XCTUnwrap(body["messages"] as? [[String: Any]])
+            XCTAssertEqual(rows.last?["content"] as? String, prompt)
+            XCTAssertTrue(rows.contains { $0["content"] as? String == "旧会话回复" })
+            XCTAssertNil(body["tools"])
+            return .stream([try fixtureDelta(text: "新回复", finish: "stop"), "[DONE]"])
         }
         let fixture = try await makeModel(verifiedSession: true)
-        let doubao = ChatModel(id: "official-" + OfficialChatPolicy.doubaoID, name: "Doubao", model: OfficialChatPolicy.doubaoID, source: .official, baseURL: fixtureServiceURL.absoluteString, efforts: ["low", "high"], allowed: true)
-        fixture.model.officialModels.append(doubao)
-        await fixture.model.chooseModel(doubao); await fixture.model.setWebSearchEnabled(true)
-        fixture.model.draft = "搜索今天的新闻"; fixture.model.sendDraft()
-        try await fixtureWaitUntil { !fixture.model.isGenerating }
-        XCTAssertEqual(fixture.model.conversation?.messages.last?.text, "豆包搜索的回答")
-        XCTAssertFalse(TestURLProtocol.requests.contains { $0.url?.host == "api.deepseek.com" || $0.url?.path == "/tochat/deepseek/direct" })
+        let model = fixture.model
+        let custom = customModel()
+        try model.saveCustomModel(custom, apiKey: "retired-plugin-fixture-key")
+        var history = Conversation(owner: model.owner, title: "旧插件会话", modelID: custom.id)
+        history.officialPluginIDs = ["gmail"]
+        var previousReply = ChatMessage(role: .assistant, text: "旧会话回复")
+        previousReply.pluginActivities = [
+            LegacyPluginActivity(id: UUID(), plugin: "gmail", tool: "gmail_search", status: .complete, detail: "历史操作")
+        ]
+        history.messages = [ChatMessage(role: .user, text: "旧会话提问"), previousReply]
+        try await fixture.store.save(history)
+        await model.openConversation(history.id)
+        model.draft = prompt
+        model.sendDraft()
+        try await fixtureWaitUntil { !model.isGenerating }
+
+        XCTAssertEqual(model.conversation?.id, history.id)
+        XCTAssertEqual(model.conversation?.messages.last?.text, "新回复")
+        let saved = try await fixture.store.load(id: history.id, owner: model.owner)
+        XCTAssertEqual(saved?.officialPluginIDs, history.officialPluginIDs)
+        XCTAssertEqual(saved?.messages.first { $0.id == previousReply.id }?.pluginActivities, previousReply.pluginActivities)
+        XCTAssertFalse(TestURLProtocol.requests.contains {
+            $0.url?.path.hasPrefix("/mobile/plugins") == true || $0.url?.path == "/v1/tools/search"
+        })
     }
 
     @MainActor
-    func testSeedreamResearchUsesArkEvenWhenDeepSeekWasSelectedForChat() async throws {
-        let quota: [String: Any] = ["available": 30, "limit": 30, "day": "2026-11-15", "resets_at": Date().addingTimeInterval(3600).timeIntervalSince1970 * 1000]
-        TestURLProtocol.installAccountResponses { request in
-            if request.url?.path == "/tochat/images/quota" { return try .json(quota) }
-            let body = try fixtureRequestBody(request)
-            if request.url?.path == "/tochat/v1/chat/completions" {
-                XCTAssertEqual(body["model"] as? String, OfficialChatPolicy.doubaoID)
-                if (body["messages"] as? [[String: Any]])?.last?["role"] as? String == "tool" {
-                    let ids = Set(TestURLProtocol.requests.filter { $0.url?.path == "/tochat/v1/chat/completions" }.compactMap { $0.value(forHTTPHeaderField: "x-tochat-message-id") })
-                    XCTAssertEqual(ids.count, 1, "A result must continue the model's original tool turn")
-                }
-                XCTAssertNotNil(body["web_search_options"])
-                return try fixtureImageToolReply(request, text: "根据查到的资料，我会画出这座城市的夜景。", prompt: "根据查到的资料描绘城市夜景")
-            }
-            XCTAssertEqual(request.url?.path, "/tochat/images/generations")
-            XCTAssertTrue((body["prompt"] as? String ?? "").contains("查到的资料"))
-            return try .json(["request_id": body["request_id"]!, "status": "failed", "model": body["model"]!, "code": "fixture_failed_after_research", "quota": quota])
-        }
-        let fixture = try await makeModel(verifiedSession: true)
-        let doubao = ChatModel(id: "official-" + OfficialChatPolicy.doubaoID, name: "Doubao", model: OfficialChatPolicy.doubaoID, source: .official, baseURL: fixtureServiceURL.absoluteString, efforts: [], allowed: true)
-        fixture.model.officialModels.append(doubao)
-        XCTAssertEqual(fixture.model.selectedChatModel?.model, "deepseek-flash")
-        await fixture.model.openCreation(.images)
-        await fixture.model.setWebSearchEnabled(true)
-        fixture.model.draft = "查找城市资料并画一幅夜景"; fixture.model.sendDraft()
-        try await fixtureWaitUntil { !fixture.model.isGenerating && !fixture.model.isCheckingImageQuota }
-        XCTAssertTrue(TestURLProtocol.requests.contains { $0.url?.path == "/tochat/images/generations" })
-        XCTAssertFalse(TestURLProtocol.requests.contains { $0.url?.host == "api.deepseek.com" || $0.url?.path == "/tochat/deepseek/direct" })
-    }
-
-    @MainActor
-    func testWritingWorkspaceUsesNormalChatAndPersistsItsFocus() async throws {
+    func testLegacyWritingConversationContinuesAsRegularChat() async throws {
         TestURLProtocol.installAccountResponses { request in
             let body = try fixtureRequestBody(request), rows = try XCTUnwrap(body["messages"] as? [[String: Any]])
-            XCTAssertEqual(rows.first?["content"] as? String, CoveyPrompt.render(writingFocus: true, imageToolsAvailable: true))
-            XCTAssertEqual(rows.last?["content"] as? String, "写一篇春天的作文")
-            return .stream([try fixtureDelta(text: "春天的作文", finish: "stop"), "[DONE]"])
+            XCTAssertEqual(rows.first?["content"] as? String, CoveyPrompt.render())
+            XCTAssertEqual(rows.dropFirst().first?["content"] as? String, "原有对话")
+            XCTAssertEqual(rows.last?["content"] as? String, "继续聊天")
+            return .stream([try fixtureDelta(text: "新回复", finish: "stop"), "[DONE]"])
         }
         let fixture = try await makeModel(verifiedSession: true), custom = customModel()
-        try fixture.model.saveCustomModel(custom, apiKey: "writing-fixture-key"); await fixture.model.chooseModel(custom.option)
-        await fixture.model.openCreation(.writing)
-        fixture.model.draft = "写一篇春天的作文"; fixture.model.sendDraft()
+        try fixture.model.saveCustomModel(custom, apiKey: "writing-fixture-key")
+        var history = Conversation(owner: fixture.model.owner, title: "旧写作会话", modelID: custom.id)
+        history.workspace = .writing
+        history.inputMode = .writing
+        history.messages = [ChatMessage(role: .user, text: "原有对话"), ChatMessage(role: .assistant, text: "原有回复")]
+        try await fixture.store.save(history)
+        await fixture.model.openConversation(history.id)
+        fixture.model.draft = "继续聊天"
+        fixture.model.sendDraft()
         try await fixtureWaitUntil { !fixture.model.isGenerating }
         let current = try XCTUnwrap(fixture.model.conversation)
-        XCTAssertEqual(current.workspace, .writing)
+        XCTAssertEqual(current.id, history.id)
+        XCTAssertEqual(current.messages.last?.text, "新回复")
         let persisted = try await fixture.store.load(id: current.id, owner: current.owner)
-        XCTAssertEqual(persisted?.workspace, .writing)
-    }
-
-    @MainActor
-    func testImageGenerationStoresIndependentHistoryAndNeverSendsAccountTokenToCDN() async throws {
-        let context = try XCTUnwrap(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.setFillColor(CGColor(gray: 1, alpha: 1)); context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
-        let png = NSMutableData(), destination = try XCTUnwrap(CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil))
-        CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil); XCTAssertTrue(CGImageDestinationFinalize(destination))
-        let quota: [String: Any] = ["available": 30, "limit": 30, "day": "2026-11-15", "resets_at": Date().addingTimeInterval(3600).timeIntervalSince1970 * 1000]
-        TestURLProtocol.installAccountResponses { request in
-            if request.url?.path == "/tochat/images/quota" { return try .json(quota) }
-            if request.url?.path.hasSuffix("/chat/completions") == true {
-                return try fixtureImageToolReply(request, text: "我会为你画一幅森林图片。", prompt: try fixtureLastUserText(request).components(separatedBy: "\n").first ?? "一张森林图片")
-            }
-            if request.url?.host == "cdn.fixture.invalid" {
-                XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
-                return HTTPFixture(headers: ["Content-Type": "image/png"], chunks: [png as Data])
-            }
-            XCTAssertEqual(request.url?.path, "/tochat/images/generations")
-            let body = try fixtureRequestBody(request)
-            XCTAssertEqual(body["model"] as? String, ImageGenerationModel.all[0].id)
-            XCTAssertTrue(["一张森林图片", "画一只可爱的橘猫"].contains(body["prompt"] as? String ?? ""))
-            return try .json(["request_id": body["request_id"]!, "status": "complete", "model": body["model"]!, "url": "https://cdn.fixture.invalid/result.png", "quota": quota.merging(["available": 29.5]) { _, new in new }])
-        }
-        let fixture = try await makeModel(verifiedSession: true)
-        await fixture.model.openCreation(.images)
-        XCTAssertTrue(fixture.model.isImageWorkspace); XCTAssertNil(fixture.model.reasoningEffort)
-        fixture.model.draft = "一张森林图片"; XCTAssertTrue(fixture.model.canSend); fixture.model.sendDraft()
-        try await fixtureWaitUntil { !fixture.model.isGenerating && !fixture.model.isCheckingImageQuota }
-        let current = try XCTUnwrap(fixture.model.conversation), image = try XCTUnwrap(current.messages.last?.imageID)
-        XCTAssertEqual(current.inputMode, .images); XCTAssertEqual(current.messages.last?.status, .complete)
-        XCTAssertEqual(fixture.model.imageQuota?.available, 29.5)
-        let bytes = try await fixture.model.generatedImageData(image); XCTAssertFalse(bytes.isEmpty)
-        let restored = reopen(fixture); await restored.bootstrap(); await restored.openConversation(current.id)
-        XCTAssertTrue(restored.isImageWorkspace); XCTAssertEqual(restored.conversation?.messages.last?.imageID, image)
-        let restoredBytes = try await restored.generatedImageData(image); XCTAssertEqual(bytes, restoredBytes)
-        await fixture.model.setInputMode(.chat)
-        XCTAssertTrue(fixture.model.isImageWorkspace)
-        XCTAssertEqual(fixture.model.conversation?.messages, current.messages)
-        XCTAssertEqual(fixture.model.conversation?.modelID, current.modelID)
-        fixture.model.draft = "画一只可爱的橘猫"; fixture.model.sendDraft()
-        try await fixtureWaitUntil { !fixture.model.isGenerating && !fixture.model.isCheckingImageQuota }
-        XCTAssertTrue(fixture.model.isImageWorkspace)
-        XCTAssertEqual(fixture.model.conversation?.id, current.id)
-        XCTAssertEqual(fixture.model.conversation?.messages.last?.imageGeneration, true)
-        XCTAssertNotNil(fixture.model.conversation?.messages.last?.imageID)
-        XCTAssertTrue(TestURLProtocol.requests.contains { $0.url?.path.hasSuffix("/chat/completions") == true })
-        XCTAssertFalse(TestURLProtocol.requests.contains { $0.url?.host == "cdn.fixture.invalid" && $0.value(forHTTPHeaderField: "Authorization") != nil })
+        XCTAssertEqual(persisted?.messages.first?.text, "原有对话")
     }
 
     @MainActor
@@ -151,7 +100,8 @@ final class AppModelTests: XCTestCase {
         TestURLProtocol.installAccountResponses { request in
             XCTAssertTrue(request.url?.path.hasSuffix("/chat/completions") == true)
             let body = try fixtureRequestBody(request)
-            XCTAssertEqual(body["tool_choice"] as? String, "auto")
+            let tools = body["tools"] as? [[String: Any]]
+            XCTAssertEqual(tools?.compactMap { $0["type"] as? String }, ["deepseek_web_search", "deepseek_read_url"])
             return .stream([try fixtureDelta(text: "请先确认你想要的风格。", finish: "stop"), "[DONE]"])
         }
         let fixture = try await makeModel(verifiedSession: true)
@@ -163,138 +113,7 @@ final class AppModelTests: XCTestCase {
     }
 
     @MainActor
-    func testNormalChatCanCreateImagesContinueTextAndEditAnEarlierImage() async throws {
-        let context = try XCTUnwrap(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.setFillColor(CGColor(gray: 1, alpha: 1)); context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
-        let png = NSMutableData(), destination = try XCTUnwrap(CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil))
-        CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil); XCTAssertTrue(CGImageDestinationFinalize(destination))
-        let quota: [String: Any] = ["available": 30, "limit": 30, "day": "2026-11-15", "resets_at": Date().addingTimeInterval(3600).timeIntervalSince1970 * 1000]
-        TestURLProtocol.installAccountResponses { request in
-            if request.url?.path == "/tochat/images/quota" { return try .json(quota) }
-            if request.url?.path.hasSuffix("/chat/completions") == true {
-                let body = try fixtureRequestBody(request), messages = body["messages"] as? [[String: Any]] ?? []
-                let question = try fixtureLastUserText(request)
-                if question.hasPrefix("按这个方案") || question.hasPrefix("把刚才") {
-                    return try fixtureImageToolReply(request, text: "已收到你的请求。", prompt: question.hasPrefix("把刚才") ? "春日咖啡店海报，黑白画面" : "春日咖啡店海报", reference: question.hasPrefix("把刚才"))
-                }
-                return .stream([try fixtureDelta(text: "已收到你的请求。", finish: "stop"), "[DONE]"])
-            }
-            if request.url?.host == "cdn.fixture.invalid" { return HTTPFixture(headers: ["Content-Type": "image/png"], chunks: [png as Data]) }
-            XCTAssertEqual(request.url?.path, "/tochat/images/generations")
-            let body = try fixtureRequestBody(request)
-            XCTAssertEqual(body["model"] as? String, ImageGenerationModel.all[0].id)
-            if (body["prompt"] as? String)?.contains("黑白") == true {
-                XCTAssertEqual((body["images"] as? [String])?.count, 1)
-                XCTAssertTrue((body["images"] as? [String])?.first?.hasPrefix("data:image/") == true)
-                XCTAssertTrue((body["prompt"] as? String)?.contains("春日咖啡店海报") == true)
-            }
-            return try .json(["request_id": body["request_id"]!, "status": "complete", "model": body["model"]!, "url": "https://cdn.fixture.invalid/result.png", "quota": quota])
-        }
-        let fixture = try await makeModel(verifiedSession: true)
-        let chatModelID = fixture.model.selectedChatModel?.id
-        fixture.model.draft = "我们聊聊咖啡"; fixture.model.sendDraft()
-        try await fixtureWaitUntil { !fixture.model.isGenerating }
-        let conversationID = try XCTUnwrap(fixture.model.conversation?.id)
-        XCTAssertFalse(fixture.model.isImageWorkspace)
-        for text in ["按这个方案执行", "谢谢，继续聊咖啡豆", "把刚才那张海报改成黑白", "帮我写一段生成图片的提示词"] {
-            fixture.model.draft = text; fixture.model.sendDraft()
-            try await fixtureWaitUntil { !fixture.model.isGenerating && !fixture.model.isCheckingImageQuota }
-            XCTAssertEqual(fixture.model.conversation?.id, conversationID)
-            XCTAssertEqual(fixture.model.conversation?.inputMode, .chat)
-            XCTAssertEqual(fixture.model.selectedChatModel?.id, chatModelID)
-            XCTAssertFalse(fixture.model.isImageWorkspace)
-            XCTAssertEqual(fixture.model.conversation?.messages.last?.status, .complete)
-        }
-        XCTAssertEqual(fixture.model.conversation?.messages.filter { $0.imageID != nil }.count, 2)
-        XCTAssertEqual(TestURLProtocol.requests.filter { $0.url?.path == "/tochat/images/generations" }.count, 2)
-        XCTAssertFalse(fixture.model.conversation?.messages.last?.imageGeneration == true)
-        await fixture.model.newConversation(); await fixture.model.openConversation(conversationID)
-        XCTAssertEqual(fixture.model.conversation?.inputMode, .chat)
-        XCTAssertEqual(fixture.model.conversation?.messages.filter { $0.imageID != nil }.count, 2)
-    }
-
-    @MainActor
-    func testImageWaitStartsOnlyAfterNarrationFinishesAndClearsAfterFailure() async throws {
-        let quota: [String: Any] = ["available": 30, "limit": 30, "day": "2026-11-15", "resets_at": Date().addingTimeInterval(3600).timeIntervalSince1970 * 1000]
-        TestURLProtocol.installAccountResponses { request in
-            if request.url?.path == "/tochat/images/quota" { return try .json(quota) }
-            if request.url?.path.hasSuffix("/chat/completions") == true {
-                return try fixtureImageToolReply(request, text: "先说明构图。", prompt: "森林图片", delay: 150_000_000)
-            }
-            XCTAssertEqual(request.url?.path, "/tochat/images/generations")
-            let body = try fixtureRequestBody(request)
-            var response = try HTTPFixture.json(["request_id": body["request_id"]!, "model": body["model"]!, "status": "failed", "code": "fixture_failed", "quota": quota])
-            response.delayNanoseconds = 300_000_000
-            return response
-        }
-        let fixture = try await makeModel(verifiedSession: true)
-        await fixture.model.openCreation(.images)
-        fixture.model.draft = "画一片森林"; fixture.model.sendDraft()
-        try await fixtureWaitUntil { fixture.model.conversation?.messages.last?.text == "先说明构图。" }
-        let id = try XCTUnwrap(fixture.model.conversation?.messages.last?.id)
-        XCTAssertFalse(fixture.model.isRenderingImage(id))
-        XCTAssertFalse(TestURLProtocol.requests.contains { $0.url?.path == "/tochat/images/generations" })
-        try await fixtureWaitUntil { TestURLProtocol.requests.contains { $0.url?.path == "/tochat/images/generations" } }
-        XCTAssertEqual(fixture.model.conversation?.messages.last?.text, "先说明构图。")
-        XCTAssertTrue(fixture.model.isRenderingImage(id))
-        try await fixtureWaitUntil { !fixture.model.isGenerating }
-        XCTAssertFalse(fixture.model.isRenderingImage(id))
-        XCTAssertEqual(fixture.model.conversation?.messages.last?.status, .failed)
-    }
-
-    @MainActor
-    func testStoppingImageNarrationNeverStartsRendering() async throws {
-        let quota: [String: Any] = ["available": 30, "limit": 30, "day": "2026-11-15", "resets_at": Date().addingTimeInterval(3600).timeIntervalSince1970 * 1000]
-        TestURLProtocol.installAccountResponses { request in
-            if request.url?.path == "/tochat/images/quota" { return try .json(quota) }
-            XCTAssertTrue(request.url?.path.hasSuffix("/chat/completions") == true)
-            return .stream([try fixtureDelta(text: "先说明构图。"), try fixtureDelta(text: "不应继续", finish: "stop"), "[DONE]"], delayNanoseconds: 200_000_000)
-        }
-        let fixture = try await makeModel(verifiedSession: true)
-        await fixture.model.openCreation(.images)
-        fixture.model.draft = "画一片森林"; fixture.model.sendDraft()
-        try await fixtureWaitUntil { fixture.model.conversation?.messages.last?.text == "先说明构图。" }
-        let id = try XCTUnwrap(fixture.model.conversation?.messages.last?.id)
-        await fixture.model.stopGeneration()
-        XCTAssertFalse(fixture.model.isRenderingImage(id))
-        XCTAssertEqual(fixture.model.conversation?.messages.last?.status, .stopped)
-        XCTAssertFalse(TestURLProtocol.requests.contains { $0.url?.path == "/tochat/images/generations" })
-    }
-
-    @MainActor
-    func testImageQuotaNetworkFailureKeepsLoginWhileUnauthorizedRequiresLogin() async throws {
-        TestURLProtocol.installAccountResponses { _ in try .json(["detail": "temporary image service failure"], status: 503) }
-        let fixture = try await makeModel(verifiedSession: true)
-        await fixture.model.refreshImageQuota()
-        XCTAssertTrue(fixture.model.isAuthenticated)
-        TestURLProtocol.install { request in
-            XCTAssertEqual(request.url?.path, "/tochat/images/quota")
-            return try .json(["detail": "session expired"], status: 401)
-        }
-        await fixture.model.refreshImageQuota()
-        XCTAssertFalse(fixture.model.isAuthenticated)
-        XCTAssertTrue(fixture.model.requiresAuthentication)
-    }
-
-    @MainActor
-    func testInsufficientImageQuotaRetainsPromptAndDoesNotSubmit() async throws {
-        TestURLProtocol.installAccountResponses { request in
-            if request.url?.path.hasSuffix("/chat/completions") == true { return try fixtureImageToolReply(request, text: "我会为你生成图片。", prompt: "森林海报") }
-            XCTAssertEqual(request.url?.path, "/tochat/images/quota")
-            return try .json(["available": 4.5, "limit": 30, "day": "2026-11-15", "resets_at": Date().addingTimeInterval(3600).timeIntervalSince1970 * 1000])
-        }
-        let fixture = try await makeModel(verifiedSession: true)
-        await fixture.model.openCreation(.images); await fixture.model.chooseImageModel("doubao-seedream-5-0-pro-260628")
-        fixture.model.draft = "保留图片要求"; fixture.model.sendDraft()
-        try await fixtureWaitUntil { !fixture.model.isGenerating && !fixture.model.isCheckingImageQuota }
-        XCTAssertEqual(fixture.model.conversation?.messages.first?.text, "保留图片要求")
-        XCTAssertEqual(fixture.model.conversation?.messages.last?.status, .failed)
-        XCTAssertEqual(fixture.model.banner, "额度不足，请明日再来")
-        XCTAssertFalse(TestURLProtocol.requests.contains { $0.url?.path == "/tochat/images/generations" })
-    }
-
-    @MainActor
-    func testHistoryCachePreservesCurrentChangesAndModeLock() async throws {
+    func testHistoryCachePreservesCurrentChanges() async throws {
         TestURLProtocol.installAccountResponses { _ in .stream([try fixtureDelta(text: "回答", finish: "stop"), "[DONE]"]) }
         let fixture = try await makeModel(verifiedSession: true)
         let custom = customModel(); try fixture.model.saveCustomModel(custom, apiKey: "fixture")
@@ -302,8 +121,6 @@ final class AppModelTests: XCTestCase {
         fixture.model.draft = "第一段"; fixture.model.sendDraft()
         try await fixtureWaitUntil { !fixture.model.isGenerating }
         let first = try XCTUnwrap(fixture.model.conversation)
-        await fixture.model.setInputMode(.images)
-        XCTAssertFalse(fixture.model.isImageWorkspace)
         await fixture.model.newConversation(); fixture.model.draft = "第二段"; fixture.model.sendDraft()
         try await fixtureWaitUntil { !fixture.model.isGenerating }
         await fixture.model.openConversation(first.id)
@@ -313,6 +130,71 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(fixture.model.conversation?.title, "新的标题")
         await fixture.model.deleteConversation(first.id)
         XCTAssertFalse(fixture.model.summaries.contains { $0.id == first.id })
+    }
+
+    @MainActor
+    func testDeepSeekProKeepsStreamingWhenSwitchingChatsAndPreservesLegacyHistory() async throws {
+        TestURLProtocol.installAccountResponses()
+        let fixture = try await makeModel(verifiedSession: true)
+        let origin = ToraServiceEdition.defaultOrigin
+        fixture.preferences.serviceURL = origin
+        fixture.preferences.acceptedGlobalTransfer = true
+        try fixture.credentials.set(fixture.credentials.string(for: fixtureSessionKey()), for: fixtureSessionKey(serviceURL: origin))
+        let grantKey = "mobile-model-grant." + ChatPreferences.scope(origin + "|" + fixtureSessionToken)
+        let grant = try JSONSerialization.data(withJSONObject: ["grant": "fixture-model-grant", "expiresAt": Date().timeIntervalSince1970 * 1000 + 60000])
+        try fixture.credentials.set(String(decoding: grant, as: UTF8.self), for: grantKey)
+        let modelID = OfficialChatPolicy.deepSeekProID
+        let retiredID = "gpt-6.2-sol"
+        TestURLProtocol.install { request in
+            if request.url?.path.hasSuffix("/geo") == true || request.url?.query == "tora_startup=1" { return try .json(["country": "SG"]) }
+            if request.url?.path == "/mobile/official-models" {
+                return try fixtureOfficialCatalog(models: [modelID, retiredID].map {
+                    ["id": $0, "name": $0, "efforts": ["high", "max"], "enabled": true, "allowed": true, "modes": ["chat"]]
+                })
+            }
+            if let account = try fixtureAccountResponse(request) { return account }
+            XCTAssertEqual(request.url?.path, "/mobile/official-models/chat/completions")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "x-tora-ios-model-grant"), "fixture-model-grant")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Accept"), "text/event-stream")
+            XCTAssertEqual(try fixtureRequestBody(request)["stream"] as? Bool, true)
+            var result = HTTPFixture.stream([
+                try fixtureDelta(text: "第一段"), try fixtureDelta(text: "第二段"), try fixtureDelta(text: "第三段", finish: "stop"), "[DONE]"
+            ], delayNanoseconds: 350_000_000)
+            let second = result.chunks.remove(at: 1)
+            result.chunks[0].append(second)
+            return result
+        }
+        let model = reopen(fixture, regionalRouting: true)
+        await model.bootstrap()
+        XCTAssertFalse(model.models.contains { $0.model == retiredID })
+        let pro = try XCTUnwrap(model.models.first(where: { $0.model == modelID }))
+        await model.chooseModel(pro)
+        var other = Conversation(owner: model.owner, title: "另一条记录", modelID: "official-" + retiredID)
+        other.messages = [ChatMessage(role: .user, text: "旧问题"), ChatMessage(role: .assistant, text: "旧回答")]
+        try await fixture.store.save(other)
+
+        model.draft = "请逐段回答"
+        model.sendDraft()
+        let original = try XCTUnwrap(model.conversation)
+        try await fixtureWaitUntil { model.conversation?.messages.last?.text == "第一段第二段" }
+        XCTAssertEqual(model.conversation?.messages.last?.status, .streaming)
+        await model.openConversation(other.id)
+        XCTAssertEqual(model.conversation?.messages, other.messages)
+        XCTAssertEqual(model.selectedModel?.model, modelID)
+        XCTAssertTrue(model.isGenerating)
+        XCTAssertFalse(model.isGeneratingInOpenConversation)
+        XCTAssertTrue(model.summaries.contains { $0.id == original.id })
+        await model.openConversation(original.id)
+        XCTAssertEqual(model.conversation?.messages.last?.status, .streaming)
+        XCTAssertTrue(model.isGeneratingInOpenConversation)
+        await model.openConversation(other.id)
+        try await fixtureWaitUntil { !model.isGenerating }
+        XCTAssertEqual(model.conversation?.messages, other.messages)
+        XCTAssertEqual(model.selectedModel?.model, modelID)
+        XCTAssertNil(model.replyCompletion)
+        let saved = try await fixture.store.load(id: original.id, owner: original.owner)
+        XCTAssertEqual(saved?.messages.last?.text, "第一段第二段第三段")
+        XCTAssertEqual(saved?.messages.last?.status, .complete)
     }
 
     @MainActor
@@ -386,41 +268,6 @@ final class AppModelTests: XCTestCase {
     }
 
     @MainActor
-    func testDoubaoThinkingPersistsAndRegeneratedVersionsUseDistinctGatewayIDs() async throws {
-        var gatewayIDs: [String] = []
-        TestURLProtocol.install { request in
-            if request.url?.path == "/tochat/quota" {
-                return try fixtureOfficialCatalog(models: [["id": OfficialChatPolicy.doubaoID, "name": "Doubao Seed 2.1 Lite", "efforts": ["low", "medium", "high", "max"], "enabled": true, "allowed": true, "modes": ["chat"]]])
-            }
-            if request.url?.path == "/tochat/v1/chat/completions" {
-                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer " + fixtureSessionToken)
-                let body = try fixtureRequestBody(request)
-                XCTAssertEqual(body["model"] as? String, OfficialChatPolicy.doubaoID)
-                XCTAssertEqual((body["thinking"] as? [String: String])?["type"], "disabled")
-                XCTAssertNil(body["reasoning_effort"])
-                gatewayIDs.append(try XCTUnwrap(request.value(forHTTPHeaderField: "x-tochat-message-id")))
-                return .stream([try fixtureDelta(text: "豆包答案", finish: "stop"), "[DONE]"])
-            }
-            return try XCTUnwrap(fixtureAccountResponse(request))
-        }
-        let f = try await makeModel(verifiedSession: true)
-        XCTAssertEqual(f.model.selectedModel?.model, OfficialChatPolicy.doubaoID)
-        await f.model.setThinkingEnabled(false)
-        f.model.draft = "豆包问题"; f.model.sendDraft()
-        try await fixtureWaitUntil { !f.model.isGenerating }
-        let answer = try XCTUnwrap(f.model.conversation?.messages.last)
-        XCTAssertEqual(answer.status, .complete)
-        f.model.regenerateReply(answer.id)
-        try await fixtureWaitUntil { !f.model.isGenerating }
-        XCTAssertEqual(gatewayIDs.count, 2)
-        XCTAssertEqual(Set(gatewayIDs).count, 2, "The gateway must treat every answer version as a new turn")
-        XCTAssertEqual(f.model.conversation?.messages.last?.replyVersionCount, 2)
-        let saved = try await f.store.load(id: try XCTUnwrap(f.model.conversation?.id), owner: f.model.owner)
-        XCTAssertEqual(saved?.thinkingEnabled, false)
-        XCTAssertFalse(TestURLProtocol.requests.contains { $0.url?.host == "ark.cn-beijing.volces.com" || $0.url?.path == "/tochat/deepseek/direct" })
-    }
-
-    @MainActor
     func testRetryReplacesOnlyFailedAssistantAndNeverAutoResends() async throws {
         TestURLProtocol.installAccountResponses { _ in .stream([try fixtureDelta(text: "未完成")]) }
         let fixture = try await makeModel(verifiedSession: true)
@@ -439,7 +286,7 @@ final class AppModelTests: XCTestCase {
         TestURLProtocol.install { request in
             XCTAssertEqual(request.url?.path, "/v1/chat/completions")
             let messages = try XCTUnwrap(fixtureRequestBody(request)["messages"] as? [[String: String]])
-            XCTAssertEqual(messages.first, ["role": "system", "content": CoveyPrompt.render(imageToolsAvailable: true)])
+            XCTAssertEqual(messages.first, ["role": "system", "content": CoveyPrompt.render()])
             XCTAssertEqual(messages.dropFirst().map { $0 }, [["role": "user", "content": "重试问题"]])
             return .stream([try fixtureDelta(text: "重新生成成功", finish: "stop"), "[DONE]"])
         }
@@ -451,7 +298,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(fixture.model.conversation?.messages.last?.text, "重新生成成功")
         XCTAssertEqual(fixture.model.conversation?.messages.last?.status, .complete)
         XCTAssertNil(fixture.model.conversation?.messages.last?.error)
-        XCTAssertEqual(TestURLProtocol.requests.count, 1)
+        XCTAssertEqual(TestURLProtocol.requests.filter { $0.url?.path != "/mobile/moderation" }.count, 1)
     }
 
     @MainActor
@@ -597,7 +444,7 @@ final class AppModelTests: XCTestCase {
             XCTAssertFalse(values.contains(secret))
             XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains(secret))
         }
-        XCTAssertEqual(TestURLProtocol.requests.count, 1)
+        XCTAssertEqual(TestURLProtocol.requests.filter { $0.url?.path != "/mobile/moderation" }.count, 1)
     }
 
     @MainActor
@@ -622,9 +469,9 @@ final class AppModelTests: XCTestCase {
     func testFeedbackRefreshesRepeatedMessagesAndOldDismissalCannotHideANewerNotice() async throws {
         TestURLProtocol.installAccountResponses()
         let fixture = try await makeModel(verifiedSession: true)
-        fixture.model.banner = "网络连接失败"
+        fixture.model.banner = "操作已完成"
         let first = try XCTUnwrap(fixture.model.feedbackNotice)
-        fixture.model.banner = "网络连接失败"
+        fixture.model.banner = "操作已完成"
         let second = try XCTUnwrap(fixture.model.feedbackNotice)
         XCTAssertNotEqual(first.id, second.id)
         fixture.model.dismissFeedback(first.id)
@@ -637,19 +484,22 @@ final class AppModelTests: XCTestCase {
     }
 
     @MainActor
-    func testDismissingStorageToastDoesNotClearFailureOrEnableSending() async throws {
+    func testDismissingStorageAlertDoesNotClearFailureOrEnableSending() async throws {
         TestURLProtocol.installAccountResponses()
         let fixture = try await makeModel(verifiedSession: true)
         fixture.model.draft = "不能丢失的草稿"
         fixture.model.storageError = "保存失败"
-        let notice = try XCTUnwrap(fixture.model.feedbackNotice)
-        fixture.model.dismissFeedback(notice.id)
-        XCTAssertNil(fixture.model.feedbackNotice)
+        let notice = try XCTUnwrap(fixture.model.errorNotice)
+        XCTAssertNotNil(notice.retry)
+        fixture.model.dismissError(notice.id)
+        XCTAssertNil(fixture.model.errorNotice)
         XCTAssertEqual(fixture.model.storageError, "保存失败")
         XCTAssertFalse(fixture.model.canSend)
         fixture.model.storageError = "保存失败"
-        XCTAssertNotEqual(fixture.model.feedbackNotice?.id, notice.id)
-        await fixture.model.retryStorage()
+        let retryNotice = try XCTUnwrap(fixture.model.errorNotice)
+        XCTAssertNotEqual(retryNotice.id, notice.id)
+        fixture.model.dismissError(retryNotice.id, retry: true)
+        try await fixtureWaitUntil { fixture.model.storageError == nil }
         XCTAssertNil(fixture.model.storageError)
         XCTAssertNil(fixture.model.feedbackNotice)
         XCTAssertTrue(fixture.model.canSend)
@@ -1074,9 +924,9 @@ final class AppModelTests: XCTestCase {
             XCTAssertEqual(request.url?.host, "custom.fixture.invalid")
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer custom-search-key")
             let rows = try XCTUnwrap(body["messages"] as? [[String: Any]])
-            XCTAssertEqual(rows.first?["content"] as? String, CoveyPrompt.render(providedSearchResults: true, imageToolsAvailable: true))
+            XCTAssertEqual(rows.first?["content"] as? String, CoveyPrompt.render(providedSearchResults: true))
             XCTAssertTrue((rows.last?["content"] as? String)?.contains("https://example.com/fact") == true)
-            XCTAssertTrue((body["tools"] as? [[String: Any]] ?? []).allSatisfy { ($0["function"] as? [String: Any])?["name"] as? String == ImageGenerationTool.name })
+            XCTAssertNil(body["tools"])
             return .stream([try fixtureDelta(text: "结合资料的回答", finish: "stop"), "[DONE]"])
         }
         let fixture = try await makeModel(verifiedSession: true)
@@ -1090,6 +940,441 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(fixture.model.conversation?.messages.first?.text, "查证一个事实")
         XCTAssertEqual(fixture.model.conversation?.messages.last?.citations?.first?.url, "https://example.com/fact")
         XCTAssertEqual(fixture.model.conversation?.messages.last?.status, .complete)
+    }
+
+    @MainActor
+    func testMainlandConsentGatesAccountRequestsAndKeepsTheLocalAccountScope() async throws {
+        TestURLProtocol.installAccountResponses()
+        let fixture = try await makeModel(verifiedSession: true)
+        let saved = try fixture.credentials.string(for: fixtureSessionKey())
+        fixture.preferences.serviceURL = ToraServiceEdition.defaultOrigin
+        try fixture.credentials.set(saved, for: fixtureSessionKey(serviceURL: ToraServiceEdition.defaultOrigin))
+        TestURLProtocol.install { request in
+            if request.url?.path.hasSuffix("/geo") == true {
+                XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+                return try .json(["country": "CN", "regionalRouting": false])
+            }
+            if request.url?.query == "tora_startup=1" { throw URLError(.timedOut) }
+            if request.url?.path == "/app-api/health" { throw URLError(.cannotConnectToHost) }
+            XCTAssertEqual(request.url?.host, "api.cogniticteam.com.cn")
+            if request.url?.path == "/health" {
+                XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+                return try .json(["status": "ok", "service": "tora-auth"])
+            }
+            if request.url?.path == "/mobile/official-models" {
+                let rows = ["deepseek-v4-pro", "gpt-6.2-sol"].map { id in
+                    ["id": id, "name": id, "efforts": ["high"], "enabled": true, "allowed": true, "modes": ["chat"]] as [String: Any]
+                }
+                return try .json(["models": rows])
+            }
+            return try XCTUnwrap(fixtureAccountResponse(request))
+        }
+        let model = reopen(fixture, regionalRouting: true)
+        await model.bootstrap()
+        XCTAssertEqual(model.regionConsentPage, .cloudflareNotice)
+        XCTAssertThrowsError(try model.authenticationService())
+
+        await model.continueRegionConsent(.cloudflareNotice)
+        XCTAssertEqual(model.regionConsentPage, .mainlandTransfer)
+        XCTAssertFalse(model.canUseAccount)
+        await model.continueRegionConsent(.mainlandTransfer)
+        XCTAssertEqual(model.regionConsentPage, .globalTransfer)
+        XCTAssertFalse(model.requiresAuthentication)
+        XCTAssertThrowsError(try model.authenticationService())
+        let requested = Set(TestURLProtocol.requests.compactMap { $0.url?.path })
+        XCTAssertTrue(requested.isSubset(of: ["/geo", "/cn/geo", "/app-api/auth/check", "/auth/check", "/app-api/health", "/health"]))
+        XCTAssertTrue(requested.contains("/health"))
+
+        await model.continueRegionConsent(.globalTransfer)
+        XCTAssertTrue(model.canUseAccount)
+        XCTAssertNil(model.regionConsentPage)
+        XCTAssertEqual(model.activeServiceURL, ToraServiceEdition.china.origin)
+        XCTAssertEqual(model.serviceEdition, .china)
+        XCTAssertTrue(model.isSpecialEdition)
+        XCTAssertTrue(OfficialChatPolicy.allowedIDs(for: .global).contains(OfficialChatPolicy.deepSeekProID))
+        XCTAssertEqual(model.models.map(\.model), [OfficialChatPolicy.modelID])
+        XCTAssertEqual(model.composerThinkingSteps.map(\.effort), [nil, "low", "high", "max"])
+        await model.chooseComposerThinking(try XCTUnwrap(model.composerThinkingSteps.first))
+        XCTAssertFalse(model.thinkingEnabled)
+        XCTAssertNil(model.reasoningEffort)
+        XCTAssertFalse(model.models.contains { $0.model == "gpt-6.2-sol" })
+        XCTAssertTrue(model.owner.hasPrefix(ToraServiceEdition.defaultOrigin + "|"))
+        XCTAssertFalse(fixture.preferences.hidesCloudflareNotice)
+
+        await model.refreshAccount()
+        XCTAssertNil(model.regionConsentPage)
+        let reopened = reopen(fixture, regionalRouting: true)
+        await reopened.bootstrap()
+        XCTAssertEqual(reopened.regionConsentPage, .cloudflareNotice)
+        await reopened.continueRegionConsent(.cloudflareNotice, hideCloudflareNotice: true)
+        XCTAssertNil(reopened.regionConsentPage, "Previously accepted agreements do not reappear")
+        XCTAssertTrue(reopened.canUseAccount)
+
+        let silent = reopen(fixture, regionalRouting: true)
+        await silent.bootstrap()
+        XCTAssertNil(silent.regionConsentPage)
+        XCTAssertTrue(silent.canUseAccount)
+    }
+
+    @MainActor
+    func testRejectingGlobalTransferKeepsTheAppLockedUntilRelaunch() async throws {
+        let fixture = try await makeModel()
+        TestURLProtocol.install { _ in try .json(["country": "US"]) }
+        let model = reopen(fixture, regionalRouting: true)
+        await model.bootstrap()
+        XCTAssertEqual(model.regionConsentPage, .globalTransfer)
+        let startupRequests = TestURLProtocol.requests.count
+        XCTAssertGreaterThan(startupRequests, 0)
+        model.declineRegionConsent()
+        XCTAssertEqual(model.regionConsentPage, .declined)
+        await model.bootstrap()
+        await model.continueRegionConsent(.globalTransfer)
+        XCTAssertEqual(model.regionConsentPage, .declined)
+        XCTAssertFalse(fixture.preferences.acceptedGlobalTransfer)
+        XCTAssertEqual(TestURLProtocol.requests.count, startupRequests)
+        XCTAssertTrue(TestURLProtocol.requests.allSatisfy { $0.url?.path.hasSuffix("/geo") == true || $0.url?.query == "tora_startup=1" })
+        let reopened = reopen(fixture, regionalRouting: true)
+        await reopened.bootstrap()
+        XCTAssertEqual(reopened.regionConsentPage, .globalTransfer)
+    }
+
+    @MainActor
+    func testUnverifiedStartupKeepsSavedSessionLockedUntilRelaunch() async throws {
+        TestURLProtocol.installAccountResponses()
+        let fixture = try await makeModel(verifiedSession: true)
+        let model = reopen(fixture, regionalRouting: true)
+        TestURLProtocol.install { _ in try .json(["country": NSNull()], status: 503) }
+        await model.bootstrap()
+
+        XCTAssertTrue(model.networkRegionUnverified)
+        XCTAssertFalse(model.canUseAccount)
+        XCTAssertThrowsError(try model.authenticationService())
+        XCTAssertNotNil(try fixture.credentials.string(for: fixtureSessionKey()))
+        let hosts = TestURLProtocol.requests.map { $0.url?.host }
+        XCTAssertEqual(Set(hosts), ["api.cogniticteam.com", "cogniticteam.com.cn", "api.cogniticteam.com.cn", "api-global.cogniticteam.com", "geo.ohfun.online"])
+
+        TestURLProtocol.install { request in
+            if request.url?.query == "tora_startup=1" { return try .json(["country": "ZZ"]) }
+            if request.url?.path.hasSuffix("/geo") == true {
+                let country = request.url?.host == "geo.ohfun.online" ? "SG" : "ZZ"
+                return try .json(["country": country])
+            }
+            return try XCTUnwrap(fixtureAccountResponse(request))
+        }
+        await model.bootstrap()
+        await model.refreshAccount()
+        XCTAssertTrue(model.networkRegionUnverified)
+        XCTAssertTrue(TestURLProtocol.requests.isEmpty)
+
+        let reopened = reopen(fixture, regionalRouting: true)
+        await reopened.bootstrap()
+        XCTAssertFalse(reopened.networkRegionUnverified)
+        XCTAssertTrue(reopened.canUseAccount)
+    }
+
+    func testRegionUsesTheFastestValidLocationAcrossAllOrigins() async throws {
+        TestURLProtocol.install { request in
+            let host = request.url?.host
+            if host == "api.cogniticteam.com" { return try .json(["country": "ZZ"]) }
+            let fastest = host == "api-global.cogniticteam.com" && request.url?.path == "/geo"
+            var response = try HTTPFixture.json(["country": fastest ? "SG" : "CN"])
+            response.delayNanoseconds = fastest ? 60_000_000 : 500_000_000
+            return response
+        }
+        let location = await ToraServiceEdition.location(client: TestURLProtocol.client())
+        XCTAssertEqual(location?.country, "SG")
+    }
+
+    @MainActor
+    func testChinaStartupReusesTheVerifiedPostRouteEvenIfGeoGetTimesOut() async throws {
+        let fixture = try await makeModel()
+        fixture.preferences.serviceURL = ToraServiceEdition.defaultOrigin
+        fixture.preferences.hidesCloudflareNotice = true
+        fixture.preferences.acceptedMainlandTransfer = true
+        fixture.preferences.acceptedGlobalTransfer = true
+        TestURLProtocol.install { request in
+            if request.url?.path.hasSuffix("/geo") == true {
+                var overseas = try HTTPFixture.json(["country": "ZZ"])
+                overseas.delayNanoseconds = 2_000_000_000
+                return overseas
+            }
+            if request.url?.query == "tora_startup=1" {
+                XCTAssertEqual(request.httpMethod, "POST")
+                XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+                if request.url?.host == "api.cogniticteam.com.cn" { return try .json(["country": "CN"]) }
+                throw URLError(.timedOut)
+            }
+            throw URLError(.unsupportedURL)
+        }
+        let model = reopen(fixture, regionalRouting: true)
+        let start = ContinuousClock.now
+        await model.bootstrap()
+        XCTAssertLessThan(start.duration(to: .now), .seconds(1), "The Cloudflare route must not wait for the overseas lookup")
+        XCTAssertEqual(model.serviceEdition, .china)
+        XCTAssertEqual(try model.authenticationService().baseURL.absoluteString, ToraServiceEdition.china.origin)
+        XCTAssertFalse(TestURLProtocol.requests.contains { $0.url?.path.hasSuffix("/health") == true })
+    }
+
+    @MainActor
+    func testChinaStartupRestoresSavedSessionOnTheAlternateRoute() async throws {
+        TestURLProtocol.installAccountResponses()
+        let fixture = try await makeModel(verifiedSession: true)
+        let origin = ToraServiceEdition.defaultOrigin
+        fixture.preferences.serviceURL = origin
+        try fixture.credentials.set(fixture.credentials.string(for: fixtureSessionKey()), for: fixtureSessionKey(serviceURL: origin))
+        fixture.preferences.hidesCloudflareNotice = true
+        fixture.preferences.acceptedMainlandTransfer = true
+        fixture.preferences.acceptedGlobalTransfer = true
+        TestURLProtocol.install { request in
+            if request.url?.query == "tora_startup=1" {
+                return try .json(["country": request.url?.host == "cogniticteam.com.cn" ? "CN" : "ZZ"])
+            }
+            switch request.url?.path {
+            case "/geo", "/cn/geo": throw URLError(.timedOut)
+            case "/app-api/auth/me": throw URLError(.networkConnectionLost)
+            case "/health": return try .json(["status": "ok", "service": "tora-auth"])
+            case "/cn/health": throw URLError(.timedOut)
+            case "/mobile/official-models": return try .json(["models": []])
+            default: return try XCTUnwrap(fixtureAccountResponse(request))
+            }
+        }
+        let model = reopen(fixture, regionalRouting: true)
+        await model.bootstrap()
+        XCTAssertTrue(model.canUseAccount)
+        XCTAssertEqual(model.activeServiceURL, ToraServiceEdition.china.origin)
+        XCTAssertEqual(TestURLProtocol.requests.filter { $0.url?.path.hasSuffix("/auth/me") == true }.map { $0.url?.host },
+                       ["cogniticteam.com.cn", "api.cogniticteam.com.cn"])
+        XCTAssertFalse(TestURLProtocol.requests.contains { $0.url?.path.hasSuffix("/auth/login") == true })
+    }
+
+    @MainActor
+    func testChinaStartupUsesBackupWhenTheCloudflareLoginRouteIsUnavailable() async throws {
+        let fixture = try await makeModel()
+        fixture.preferences.serviceURL = ToraServiceEdition.defaultOrigin
+        fixture.preferences.hidesCloudflareNotice = true
+        fixture.preferences.acceptedMainlandTransfer = true
+        fixture.preferences.acceptedGlobalTransfer = true
+        TestURLProtocol.install { request in
+            switch request.url?.path {
+            case "/geo", "/cn/geo": return try .json(["country": "CN"])
+            case "/app-api/health", "/health": throw URLError(.cannotConnectToHost)
+            case "/cn/health":
+                XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+                return try .json(["status": "ok", "service": "tora-auth"])
+            case "/cn/auth/login": return try .json(["token": fixtureSessionToken])
+            case "/cn/auth/me": return try .json(["id": 42, "email": "test@fixture.invalid"])
+            case "/cn/tochat/quota", "/cn/mobile/official-models": return try .json(["models": []])
+            default: throw URLError(.unsupportedURL)
+            }
+        }
+        let model = reopen(fixture, regionalRouting: true)
+        await model.bootstrap()
+        XCTAssertEqual(model.activeServiceURL, ToraServiceEdition.chinaBackupBase)
+        XCTAssertEqual(model.serviceEdition, .china)
+        let service = try model.authenticationService()
+        let session = try await service.signIn(account: "test", password: "fixture")
+        try await model.acceptSession(session, from: service.baseURL)
+        XCTAssertTrue(model.canUseAccount)
+        XCTAssertTrue(model.owner.hasPrefix(ToraServiceEdition.defaultOrigin + "|"))
+    }
+
+    @MainActor
+    func testChinaLoginConnectionFailureSwitchesWithoutReplayingTheLogin() async throws {
+        let fixture = try await makeModel()
+        fixture.preferences.serviceURL = ToraServiceEdition.defaultOrigin
+        fixture.preferences.hidesCloudflareNotice = true
+        fixture.preferences.acceptedMainlandTransfer = true
+        fixture.preferences.acceptedGlobalTransfer = true
+        TestURLProtocol.install { request in
+            if request.url?.path.hasSuffix("/geo") == true { throw URLError(.timedOut) }
+            if request.url?.query == "tora_startup=1" {
+                return try .json(["country": request.url?.host == "cogniticteam.com.cn" ? "CN" : "ZZ"])
+            }
+            if request.url?.path == "/app-api/auth/login" { throw URLError(.timedOut) }
+            if request.url?.path == "/health" || request.url?.path == "/app-api/health" {
+                return try .json(["status": "ok", "service": "tora-auth"])
+            }
+            throw URLError(.unsupportedURL)
+        }
+        let model = reopen(fixture, regionalRouting: true)
+        await model.bootstrap()
+        let geoProbes = TestURLProtocol.requests.filter { $0.url?.path.hasSuffix("/geo") == true || $0.url?.query == "tora_startup=1" }.count
+        let failedCredential = await model.recoverChinaLoginRoute(after: ChatError.http(401, nil, "invalid credentials"))
+        XCTAssertFalse(failedCredential)
+        let service = try model.authenticationService()
+        do {
+            _ = try await service.signIn(account: "test", password: "fixture")
+            XCTFail("Expected network failure")
+        } catch {
+            let recovered = await model.recoverChinaLoginRoute(after: error)
+            XCTAssertTrue(recovered)
+        }
+        XCTAssertEqual(model.activeServiceURL, ToraServiceEdition.china.origin)
+        XCTAssertEqual(TestURLProtocol.requests.filter { $0.url?.path.hasSuffix("/auth/login") == true }.count, 1)
+        XCTAssertEqual(TestURLProtocol.requests.filter { $0.url?.path.hasSuffix("/geo") == true || $0.url?.query == "tora_startup=1" }.count, geoProbes)
+    }
+
+    @MainActor
+    func testRegionIsCheckedOnceAtStartupAndStaysFixedThroughAccountRefresh() async throws {
+        TestURLProtocol.installAccountResponses()
+        let fixture = try await makeModel(verifiedSession: true)
+        TestURLProtocol.install { request in
+            if request.url?.query == "tora_startup=1" || request.url?.path.hasSuffix("/geo") == true {
+                var response = try HTTPFixture.json(["country": "SG"])
+                response.delayNanoseconds = 150_000_000
+                return response
+            }
+            return try XCTUnwrap(fixtureAccountResponse(request))
+        }
+        let model = reopen(fixture, regionalRouting: true)
+        async let first: Void = model.bootstrap()
+        async let second: Void = model.bootstrap()
+        _ = await (first, second)
+        let locationURLs = TestURLProtocol.requests.compactMap(\.url)
+            .filter { $0.path.hasSuffix("/geo") || $0.query == "tora_startup=1" }
+        XCTAssertEqual(locationURLs.count, 6)
+        XCTAssertEqual(Set(locationURLs).count, locationURLs.count)
+        XCTAssertTrue(model.canUseAccount)
+
+        TestURLProtocol.install { request in
+            if request.url?.query == "tora_startup=1" { return try .json(["country": "ZZ"]) }
+            if request.url?.path.hasSuffix("/geo") == true { return try .json(["country": "CN"]) }
+            return try XCTUnwrap(fixtureAccountResponse(request))
+        }
+        await model.refreshAccount()
+        await model.bootstrap()
+        XCTAssertTrue(model.canUseAccount)
+        XCTAssertNil(model.regionConsentPage)
+        XCTAssertFalse(TestURLProtocol.requests.contains { $0.url?.path.hasSuffix("/geo") == true })
+
+        let reopened = reopen(fixture, regionalRouting: true)
+        await reopened.bootstrap()
+        XCTAssertEqual(reopened.regionConsentPage, .cloudflareNotice)
+        XCTAssertFalse(reopened.canUseAccount)
+    }
+
+    @MainActor
+    func testAIConsentPromptsAgainAfterDeclineAndAfterRevocationInSettings() async throws {
+        TestURLProtocol.installAccountResponses { _ in
+            .stream([try fixtureDelta(text: "测试应答", finish: "stop"), "[DONE]"])
+        }
+        let fixture = try await makeModel(verifiedSession: true, actualAIConsent: true)
+        let model = fixture.model
+        XCTAssertNil(model.aiDataDisclosure)
+        model.draft = "个人测试草稿"
+        model.sendDraft()
+        let first = try XCTUnwrap(model.aiDataDisclosure)
+        XCTAssertEqual(first.presentation, .action)
+        XCTAssertEqual(Set(first.recipients.map(\.id)), ["deepseek.moderation", "deepseek.chat"])
+        XCTAssertNil(model.conversation)
+        XCTAssertEqual(model.draft, "个人测试草稿")
+        XCTAssertTrue(TestURLProtocol.inferenceRequests.isEmpty)
+        XCTAssertFalse(TestURLProtocol.requests.contains { $0.url?.path == "/mobile/moderation" })
+
+        model.resolveAIDataDisclosure(first.id, allowed: false)
+        model.sendDraft()
+        let second = try XCTUnwrap(model.aiDataDisclosure)
+        XCTAssertNotEqual(second.id, first.id)
+        model.resolveAIDataDisclosure(second.id, allowed: false)
+        XCTAssertEqual(model.draft, "个人测试草稿")
+        let reopened = reopen(fixture, actualAIConsent: true)
+        await reopened.bootstrap()
+        XCTAssertTrue(reopened.canUseAccount)
+        XCTAssertNil(reopened.aiDataDisclosure)
+        XCTAssertNil(reopened.beginVoiceInput())
+        XCTAssertEqual(reopened.aiDataDisclosure?.recipients.map(\.id), ["deepseek.speech-input"])
+        XCTAssertTrue(TestURLProtocol.inferenceRequests.isEmpty)
+        XCTAssertFalse(TestURLProtocol.requests.contains { $0.url?.path == "/mobile/moderation" })
+
+        model.reviewAIDataSharingInSettings()
+        let review = try XCTUnwrap(model.aiDataDisclosure)
+        XCTAssertEqual(review.presentation, .settings)
+        model.resolveAIDataDisclosure(review.id, allowed: true)
+        XCTAssertEqual(fixture.preferences.aiDataConsents(owner: model.owner), Set(review.recipients.map(\.id)))
+        XCTAssertNotNil(model.beginVoiceInput())
+        model.cancelVoiceInput()
+        model.sendDraft()
+        try await fixtureWaitUntil { model.conversation?.messages.last?.status == .complete }
+        try await fixtureWaitUntil { !model.isGenerating }
+        XCTAssertNil(model.aiDataDisclosure)
+
+        let custom = customModel()
+        try model.saveCustomModel(custom, apiKey: "custom-consent-fixture")
+        await model.chooseModel(custom.option)
+        model.draft = "新增服务的草稿"
+        model.sendDraft()
+        let newService = try XCTUnwrap(model.aiDataDisclosure)
+        XCTAssertEqual(newService.presentation, .action)
+        XCTAssertEqual(newService.recipients.map(\.id), [AIDataDisclosure.Recipient.custom(custom.baseURL).id])
+        XCTAssertTrue(newService.message.contains("custom.fixture.invalid"))
+        XCTAssertEqual(model.draft, "新增服务的草稿")
+        XCTAssertEqual(TestURLProtocol.inferenceRequests.count, 1)
+
+        model.resolveAIDataDisclosure(newService.id, allowed: false)
+        model.reviewAIDataSharingInSettings()
+        let management = try XCTUnwrap(model.aiDataDisclosure)
+        let revision = model.aiDataAuthorizationRevision
+        model.resolveAIDataDisclosure(management.id, allowed: false)
+        XCTAssertNotEqual(model.aiDataAuthorizationRevision, revision)
+        model.draft = "再次测试"
+        model.sendDraft()
+        XCTAssertEqual(model.aiDataDisclosure?.presentation, .action)
+        XCTAssertEqual(model.draft, "再次测试")
+        XCTAssertTrue(fixture.preferences.aiDataConsents(owner: model.owner).isEmpty)
+        XCTAssertEqual(TestURLProtocol.inferenceRequests.count, 1)
+    }
+
+    @MainActor
+    func testConsentSettingsListServicesAvailableInTheCurrentEdition() async throws {
+        TestURLProtocol.installAccountResponses()
+        let fixture = try await makeModel(verifiedSession: true)
+        let base = ToraServiceEdition.defaultOrigin
+        let storedSession = try XCTUnwrap(fixture.credentials.string(for: fixtureSessionKey()))
+        try fixture.credentials.set(storedSession, for: fixtureSessionKey(serviceURL: base))
+        fixture.preferences.serviceURL = base
+        fixture.preferences.hidesCloudflareNotice = true
+        fixture.preferences.acceptedMainlandTransfer = true
+        fixture.preferences.acceptedGlobalTransfer = true
+        let owner = base + "|account:42"
+        let firstCustom = customModel()
+        var sameService = customModel()
+        sameService.name = "第二个模型"
+        try fixture.preferences.saveModels([firstCustom, sameService], owner: owner)
+        let customRecipient = AIDataDisclosure.Recipient.custom(firstCustom.baseURL)
+
+        for country in ["CN", "SG"] {
+            TestURLProtocol.install { request in
+                if request.url?.query == "tora_startup=1" { return try .json(["country": country]) }
+                if request.url?.path.hasSuffix("/geo") == true { return try .json(["country": country]) }
+                if request.url?.path.hasSuffix("/health") == true { return try .json(["status": "ok", "service": "tora-auth"]) }
+                if request.url?.path.hasSuffix("/mobile/official-models") == true { return try .json(["models": []]) }
+                var canonical = request
+                if let url = request.url, url.path.hasPrefix("/app-api/") {
+                    var components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+                    components.path = String(url.path.dropFirst("/app-api".count))
+                    canonical.url = components.url
+                }
+                return try XCTUnwrap(fixtureAccountResponse(canonical))
+            }
+            let model = reopen(fixture, regionalRouting: true, actualAIConsent: true)
+            await model.bootstrap()
+            XCTAssertNil(model.aiDataDisclosure)
+            model.reviewAIDataSharingInSettings()
+            let disclosure = try XCTUnwrap(model.aiDataDisclosure)
+            XCTAssertEqual(disclosure.presentation, .settings)
+            let recipients = disclosure.recipients.map(\.id)
+            XCTAssertEqual(recipients.contains("openai.official-api"), country == "SG")
+            XCTAssertEqual(recipients.contains("apple.private-cloud"), country == "SG")
+            XCTAssertEqual(recipients.filter { $0 == customRecipient.id }.count, country == "SG" ? 1 : 0)
+            XCTAssertTrue(recipients.contains("deepseek.speech-input"))
+            XCTAssertTrue(recipients.contains("deepseek.speech-output"))
+            XCTAssertFalse(recipients.contains { $0.hasSuffix(".live-voice") })
+            model.resolveAIDataDisclosure(disclosure.id, allowed: true)
+
+            let restored = reopen(fixture, regionalRouting: true, actualAIConsent: true)
+            await restored.bootstrap()
+            XCTAssertNil(restored.aiDataDisclosure)
+        }
     }
 
     @MainActor
@@ -1146,7 +1431,7 @@ final class AppModelTests: XCTestCase {
         let saved = try await fixture.store.load(id: retained.id, owner: retained.owner)
         XCTAssertEqual(saved, retained)
         XCTAssertEqual(try fixture.preferences.models(owner: retained.owner), savedModels)
-        XCTAssertEqual(TestURLProtocol.requests.count, 1)
+        XCTAssertEqual(TestURLProtocol.requests.filter { $0.url?.path != "/mobile/moderation" }.count, 1)
 
         TestURLProtocol.installAccountResponses()
         await restoredSession.refreshAccount()
@@ -1264,7 +1549,65 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(fixture.model.models.isEmpty)
         let saved = try await fixture.store.load(id: retained.id, owner: retained.owner)
         XCTAssertEqual(saved, retained)
-        XCTAssertEqual(TestURLProtocol.requests.count, 1)
+        XCTAssertEqual(TestURLProtocol.requests.filter { $0.url?.path != "/mobile/moderation" }.count, 1)
+    }
+
+    @MainActor
+    func testBannedAccountShowsSuspensionAndCancelReturnsToSignIn() async throws {
+        TestURLProtocol.installAccountResponses()
+        let fixture = try await makeModel(verifiedSession: true)
+        fixture.model.showError()
+        TestURLProtocol.install { request in
+            switch request.url?.path {
+            case "/auth/me": return try .json(["id": 42, "email": "person-42@fixture.invalid", "banned": true])
+            case "/auth/logout": return try .json(["ok": true])
+            default: return try .json([:], status: 404)
+            }
+        }
+        await fixture.model.refreshAccount()
+        let notice = try XCTUnwrap(fixture.model.errorNotice)
+        XCTAssertTrue(notice.isAccountSuspension, "暂停提示替换普通错误")
+        XCTAssertEqual(notice.title, "您的账户已被暂停")
+        XCTAssertEqual(notice.dismissTitle, "取消")
+        XCTAssertNil(notice.retry)
+        XCTAssertTrue(notice.message?.contains("《AI 模型使用准则》") == true)
+        XCTAssertTrue(notice.message?.contains(AppErrorNotice.appealEmail) == true)
+        fixture.model.presentAccountSuspension()
+        XCTAssertEqual(fixture.model.errorNotice?.id, notice.id, "不会重复弹出")
+        fixture.model.dismissError(notice.id)
+        try await fixtureWaitUntil { fixture.model.account == nil && fixture.model.sheet == .login }
+        XCTAssertFalse(fixture.model.canUseAccount)
+        XCTAssertNil(try fixture.credentials.string(for: fixtureSessionKey()))
+        XCTAssertTrue(TestURLProtocol.requests.contains { $0.url?.path == "/auth/logout" })
+    }
+
+    @MainActor
+    func testRequestsRejectedForABannedAccountShowSuspension() async throws {
+        TestURLProtocol.installAccountResponses()
+        let fixture = try await makeModel(verifiedSession: true)
+        XCTAssertTrue(AppModel.isAccountBanned(ChatError.http(403, "ACCOUNT_BANNED", "账户已被封禁")))
+        XCTAssertTrue(AppModel.isAccountBanned(ChatError.http(403, "account_banned", "")))
+        XCTAssertFalse(AppModel.isAccountBanned(ChatError.http(403, "gateway_challenge", "")))
+        XCTAssertFalse(AppModel.isAccountBanned(ChatError.http(401, "account_banned", "")))
+        fixture.model.show(ChatError.http(403, "ACCOUNT_BANNED", "账户已被封禁"))
+        XCTAssertEqual(fixture.model.errorNotice?.isAccountSuspension, true)
+    }
+
+    @MainActor
+    func testAccountEventsTicketBuildsSecureSocketAddress() async throws {
+        TestURLProtocol.installAccountResponses()
+        let fixture = try await makeModel(verifiedSession: true)
+        TestURLProtocol.install { request in
+            XCTAssertEqual(request.url?.path, "/account/events-ticket")
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first?.value, "app")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer \(fixtureSessionToken)")
+            return try .json(["ticket": "app.fixture-ticket"])
+        }
+        let url = try await fixture.model.accountDataService().accountEventsURL()
+        XCTAssertEqual(url.scheme, "wss")
+        XCTAssertEqual(url.path, "/account/events")
+        XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value, "app.fixture-ticket")
     }
 
     @MainActor
@@ -1290,7 +1633,7 @@ final class AppModelTests: XCTestCase {
             _ = try await fixture.model.fetchModelIDs(custom, apiKey: "")
             XCTFail("Banned accounts must not discover provider models")
         } catch { XCTAssertTrue((error as? ChatError)?.requiresLogin == true) }
-        XCTAssertEqual(TestURLProtocol.requests.count, 1)
+        XCTAssertEqual(TestURLProtocol.requests.filter { $0.url?.path != "/mobile/moderation" }.count, 1)
     }
 
     @MainActor
@@ -1304,7 +1647,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(fixture.model.account?.id, 42)
         XCTAssertFalse(fixture.model.isSigningOut)
         XCTAssertEqual(fixture.credentials.storedEntries, saved)
-        XCTAssertNotNil(fixture.model.banner)
+        XCTAssertNotNil(fixture.model.errorNotice)
         XCTAssertFalse(TestURLProtocol.requests.contains { $0.url?.path == "/auth/logout" })
     }
 
@@ -1326,10 +1669,10 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(fixture.model.models.isEmpty)
         XCTAssertTrue(fixture.model.summaries.isEmpty)
         XCTAssertNil(try fixture.credentials.string(for: fixtureSessionKey()))
-        XCTAssertTrue(fixture.model.banner?.contains("本机已退出") == true)
+        XCTAssertNotNil(fixture.model.errorNotice)
         let saved = try await fixture.store.load(id: retained.id, owner: retained.owner)
         XCTAssertEqual(saved, retained)
-        XCTAssertEqual(TestURLProtocol.requests.count, 1)
+        XCTAssertEqual(TestURLProtocol.requests.filter { $0.url?.path != "/mobile/moderation" }.count, 1)
     }
 
     @MainActor
@@ -1355,7 +1698,22 @@ final class AppModelTests: XCTestCase {
     }
 
     @MainActor
-    func testOfficialCatalogExposesDeepSeekAndDoubaoAndOldOfficialHistoryHasNoFallback() async throws {
+    func testLegacyImageWorkspaceOpensAsChatWithOriginalAttachments() async throws {
+        TestURLProtocol.installAccountResponses { _ in .stream([try fixtureDelta(text: "回答", finish: "stop"), "[DONE]"]) }
+        let fixture = try await makeModel(verifiedSession: true)
+        let imageID = UUID()
+        var history = Conversation(owner: fixture.model.owner, title: "原图片会话", modelID: "doubao-seedream-5-5-261028")
+        history.workspace = .images
+        history.inputMode = .images
+        history.messages = [ChatMessage(role: .assistant, text: "图片已保存", imageID: imageID)]
+        try await fixture.store.save(history)
+        await fixture.model.openConversation(history.id)
+        XCTAssertEqual(fixture.model.conversation?.messages.first?.imageID, imageID)
+        XCTAssertEqual(fixture.model.selectedModel?.model, OfficialChatPolicy.modelID)
+    }
+
+    @MainActor
+    func testOfficialCatalogFiltersRetiredDoubaoAndPreservesOtherLegacyHistory() async throws {
         TestURLProtocol.install { request in
             if request.url?.path == "/tochat/quota" {
                 return try fixtureOfficialCatalog(models: [
@@ -1368,10 +1726,8 @@ final class AppModelTests: XCTestCase {
             return try XCTUnwrap(fixtureAccountResponse(request))
         }
         let fixture = try await makeModel(verifiedSession: true)
-        XCTAssertEqual(fixture.model.officialModels.map(\.id), ["official-deepseek-flash", "official-doubao-seed-2-1-lite-260915"])
-        XCTAssertEqual(fixture.model.officialModels.last?.efforts, ["low", "medium", "high"])
-        XCTAssertEqual(ModelBrand.resolve(fixture.model.officialModels.last), .doubao)
-        XCTAssertEqual(fixture.model.officialModels.map(\.model), ["deepseek-flash", "doubao-seed-2-1-lite-260915"])
+        XCTAssertEqual(fixture.model.officialModels.map(\.id), ["official-deepseek-flash"])
+        XCTAssertEqual(fixture.model.officialModels.map(\.model), ["deepseek-flash"])
         XCTAssertEqual(fixture.model.selectedModelID, "official-deepseek-flash")
         let retained = Conversation(owner: fixture.model.owner, title: "旧官方模型历史", modelID: "official-legacy-official-model", reasoningEffort: "high",
                                     messages: [ChatMessage(role: .user, text: "旧问题"), ChatMessage(role: .assistant, text: "旧部分回复", status: .failed)])
@@ -1495,7 +1851,7 @@ final class AppModelTests: XCTestCase {
                 XCTFail("A failed Keychain delete must not permit upstream discovery after Tora 401")
             } catch { XCTAssertTrue((error as? ChatError)?.requiresLogin == true) }
             XCTAssertEqual(fixture.credentials.storedEntries, before)
-            XCTAssertEqual(TestURLProtocol.requests.count, 1)
+            XCTAssertEqual(TestURLProtocol.requests.filter { $0.url?.path != "/mobile/moderation" }.count, 1)
         }
     }
 
@@ -1526,11 +1882,11 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(fixture.model.conversation?.messages.count, 2)
         XCTAssertEqual(fixture.model.conversation?.messages.last?.text, "仅重试自定义服务")
         XCTAssertTrue(fixture.model.isAuthenticated)
-        XCTAssertEqual(TestURLProtocol.requests.count, 1)
+        XCTAssertEqual(TestURLProtocol.requests.filter { $0.url?.path != "/mobile/moderation" }.count, 1)
     }
 
     @MainActor
-    private func makeModel(verifiedSession: Bool = false) async throws -> Fixture {
+    private func makeModel(verifiedSession: Bool = false, actualAIConsent: Bool = false) async throws -> Fixture {
         let directory = try fixtureTemporaryDirectory()
         directories.append(directory)
         let url = directory.appending(path: "chat.sqlite3")
@@ -1539,7 +1895,7 @@ final class AppModelTests: XCTestCase {
         let preferences = ChatPreferences(defaults: defaults)
         preferences.serviceURL = fixtureServiceURL.absoluteString
         let credentials = MemoryCredentials()
-        let model = AppModel(preferences: preferences, credentials: credentials, client: TestURLProtocol.client(), databaseURL: url, store: store, images: GeneratedImageStore(root: directory.appending(path: "images")))
+        let model = AppModel(preferences: preferences, credentials: credentials, client: TestURLProtocol.client(), databaseURL: url, store: store, images: GeneratedImageStore(root: directory.appending(path: "images")), aiConsent: actualAIConsent ? nil : ApprovedAIConsentFixture())
         await model.bootstrap()
         let fixture = Fixture(model: model, store: store, preferences: preferences, defaults: defaults, credentials: credentials, url: url)
         if verifiedSession { try await authenticate(fixture) }
@@ -1555,8 +1911,8 @@ final class AppModelTests: XCTestCase {
     }
 
     @MainActor
-    private func reopen(_ fixture: Fixture) -> AppModel {
-        AppModel(preferences: fixture.preferences, credentials: fixture.credentials, client: TestURLProtocol.client(), databaseURL: fixture.url, images: GeneratedImageStore(root: fixture.url.deletingLastPathComponent().appending(path: "images")))
+    private func reopen(_ fixture: Fixture, regionalRouting: Bool = false, actualAIConsent: Bool = false) -> AppModel {
+        AppModel(preferences: fixture.preferences, credentials: fixture.credentials, client: TestURLProtocol.client(), databaseURL: fixture.url, images: GeneratedImageStore(root: fixture.url.deletingLastPathComponent().appending(path: "images")), regionalRouting: regionalRouting, aiConsent: actualAIConsent ? nil : ApprovedAIConsentFixture())
     }
 
     private func customModel() -> CustomModel {

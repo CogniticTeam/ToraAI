@@ -688,7 +688,7 @@ final class ChatGPTAccountTests: XCTestCase {
         var events: [ChatEvent] = []
         for byte in bytes { events += try parser.feed(Data([byte])) }
         events += try parser.finish()
-        XCTAssertEqual(events, [.text("你好🙂"), .reasoning("摘要"), .finished("stop")])
+        XCTAssertEqual(events, [.text("你好🙂"), .reasoning("摘要"), .usage(ChatTokenUsage(inputTokens: 10, outputTokens: 5)), .finished("stop")])
         XCTAssertEqual(parser.usage?.inputTokens, 10)
         XCTAssertEqual(parser.usage?.outputTokens, 5)
         XCTAssertEqual(parser.usage?.totalTokens, 15)
@@ -697,7 +697,7 @@ final class ChatGPTAccountTests: XCTestCase {
         XCTAssertFalse(String(reflecting: events).contains("opaque-private"))
         var fallback = ChatGPTResponsesParser()
         let snapshotEvents = try fallback.feed(chatGPTRawSSE([completed]))
-        XCTAssertEqual(snapshotEvents, [.text("你好🙂"), .reasoning("摘要"), .finished("stop")])
+        XCTAssertEqual(snapshotEvents, [.text("你好🙂"), .reasoning("摘要"), .usage(ChatTokenUsage(inputTokens: 10, outputTokens: 5)), .finished("stop")])
         var refusal = ChatGPTResponsesParser()
         XCTAssertEqual(try refusal.feed(chatGPTRawSSE([["type": "response.refusal.delta", "delta": "不能协助"], chatGPTCompleted()])), [.text("不能协助"), .finished("stop")])
     }

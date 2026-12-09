@@ -1,4 +1,0 @@
-/* Static app localization; edit via the localization manifest and translation data. */
-"NSCameraUsageDescription" = "Permet de prendre une photo et de l’envoyer comme pièce jointe au modèle de votre choix.";
-"NSMicrophoneUsageDescription" = "Permet de maintenir enfoncé pour parler ; l’enregistrement est envoyé directement à DeepSeek pour transcription. Relâchez pour envoyer, faites glisser vers le haut pour annuler.";
-"NSPhotoLibraryAddUsageDescription" = "Pour enregistrer les images de votre choix dans votre photothèque.";

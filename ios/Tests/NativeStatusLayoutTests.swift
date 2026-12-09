@@ -3,31 +3,17 @@ import XCTest
 @testable import ToraChatCore
 
 final class NativeStatusLayoutTests: XCTestCase {
-    func testCanvasUsesTheTrailingSafeAreaWithoutReservingAWholeColumn() {
+    func testTrailingStatusRegionRetainsHeaderClearance() {
         let geometry = AppWindowGeometry(width: 853, height: 600, trailingInset: 88, isPhone: true,
                                          statusBarFrame: CGRect(x: 773, y: 0, width: 80, height: 100))
-        XCTAssertEqual(geometry.canvasWidth(available: 765), 853)
         XCTAssertEqual(geometry.headerTrailingInset, 88)
         XCTAssertEqual(geometry.statusBarFrame, CGRect(x: 773, y: 0, width: 80, height: 100))
-    }
-
-    func testAlreadyFullWidthCanvasDoesNotDoubleCountTheInset() {
-        let geometry = AppWindowGeometry(width: 853, height: 600, trailingInset: 88, isPhone: true)
-        XCTAssertEqual(geometry.canvasWidth(available: 853), 853)
-    }
-
-    func testStaleWindowGeometryCannotExpandAFoldedViewport() {
-        let geometry = AppWindowGeometry(width: 853, height: 600, trailingInset: 88, isPhone: true)
-        XCTAssertEqual(geometry.canvasWidth(available: 393), 393)
-        XCTAssertEqual(geometry.canvasWidth(available: 1024), 1024)
-        XCTAssertEqual(geometry.canvasWidth(available: 0), 0)
     }
 
     func testTabletKeepsItsNormalSafeArea() {
         let geometry = AppWindowGeometry(width: 1024, height: 768, topInset: 24,
                                          statusBarFrame: CGRect(x: 0, y: 0, width: 1024, height: 24))
         XCTAssertFalse(geometry.isExpandedPhone)
-        XCTAssertEqual(geometry.canvasWidth(available: 1000), 1000)
         XCTAssertEqual(geometry.headerTrailingInset, 0)
     }
 
@@ -35,7 +21,6 @@ final class NativeStatusLayoutTests: XCTestCase {
         let geometry = AppWindowGeometry(width: 853, height: 600, trailingInset: 88,
                                          statusBarFrame: CGRect(x: 0, y: 0, width: 853, height: 24))
         XCTAssertTrue(geometry.isExpandedPhone)
-        XCTAssertEqual(geometry.canvasWidth(available: 765), 853)
     }
 
     func testSymmetricInsetsDoNotTurnATabletIntoDuo() {
@@ -68,7 +53,6 @@ final class NativeStatusLayoutTests: XCTestCase {
             occlusionFrames: [CGRect(x: 863, y: 0, width: 88, height: 72)], hasDisplayFold: true)
         XCTAssertEqual(geometry.headerClearance(columnStart: 0, columnWidth: 285), AppHeaderClearance())
         XCTAssertEqual(geometry.headerClearance(columnStart: 286, columnWidth: 665), AppHeaderClearance(trailing: 88))
-        XCTAssertEqual(geometry.canvasWidth(available: 863), 951)
     }
 
     func testRotatedSystemControlsOnLeftDoNotConsumeRightToolbarSpace() {
@@ -76,7 +60,6 @@ final class NativeStatusLayoutTests: XCTestCase {
             occlusionFrames: [CGRect(x: 0, y: 0, width: 60, height: 72)], hasDisplayFold: true)
         XCTAssertEqual(geometry.headerClearance(columnStart: 0, columnWidth: 285), AppHeaderClearance(leading: 60))
         XCTAssertEqual(geometry.headerClearance(columnStart: 286, columnWidth: 665), AppHeaderClearance())
-        XCTAssertEqual(geometry.canvasWidth(available: 891), 951)
     }
 
     func testLowerOcclusionDoesNotReserveAFullHeightRailOrShiftTheHeader() {

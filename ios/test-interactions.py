@@ -18,10 +18,14 @@ parser.add_argument("--only-testing", action="append", default=[], help="Run onl
 parser.add_argument("--keep-recordings", action="store_true", help="Keep native UI screen recordings, including successful tests")
 args = parser.parse_args()
 source = pathlib.Path(__file__).resolve().parent
+subprocess.run(["bash", str(source / "prepare-qq-sdk.sh")], check=True)
 workspace = pathlib.Path(tempfile.mkdtemp(prefix="tora-interaction-"))
+shutil.copytree(source / ".qq-sdk", workspace / ".qq-sdk")
 shutil.copytree(source / "Tora", workspace / "Tora")
 shutil.copytree(source / "Tora.xcodeproj", workspace / "Tora.xcodeproj")
 shutil.copytree(source / "Configuration", workspace / "Configuration")
+for folder in ["Shared", "ToraWidgets", "ToraShare", "scripts"]:
+    shutil.copytree(source / folder, workspace / folder)
 shutil.copyfile(source / "InteractionTests/FixtureApp.swift", workspace / "Tora/ToraApp.swift")
 test_dir = workspace / "InteractionTests"
 test_dir.mkdir()
@@ -44,20 +48,28 @@ host_entitlements.write_bytes(plistlib.dumps({
     "application-identifier": host_identity,
     "keychain-access-groups": [host_identity],
     "com.apple.developer.team-identifier": "TORAUI0000",
+    "com.apple.security.application-groups": ["group.com.cogniticteam.tora"],
     "get-task-allow": True,
 }))
 for obj in objects.values():
     settings = obj.get("buildSettings", {})
     if "PRODUCT_BUNDLE_IDENTIFIER" in settings:
-        settings["PRODUCT_BUNDLE_IDENTIFIER"] = "com.cogniticteam.tora.interactionhost"
+        # Extensions keep their suffix so they stay nested under the host's bundle identifier.
+        suffix = settings["PRODUCT_BUNDLE_IDENTIFIER"].removeprefix("com.cogniticteam.tora")
+        settings["PRODUCT_BUNDLE_IDENTIFIER"] = "com.cogniticteam.tora.interactionhost" + suffix
         # An isolated ad-hoc simulator identity is needed to exercise the real Keychain.
         # No developer certificate, provisioning update, or production access group is used.
         settings["CODE_SIGNING_ALLOWED"] = "YES"
         settings["CODE_SIGN_IDENTITY"] = "-"
         settings["CODE_SIGN_STYLE"] = "Manual"
         settings["DEVELOPMENT_TEAM"] = ""
-        settings["CODE_SIGN_ENTITLEMENTS"] = str(host_entitlements)
-        settings["INFOPLIST_KEY_CFBundleDisplayName"] = "Tora UI Test"
+        if suffix:
+            # The share extension keeps only its App Group entitlement; the widget extension needs none.
+            if "CODE_SIGN_ENTITLEMENTS" in settings:
+                settings["CODE_SIGN_ENTITLEMENTS"] = str(workspace / "Configuration/ToraShare.entitlements")
+        else:
+            settings["CODE_SIGN_ENTITLEMENTS"] = str(host_entitlements)
+            settings["INFOPLIST_KEY_CFBundleDisplayName"] = "Tora UI Test"
 
 def add(number, value):
     key = f"B{number:023X}"

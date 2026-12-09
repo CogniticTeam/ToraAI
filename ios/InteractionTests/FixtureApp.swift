@@ -3,6 +3,12 @@ import SwiftUI
 import ImageIO
 import UniformTypeIdentifiers
 
+struct ApprovedAIConsentFixture: AIDataConsentStorage {
+    func aiDataConsents(owner: String) -> Set<String> { [] }
+    func setAIDataConsents(_ consents: Set<String>, owner: String) {}
+    func hasAIDataConsent(_ recipientID: String, owner: String) -> Bool { true }
+}
+
 // Deterministic transport only for UI wiring tests, never shipped or reported as real Apple inference.
 actor InteractionAppleIntelligence: AppleIntelligenceServing {
     func capabilities() -> AppleIntelligenceCapabilities { .init(localModel: true, semanticSearch: true) }
@@ -54,15 +60,51 @@ final class InteractionHTTP: URLProtocol, @unchecked Sendable {
     private var stopped = false
     private static let loginLock = NSLock()
     private static var loginAttempts = 0
+    private static var codeRecipients = Set<String>()
     private static var documentUploads = 0
     private static var replyAttempts = 0
     private static var ttsAttempts = 0
+    private static var quotaCardUsed = false
+    private static var fixtureDeviceID: String?
+    private static var fixtureOtherDeviceActive = true
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         let body: [String: Any]
         var status = 200
+        if request.url?.path == "/mobile/moderation" {
+            let value = ["allowed": true, "closed": false]
+            let data = try! JSONSerialization.data(withJSONObject: value)
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type":"application/json"])!, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data); client?.urlProtocolDidFinishLoading(self); return
+        }
         switch request.url?.path {
+        case "/mobile/devices" where CommandLine.arguments.contains("--device-settings-fixture"):
+            if request.httpMethod == "POST" {
+                let id = requestJSON()["id"] as? String
+                Self.loginLock.withLock { Self.fixtureDeviceID = id }
+                body = ["ok": true]
+            } else {
+                let devices = Self.loginLock.withLock {
+                    var rows: [[String: Any]] = []
+                    if let id = Self.fixtureDeviceID {
+                        rows.append(["id": id, "name": "Fixture iPhone", "platform": "ios", "updated_at": 1_790_000_000_000.0])
+                    }
+                    if Self.fixtureOtherDeviceActive {
+                        rows.append(["id": "fixture-mac", "name": "Fixture Mac", "platform": "macos", "updated_at": 1_789_990_000_000.0])
+                    }
+                    return rows
+                }
+                body = ["devices": devices]
+            }
+        case "/mobile/devices/fixture-mac" where CommandLine.arguments.contains("--device-settings-fixture") && request.httpMethod == "DELETE":
+            Self.loginLock.withLock { Self.fixtureOtherDeviceActive = false }
+            body = ["ok": true]
+        case "/geo":
+            let edgeResponds = CommandLine.arguments.contains("--mainland-geo-fixture")
+                && request.url?.host == "geo.ohfun.online"
+            status = edgeResponds ? 200 : 503
+            body = ["country": edgeResponds ? "CN" as Any : NSNull()]
         case "/tochat/images/quota":
             let now = Date().timeIntervalSince1970 * 1000
             body = ["available": CommandLine.arguments.contains("--image-quota-empty") ? 0 : 30, "limit": 30, "day": "2026-11-15", "server_now": now, "resets_at": now + 3_600_000]
@@ -84,7 +126,51 @@ final class InteractionHTTP: URLProtocol, @unchecked Sendable {
             } else {
                 body = ["id": "file-api-native-document", "purpose": "rich_layout_recognition", "expires_at": 4102444800]
             }
+        case "/quota/overview":
+            guard request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-not-a-real-token" else {
+                status = 401
+                body = ["detail": "Fixture quota requires the Tora account"]
+                break
+            }
+            let used = Self.loginLock.withLock { Self.quotaCardUsed }
+            let now = Date()
+            let cardID = String(repeating: "f", count: 32)
+            body = [
+                "subscription": CommandLine.arguments.contains("--holiday-promotion")
+                    ? ["planId": "pro", "name": "Pro", "source": "promotion", "promotionId": "holiday-fixture-pro",
+                       "expiresAt": now.addingTimeInterval(19.5 * 3600).ISO8601Format()]
+                    : ["planId": "pro", "name": "Tora Pro", "expiresAt": now.addingTimeInterval(86400 * 30).ISO8601Format()],
+                "workAllowed": true,
+                "windows": [
+                    ["key": "fiveHour", "remainingPercent": used ? 100 : 77, "limitCredits": 200,
+                     "availableCredits": used ? 200 : 154, "resetAt": now.addingTimeInterval(7200).ISO8601Format()],
+                    ["key": "week", "remainingPercent": used ? 100 : 77, "limitCredits": 900,
+                     "availableCredits": used ? 900 : 693, "resetAt": now.addingTimeInterval(86400 * 6).ISO8601Format()],
+                ],
+                "cards": [["id": cardID, "expires_at": now.addingTimeInterval(86400 * 30).timeIntervalSince1970 * 1000,
+                           "status": used ? "used" : "available"]],
+                "history": used ? [["id": "fixture-reset", "card_id": cardID, "created_at": now.timeIntervalSince1970 * 1000]] : [],
+            ]
+        case "/quota/cards/use":
+            guard request.httpMethod == "POST",
+                  request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-not-a-real-token",
+                  requestJSON()["cardId"] as? String == String(repeating: "f", count: 32) else {
+                status = 400
+                body = ["detail": "Fixture reset needs the authenticated card"]
+                break
+            }
+            let accepted = Self.loginLock.withLock {
+                guard !Self.quotaCardUsed else { return false }
+                Self.quotaCardUsed = true
+                return true
+            }
+            status = accepted ? 200 : 400
+            body = accepted ? ["ok": true] : ["code": "card_unavailable"]
         case "/auth/apple": body = ["linked": false]
+        case "/mobile/entitlements":
+            body = ["internal": false, "unlimited": false, "moderationExempt": false]
+        case "/mobile/agents":
+            body = ["agents": [["id": "fixture-agent", "name": "测试智能体", "description": "", "prompt": "提供简洁的回答。"]]]
         case "/v1/tools/tts":
             if CommandLine.arguments.contains("--tts-voice-fixture"), requestJSON()["voice_id"] as? String != "tide" {
                 client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 422, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!, cacheStoragePolicy: .notAllowed)
@@ -118,10 +204,78 @@ final class InteractionHTTP: URLProtocol, @unchecked Sendable {
             body = ["ok": true, "id": "F95E91CF-E5BD-471A-B93E-DA4455A638C6", "rating": sent?["rating"] as? Int ?? -1]
         case "/v1/tools/search": body = ["results": [["title": "联网测试来源", "url": "https://example.com/search-source", "summary": "实际检索提供给当前模型的参考材料。"]]]
         case "/tochat/deepseek/direct": body = ["api_key": "fixture-official-deepseek-key"]
+        case "/auth/check":
+            body = ["registered": requestJSON()["account"] as? String != "signup@fixture.invalid"]
+        case "/auth/email-code":
+            let values = requestJSON()
+            let recipient = values["email"] as? String ?? ""
+            if values["purpose"] as? String == "login", !recipient.isEmpty {
+                let firstSend = Self.loginLock.withLock { Self.codeRecipients.insert(recipient).inserted }
+                let canSend = firstSend && !CommandLine.arguments.contains("--login-email-cooldown")
+                status = canSend ? 200 : 429
+                body = canSend ? ["ok": true] : ["code": "email_cooldown"]
+            } else {
+                body = ["ok": true]
+            }
+        case "/auth/email-login":
+            let values = requestJSON()
+            let recipient = values["email"] as? String ?? ""
+            let sentCode = Self.loginLock.withLock { Self.codeRecipients.contains(recipient) }
+            if sentCode, values["code"] as? String == "123456" {
+                body = ["token": "fixture-persisted-login-token"]
+            } else {
+                status = 400
+                body = ["code": "invalid_code"]
+            }
+        case "/auth/google/challenge" where CommandLine.arguments.contains("--hold-google-sign-in"):
+            let task = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(8)) } catch { return }
+                guard let self, let url = self.request.url, !Task.isCancelled else { return }
+                let response = HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                self.client?.urlProtocol(self, didLoad: Data(#"{"detail":"Not found"}"#.utf8))
+                self.client?.urlProtocolDidFinishLoading(self)
+            }
+            workLock.lock()
+            if stopped { task.cancel() }
+            else { streamTask = task }
+            workLock.unlock()
+            return
+        case "/auth/google/challenge" where CommandLine.arguments.contains("--google-route-missing"):
+            status = 404
+            body = ["detail": "Not found"]
+        case "/mobile/guest/chat":
+            let messages = requestJSON()["messages"] as? [[String: String]]
+            guard request.value(forHTTPHeaderField: "Authorization") == nil,
+                  messages?.last?["role"] == "user" else {
+                client?.urlProtocol(self, didFailWithError: URLError(.userAuthenticationRequired))
+                return
+            }
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
+                                           headerFields: ["Content-Type": "text/event-stream"])!
+            let chunk = #"data: {"choices":[{"index":0,"delta":{"content":"游客测试回复"},"finish_reason":"stop"}]}"#
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data((chunk + "\n\ndata: [DONE]\n\n").utf8))
+            client?.urlProtocolDidFinishLoading(self)
+            return
         case "/auth/login": body = ["token": "fixture-persisted-login-token"]
         case "/auth/logout": body = ["ok": true]
-        case "/v1/tools/asr": body = ["text": "语音手势测试"]
+        case "/v1/tools/asr":
+            body = ["text": CommandLine.arguments.contains("--empty-asr-fixture") ? " \n" : "语音手势测试"]
         case "/auth/me":
+            if CommandLine.arguments.contains("--offline-saved-login-fixture") {
+                let task = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(7)) } catch { return }
+                    guard let self, let url = self.request.url, !Task.isCancelled else { return }
+                    let response = HTTPURLResponse(url: url, statusCode: 503, httpVersion: nil,
+                                                   headerFields: ["Content-Type": "application/json"])!
+                    self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                    self.client?.urlProtocol(self, didLoad: Data(#"{"detail":"temporary network failure"}"#.utf8))
+                    self.client?.urlProtocolDidFinishLoading(self)
+                }
+                workLock.lock(); if stopped { task.cancel() } else { streamTask = task }; workLock.unlock()
+                return
+            }
             if CommandLine.arguments.contains("--transient-session-fixture") {
                 Self.loginLock.lock(); Self.loginAttempts += 1; let attempt = Self.loginAttempts; Self.loginLock.unlock()
                 if attempt <= 2 { status = 503; body = ["detail": "temporary network failure"] }
@@ -129,9 +283,14 @@ final class InteractionHTTP: URLProtocol, @unchecked Sendable {
             } else if CommandLine.arguments.contains("--persistent-login-fixture") &&
                 (CommandLine.arguments.contains("--reject-saved-login") || request.value(forHTTPHeaderField: "Authorization") != "Bearer fixture-persisted-login-token") {
                 status = 401; body = ["detail": "fixture session expired"]
-            } else { body = ["id": 42, "email": "layout@fixture.invalid", "username": "布局测试", "banned": false] }
-        case "/tochat/quota": body = ["enabled": true, "models": [["id": "deepseek-flash", "name": "DeepSeek Flash", "enabled": true, "allowed": true, "modes": ["chat"], "efforts": ["low", "medium", "high"]], ["id": OfficialChatPolicy.doubaoID, "name": "Doubao Seed 2.1 Lite", "enabled": true, "allowed": true, "modes": ["chat"], "efforts": ["low", "medium", "high", "max"], "input_modalities": ["text", "image", "video"]]]]
+            } else { body = ["id": 42, "email": "layout@fixture.invalid", "username": "布局测试", "banned": CommandLine.arguments.contains("--banned-account-fixture")] }
+        case "/tochat/quota": body = ["enabled": true, "models": [["id": "deepseek-flash", "name": "DeepSeek Flash", "enabled": true, "allowed": true, "modes": ["chat"], "efforts": ["low", "medium", "high"]], ["id": "doubao-seed-2-1-lite-260915", "name": "Doubao Seed 2.1 Lite", "enabled": true, "allowed": true, "modes": ["chat"], "efforts": ["low", "medium", "high", "max"], "input_modalities": ["text", "image", "video"]]]]
         case "/tochat/v1/chat/completions", "/v1/chat/completions", "/chat/completions":
+            if CommandLine.arguments.contains("--chat-error-fixture") {
+                status = 503
+                body = ["detail": "fixture upstream error detail"]
+                break
+            }
             if CommandLine.arguments.contains("--document-draft") {
                 let payload = requestJSON(), messages = payload["messages"] as? [[String: Any]] ?? []
                 let hasDocument = messages.contains { message in
@@ -148,6 +307,7 @@ final class InteractionHTTP: URLProtocol, @unchecked Sendable {
                 return
             }
             if CommandLine.arguments.contains("--thinking-search-progress-fixture") { startThinkingSearchReply(); return }
+            if CommandLine.arguments.contains("--background-reply-fixture") { startBackgroundReply(); return }
             if CommandLine.arguments.contains("--stream-scroll-fixture") {
                 startStreamingReply()
                 return
@@ -174,7 +334,7 @@ final class InteractionHTTP: URLProtocol, @unchecked Sendable {
             let final = CommandLine.arguments.contains("--deepseek-chat-fixture") ? #"{"title":"新会话标题","annotations":[{"type":"url_citation","url_citation":{"url":"https://example.com/reference","title":"测试资料","start_index":0,"end_index":2}}]}"# : "{}"
             Self.loginLock.lock(); Self.replyAttempts += 1; let number = Self.replyAttempts; Self.loginLock.unlock()
             let answer = CommandLine.arguments.contains("--reply-versions-fixture") ? "第\(number)版回答" : "附件测试回答"
-            let payload = "data: {\"choices\":[{\"delta\":{\"content\":\"\(answer)\"}}]}\n\ndata: {\"choices\":[{\"delta\":\(final),\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+            let payload = "data: {\"choices\":[{\"delta\":{\"content\":\"\(answer)\"}}]}\n\ndata: {\"choices\":[{\"delta\":\(final),\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15}}\n\ndata: [DONE]\n\n"
             client?.urlProtocol(self, didLoad: Data(payload.utf8))
             client?.urlProtocolDidFinishLoading(self)
             return
@@ -203,7 +363,9 @@ final class InteractionHTTP: URLProtocol, @unchecked Sendable {
     }
 
     private func emitImageTool(prompt: String, reference: Bool) {
-        let arguments = String(data: try! JSONEncoder().encode(ImageToolArguments(prompt: prompt, use_reference_image: reference)), encoding: .utf8)!
+        let arguments = String(decoding: try! JSONSerialization.data(withJSONObject: [
+            "prompt": prompt, "use_reference_image": reference
+        ]), as: UTF8.self)
         let event: [String: Any] = ["choices": [["delta": ["tool_calls": [["index": 0, "id": "fixture-image-tool", "type": "function", "function": ["name": "generate_image", "arguments": arguments]]]], "finish_reason": "tool_calls"]]]
         let json = String(data: try! JSONSerialization.data(withJSONObject: event), encoding: .utf8)!
         client?.urlProtocol(self, didLoad: Data(("data: " + json + "\n\ndata: [DONE]\n\n").utf8))
@@ -238,6 +400,28 @@ final class InteractionHTTP: URLProtocol, @unchecked Sendable {
             self.client?.urlProtocolDidFinishLoading(self)
         }
         workLock.lock(); if stopped { task.cancel() } else { streamTask = task }; workLock.unlock()
+    }
+
+    private func startBackgroundReply() {
+        let task = Task { [weak self] in
+            guard let self else { return }
+            self.emit("回答已开始。")
+            do {
+                for _ in 0..<80 {
+                    let background = await MainActor.run { UIApplication.shared.applicationState == .background }
+                    if background {
+                        try await Task.sleep(for: .seconds(1))
+                        guard await MainActor.run(body: { UIApplication.shared.applicationState == .background }) else { return }
+                        self.emit("后台已继续回答。")
+                        self.emitFinish()
+                        return
+                    }
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+                self.client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
+            } catch { return }
+        }
+        workLock.withLock { if stopped { task.cancel() } else { streamTask = task } }
     }
 
     private func startThinkingSearchReply() {
@@ -324,7 +508,7 @@ struct InteractionApp: App {
             preferences.language = AppLanguage(rawValue: CommandLine.arguments[index + 1]) ?? .system
         }
         preferences.serviceURL = "https://layout.fixture.invalid"
-        if CommandLine.arguments.contains("--document-draft") {
+        if CommandLine.arguments.contains("--document-draft") || CommandLine.arguments.contains("--official-model-fixture") {
             preferences.selectModel(OfficialChatPolicy.selectionID, owner: preferences.serviceURL + "|account:42")
         }
         if CommandLine.arguments.contains("--dark") { preferences.appearance = .dark }
@@ -334,6 +518,12 @@ struct InteractionApp: App {
             : InteractionCredentials()
         if persistentLogin, CommandLine.arguments.contains("--reset-saved-login") {
             try! credentials.set(nil, for: "session." + ChatPreferences.scope(preferences.serviceURL))
+            try! credentials.set(nil, for: "recent-password-login." + ChatPreferences.scope(preferences.serviceURL))
+        }
+        if CommandLine.arguments.contains("--recent-welcome-fixture") {
+            let recent = RecentPasswordAccount(id: 42, email: "lin@fixture.invalid", displayName: "Lin")
+            try! credentials.set(String(decoding: JSONEncoder().encode(recent), as: UTF8.self),
+                                 for: "recent-password-login." + ChatPreferences.scope(preferences.serviceURL))
         }
         var customModels = [
             CustomModel(name: "同名模型", model: "fixture-a", baseURL: "https://first.fixture.invalid/v1"),
@@ -365,19 +555,29 @@ struct InteractionApp: App {
         store = database
         let apple: any AppleIntelligenceServing = CommandLine.arguments.contains("--apple-supported") ? InteractionAppleIntelligence() : AppleIntelligenceService()
         let value = AppModel(preferences: preferences, credentials: credentials, client: HTTPClient(session: URLSession(configuration: config)), store: database, apple: apple,
-                             uploads: AttachmentStore(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + "/uploads")))
+                             uploads: AttachmentStore(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + "/uploads")),
+                             regionalRouting: CommandLine.arguments.contains("--mainland-geo-fixture")
+                                || CommandLine.arguments.contains("--unavailable-geo-fixture"),
+                             aiConsent: CommandLine.arguments.contains("--ai-consent-fixture") ? nil : ApprovedAIConsentFixture())
+        if CommandLine.arguments.contains("--generation-lifecycle-fixture") {
+            value.generationLifecycle = IOSGenerationLifecycle()
+        }
         _model = StateObject(wrappedValue: value)
     }
 
     var body: some Scene {
         WindowGroup {
             Group {
-                if ready {
+                if ready, CommandLine.arguments.contains("--subscription-celebration-fixture") {
+                    SubscriptionCelebrationFixture()
+                        .environmentObject(model)
+                        .task { await model.bootstrap() }
+                } else if ready {
                     RootView().environmentObject(model).tint(ToraColor.accent)
                         .task { await prepareMedia(); await prepareFeedback(); await prepareReading() }
                         .onChange(of: model.sheet) { _, sheet in
                             if CommandLine.arguments.contains("--feedback-fixture"), !CommandLine.arguments.contains("--feedback-storage"), sheet == .models || sheet == .settings {
-                                model.banner = "当前操作暂不可用，请稍后重试。"
+                                model.banner = "操作已完成"
                             }
                         }
                 }
@@ -422,11 +622,18 @@ struct InteractionApp: App {
         await model.bootstrap()
         do { try await Task.sleep(for: .milliseconds(900)) } catch { return }
         if CommandLine.arguments.contains("--feedback-storage") { model.storageError = "设备暂时无法保存，请稍后重试。" }
-        else { model.banner = "当前操作暂不可用，请稍后重试。" }
+        else { model.banner = "操作已完成" }
     }
 
     @MainActor private func prepareReading() async {
-        guard (CommandLine.arguments.contains("--reasoning-scroll-fixture") || CommandLine.arguments.contains("--image-viewer-fixture")), !readingPrepared, let readingConversationID else { return }
+        if CommandLine.arguments.contains("--official-model-fixture"), !readingPrepared {
+            readingPrepared = true
+            await model.bootstrap()
+            model.officialModels.append(ChatModel(id: OfficialChatPolicy.deepSeekProID, name: "DeepSeek V4 Pro",
+                model: OfficialChatPolicy.deepSeekProID, source: .official, baseURL: nil, efforts: ["high", "max"], allowed: true))
+            return
+        }
+        guard (CommandLine.arguments.contains("--reasoning-scroll-fixture") || CommandLine.arguments.contains("--image-viewer-fixture") || CommandLine.arguments.contains("--sidebar-reference-fixture")), !readingPrepared, let readingConversationID else { return }
         readingPrepared = true
         await model.bootstrap()
         await model.openConversation(readingConversationID)
@@ -435,6 +642,40 @@ struct InteractionApp: App {
     @MainActor
     private func seed() async {
         let owner = "https://layout.fixture.invalid|account:42"
+        if CommandLine.arguments.contains("--sidebar-reference-fixture") {
+            let records = [("问候对话", "哈喽，你好～最近咋样啊？"), ("问候聊天", "你好！又见面啦。想聊点啥？"),
+                           ("问候交流", "你好"), ("出发前的问候", "你好，我们明天见。"), ("周末问候", "你好，周末愉快！"),
+                           ("问候回复", "你好！今天想聊点什么？"), ("早上好", "你好，我们开始吧。"),
+                           ("阅读清单", "读到这里了。"), ("旅行计划", "整理本周行程。")]
+            let files = AttachmentStore(root: FileManager.default.temporaryDirectory.appending(path: "uploads"))
+            let draw = UIGraphicsImageRenderer(size: CGSize(width: 48, height: 48))
+            let thumbnail = draw.pngData { c in UIColor.systemIndigo.setFill(); c.fill(CGRect(x: 0, y: 0, width: 48, height: 48)) }
+            let document = Data("出发前检查车次。".utf8)
+            for (index, record) in records.enumerated() {
+                var item = Conversation(owner: owner, title: record.0, modelID: OfficialChatPolicy.selectionID,
+                                        updatedAt: Date().addingTimeInterval(-Double(index * 60)))
+                item.messages = [ChatMessage(role: .user, text: "打个招呼"), ChatMessage(role: .assistant, text: record.1)]
+                if index == 0 {
+                    readingConversationID = item.id
+                    for turn in 1...16 {
+                        item.messages.append(ChatMessage(role: .user, text: "后来讨论的第 \(turn) 个问题。"))
+                        item.messages.append(ChatMessage(role: .assistant, text: "这段后续回复用于验证搜索能回到早先的命中位置。"))
+                    }
+                }
+                if index == 8 {
+                    let picture = ChatAttachment(id: UUID(), kind: .image, mimeType: "image/png", name: "行程照片.png", byteCount: thumbnail.count)
+                    let file = ChatAttachment(id: UUID(), kind: .file, mimeType: "text/plain", name: "行程清单.txt", byteCount: document.count)
+                    try! await files.restore(picture, data: thumbnail, owner: owner)
+                    try! await files.restore(file, data: document, owner: owner)
+                    item.messages[0].attachments = [picture, file]
+                    item.messages[1].citations = [ChatCitation(url: "https://example.com/guide", title: "行程参考网页", startIndex: 0, endIndex: 1)]
+                }
+                try! await store.save(item)
+                if index >= 7 { try! await store.setPinned(true, id: item.id, owner: owner) }
+            }
+            ready = true
+            return
+        }
         for i in 0..<(CommandLine.arguments.contains("--empty-history") ? 0 : 24) {
             var conversation = Conversation(owner: owner, title: "布局测试对话 \(i + 1)", modelID: OfficialChatPolicy.selectionID,
                 updatedAt: Date().addingTimeInterval(Double(-i * 60)),
@@ -469,5 +710,34 @@ struct InteractionApp: App {
             try! await store.save(conversation)
         }
         ready = true
+    }
+}
+
+private struct SubscriptionCelebrationFixture: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var showsOffers = false
+    @State private var opened = false
+
+    var body: some View {
+        NavigationStack {
+            SubscriptionQuotaView()
+                .navigationDestination(isPresented: $showsOffers) {
+                    SubscriptionOffersView(playsCelebrationEffects: !CommandLine.arguments.contains("--subscription-celebration-reduced"))
+                        .toolbar {
+                            if model.canUseAccount {
+                                ToolbarItem(placement: .topBarTrailing) {
+                                    Button("预览") {
+                                        NotificationCenter.default.post(name: AppStoreSubscriptions.activated,
+                                            object: SubscriptionActivation(id: 1, owner: model.owner, planName: "Pro"))
+                                    }
+                                    .accessibilityIdentifier("subscription-celebration-preview")
+                                }
+                            }
+                        }
+                }
+                .onAppear {
+                    if !opened { opened = true; showsOffers = true }
+                }
+        }
     }
 }

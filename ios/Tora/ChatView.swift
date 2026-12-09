@@ -2,28 +2,32 @@ import SwiftUI
 import UIKit
 import ImagePlayground
 import AVFoundation
+import GameController
 
 struct ChatView: View {
     var onToggleHistory: (() -> Void)? = nil
     var usesOverlayHistory = true
+    var showsHistoryToggle = true
     var historyToggleLabel = L10n.text("聊天历史")
     var sidebarInteractionActive = false
     var interactionAllowed = true
     var headerClearance: AppHeaderClearance? = nil
+    var contentClearance = AppHeaderClearance()
+    var topSystemInset: CGFloat = 0
     var messageLayoutWidth: CGFloat? = nil
     var layoutTransitionActive = false
+    var onComposerBottomInsetChange: (CGFloat) -> Void = { _ in }
     @ObservedObject var scrollController = ChatScrollController()
 
     @EnvironmentObject private var model: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .body) private var historyJumpThreshold: CGFloat = 64
     @Environment(\.appWindowLayout) private var windowLayout
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.isEnabled) private var inheritedEnabled
     @Environment(\.mobileRecorderFactory) private var recorderFactory
     @StateObject private var voice = MobileVoiceController()
-    @StateObject private var composerVoiceRegions = ComposerVoiceRegions()
     @StateObject private var readout = ChatReadoutController()
     @State private var composerFocus = ChatTextFocus(focused: false)
     @State private var expandedReasoning: Set<UUID> = []
@@ -35,11 +39,15 @@ struct ChatView: View {
     @State private var isUserScrolling = false
     @State private var isJumpingToBottom = false
     @State private var scrollRequest = 0
-    @State private var headerHeight: CGFloat = 76
+    @State private var headerHeight: CGFloat = 64
     @State private var composerHeight: CGFloat = 130
     @State private var pageFooterHeight: CGFloat = 15
-    @State private var keyboardVisible = false
-    private var reservedFooterHeight: CGFloat { keyboardVisible ? 0 : pageFooterHeight }
+    @State private var keyboardWindowFrame: CGRect?
+    @State private var editorFocused = false
+    @State private var showsThinking = false
+    @State private var gaugeProgressBeforePicker = 0.0
+    private var reservesReplyDisclaimerSpace: Bool { !messages.isEmpty && !composerExpanded }
+    private var reservedFooterHeight: CGFloat { reservesReplyDisclaimerSpace ? pageFooterHeight : 0 }
     @State private var isStartingConversation = false
     @State private var showsImagePlayground = false
     @State private var editingMessage: ChatMessage?
@@ -64,23 +72,43 @@ struct ChatView: View {
     private var defersOffscreenParagraphs: Bool {
         layoutTransitionActive && !voiceOverEnabled && !reduceMotion && scrollController.reflowLayout?.hasDeferredParagraphs == true
     }
+    private var visibleSearchDestination: SidebarMessageDestination? {
+        guard interactionAllowed, !layoutTransitionActive, let target = model.sidebarDestination,
+              target.conversation == model.conversation?.id else { return nil }
+        return target
+    }
+
     private var canFollowBottom: Bool {
         followsBottom && !scrollController.isAnimatingMessageJump && !layoutTransitionActive && !voiceOverEnabled && !isUserScrolling && !scrollController.isUserInteracting && !messages.isEmpty
     }
 
     var body: some View {
+        chatLifecycle
+            .imagePlaygroundSheet(isPresented: $showsImagePlayground) { url in
+                Task { await model.addGeneratedImage(from: url) }
+            }
+            .onChange(of: model.canUseAccount) { _, allowed in
+                if !allowed {
+                    cancelEditing()
+                    showsImagePlayground = false
+                    readout.invalidate()
+                    MarkdownRenderCache.clear()
+                }
+            }
+            .onChange(of: model.supportsImageGeneration) { _, supported in if !supported { showsImagePlayground = false } }
+    }
+
+    private var chatCanvas: some View {
         GeometryReader { container in
             let readingHeight = max(0, container.size.height - headerHeight - composerHeight - reservedFooterHeight)
             ScrollViewReader { proxy in
                 ZStack(alignment: .top) {
                     ScrollView {
                         Group {
-                            if model.isBootstrapping {
-                                ProgressView()
-                                    .accessibilityLabel(L10n.text("正在打开本机记录"))
-                                    .frame(maxWidth: .infinity, minHeight: readingHeight)
-                            } else if messages.isEmpty {
+                            if messages.isEmpty || !model.canUseAccount {
                                 NowView().frame(minHeight: readingHeight)
+                                    .opacity(composerExpanded ? 0 : 1)
+                                    .accessibilityHidden(composerExpanded)
                             } else {
                                 VStack(alignment: .leading, spacing: ToraLayout.messageSpacing) {
                                     // Measure long Markdown rows directly; lazy estimates can recycle visible text mid-stream.
@@ -102,6 +130,8 @@ struct ChatView: View {
                                 .padding(.bottom, 24)
                             }
                         }
+                        .padding(.leading, CGFloat(contentClearance.leading))
+                        .padding(.trailing, CGFloat(contentClearance.trailing))
                         .frame(width: messageLayoutWidth ?? container.size.width, alignment: .topLeading)
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { scrollController.contentDidMeasureWidth($0) }
                         .frame(minWidth: 0, maxWidth: .infinity, minHeight: readingHeight, alignment: .topLeading)
@@ -121,6 +151,7 @@ struct ChatView: View {
                     .contentMargins(.bottom, composerHeight + reservedFooterHeight, for: .scrollIndicators)
                     .safeAreaBar(edge: .top, spacing: 0) {
                         header
+                            .padding(.top, topSystemInset)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
                     }
                     .scrollEdgeEffectStyle(.soft, for: .top)
@@ -129,7 +160,7 @@ struct ChatView: View {
                     .defaultScrollAnchor(.top, for: .alignment)
                     .defaultScrollAnchor(.top, for: .sizeChanges)
                     .onScrollGeometryChange(for: Bool.self) { geometry in
-                        geometry.contentSize.height + geometry.contentInsets.bottom - geometry.visibleRect.maxY < 72
+                        geometry.contentSize.height + geometry.contentInsets.bottom - geometry.visibleRect.maxY < historyJumpThreshold
                     } action: { _, nearBottom in
                         geometryNearBottom = nearBottom
                     }
@@ -150,9 +181,21 @@ struct ChatView: View {
                         let interaction = scrollController.interactionGeneration
                         await Task.yield()
                         guard !Task.isCancelled, followsBottom, !messages.isEmpty,
+                              model.sidebarDestination?.conversation != model.conversation?.id,
                               !isUserScrolling, !scrollController.isUserInteracting,
                               interaction == scrollController.interactionGeneration else { return }
                         proxy.scrollTo(bottomID, anchor: .bottom)
+                    }
+                    .task(id: visibleSearchDestination?.id) {
+                        guard let target = visibleSearchDestination else { return }
+                        // Closing the phone drawer changes the scroll view's viewport.
+                        // Apply this jump after its final layout rather than during the slide.
+                        await Task.yield()
+                        guard !Task.isCancelled, target == visibleSearchDestination else { return }
+                        scrollController.stopMomentum()
+                        pauseFollowing()
+                        proxy.scrollTo(target.message, anchor: .center)
+                        model.consumedSidebarDestination(target.id)
                     }
                     .task(id: scrollRequest) {
                         guard canFollowBottom else { return }
@@ -168,6 +211,7 @@ struct ChatView: View {
                             }
                         } else { proxy.scrollTo(bottomID, anchor: .bottom) }
                     }
+                    .erasedChatView()
                     .onChange(of: scrollController.isAnimatingMessageJump) { _, active in
                         if !active && canFollowBottom { scrollRequest += 1 }
                     }
@@ -203,20 +247,21 @@ struct ChatView: View {
                         }
                     }
                     .overlay(alignment: .bottom) {
-                        LinearGradient(colors: [ToraColor.paper.opacity(0), ToraColor.paper], startPoint: .top, endPoint: .bottom)
+                        LinearGradient(colors: [ToraColor.paper.opacity(0), ToraColor.paper.opacity(0.64)], startPoint: .top, endPoint: .bottom)
                             .frame(height: composerHeight + reservedFooterHeight)
                             .allowsHitTesting(false).accessibilityHidden(true)
                     }
 
                 }
                 .overlay(alignment: .bottom) {
-                    composer
+                    composer(canvasHeight: container.size.height)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
                         .padding(.bottom, reservedFooterHeight)
                 }
                 .overlay(alignment: .bottomTrailing) {
                     // A sibling of the scroll view stays tappable while its pan is decelerating.
                     if !isNearBottom && !messages.isEmpty {
+                        let safeWidth = container.size.width - CGFloat(contentClearance.leading + contentClearance.trailing)
                         Button {
                             ToraHaptics.tap()
                             scrollController.stopMomentum()
@@ -233,41 +278,94 @@ struct ChatView: View {
                         .buttonStyle(ChromeButtonStyle())
                         .accessibilityLabel(L10n.text("回到最新消息"))
                         .accessibilityValue(isUserScrolling ? L10n.text("滚动中") : L10n.text("已暂停"))
-                        .padding(.trailing, max(0, (container.size.width - ToraLayout.composerWidth) / 2) + 6)
+                        .padding(.trailing, max(0, (safeWidth - ToraLayout.composerWidth) / 2) + 6 + CGFloat(contentClearance.trailing))
                         .padding(.bottom, composerHeight + reservedFooterHeight + 12)
                     }
                 }
             }
         }
-        .background(ToraColor.paper)
-        .preference(key: VoiceRecordingAppearanceKey.self, value: voice.isCapturing ? voice.phase == .cancelling : nil)
+        .coordinateSpace(name: "chat-composer-canvas")
+        .background(ToraColor.chatCanvas)
+    }
+
+    private var keyboardAwareChat: some View {
+        chatCanvas
         .overlay(alignment: .bottom) {
-            if voice.isCapturing { VoiceRecordingOverlay(controller: voice).transition(.opacity) }
-        }
-        .overlay(alignment: .bottom) {
-            if !keyboardVisible {
-            Text(L10n.text("AI可能会出错 请注意辨别"))
-                .font(.caption2).foregroundStyle(ToraColor.stone)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 12)
-                .frame(maxWidth: .infinity)
-                .accessibilityIdentifier("chat-ai-disclaimer")
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageFooterHeight = $0 }
-                .allowsHitTesting(false)
+            if reservesReplyDisclaimerSpace && !dictationVisible {
+                Text(L10n.text("AI可能会出错 请注意辨别"))
+                    .font(.caption2).foregroundStyle(ToraColor.stone)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity)
+                    .background(ToraColor.chatCanvas.ignoresSafeArea(edges: .bottom))
+                    .accessibilityIdentifier("chat-ai-disclaimer")
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageFooterHeight = $0 }
+                    .allowsHitTesting(false)
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notification in
-            guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
-                  let window = scrollController.scrollView?.window else { return }
-            let local = window.convert(frame, from: window.screen.coordinateSpace)
-            keyboardVisible = !window.bounds.intersection(local).isEmpty && local.height > 0
-        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification), perform: updateKeyboard)
         .onReceive(NotificationCenter.default.publisher(for: .toraDismissInlineSelection)) { notification in
             guard let window = notification.object as? UIWindow, window === scrollController.scrollView?.window else { return }
             selectingMessageID = nil
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardVisible = false }
-        .onAppear { voice.configure(recorderFactory) }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification), perform: updateKeyboard)
+        .onChange(of: composerExpanded) { _, expanded in
+            if !expanded { showsThinking = false }
+        }
+        .onChange(of: model.isSpecialEdition) { _, _ in showsThinking = false }
+    }
+
+    private func updateKeyboard(_ notification: Notification) {
+        guard notification.userInfo?[UIResponder.keyboardIsLocalUserInfoKey] as? Bool != false,
+              let window = scrollController.scrollView?.window,
+              let screen = window.windowScene?.screen else { return }
+        if let eventScreen = notification.object as? UIScreen, eventScreen !== screen { return }
+
+        let hiding = notification.name == UIResponder.keyboardWillHideNotification
+        let coverage: CGRect?
+        if hiding {
+            coverage = nil
+        } else {
+            guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+            let covered = window.bounds.intersection(window.convert(frame, from: screen.coordinateSpace))
+            coverage = covered.isEmpty ? nil : covered
+        }
+
+        let closesThinking = coverage == nil && showsThinking && (keyboardVisible || hiding)
+        guard coverage != keyboardWindowFrame || closesThinking else { return }
+        guard (coverage != nil) != keyboardVisible || closesThinking else {
+            keyboardWindowFrame = coverage
+            return
+        }
+
+        var transaction = Transaction(animation: keyboardAnimation(from: notification))
+        // Keep the composer and its bottom spacing on the keyboard timing,
+        // even when the thinking picker or dictation changes in the same update.
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            keyboardWindowFrame = coverage
+            if closesThinking { showsThinking = false }
+        }
+    }
+
+    private func keyboardAnimation(from notification: Notification) -> Animation? {
+        guard !reduceMotion,
+              let duration = (notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue,
+              duration.isFinite, duration > 0 else { return nil }
+        let curve = (notification.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.intValue
+        switch curve {
+        case UIView.AnimationCurve.linear.rawValue: return .linear(duration: duration)
+        case UIView.AnimationCurve.easeIn.rawValue: return .easeIn(duration: duration)
+        case UIView.AnimationCurve.easeOut.rawValue: return .easeOut(duration: duration)
+        default: return .easeInOut(duration: duration)
+        }
+    }
+
+    private var chatLifecycle: some View {
+        keyboardAwareChat
+        .onAppear { configureVoiceRecorder() }
+        .onChange(of: model.speechInputProvider) { _, _ in voice.cancel(model: model, leaveMode: true); configureVoiceRecorder(replace: true) }
+        .onChange(of: model.speechLocale) { _, _ in voice.cancel(model: model, leaveMode: true); configureVoiceRecorder(replace: true) }
         .onDisappear { scrollController.cancelMessageJump(); cancelEditing(); voice.cancel(model: model, leaveMode: true); readout.invalidate(); MarkdownRenderCache.clear(); ToraHaptics.suspendVoice() }
         .onChange(of: model.voiceRequestID) { _, id in voice.synchronize(requestID: id); if id != nil { readout.stop() } }
         .onChange(of: model.composerFocusRequest) { _, _ in setComposerFocus(true) }
@@ -289,7 +387,13 @@ struct ChatView: View {
             await Task.yield()
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { enteringMessage = nil }
         }
-        .onChange(of: model.identityGeneration) { _, _ in readout.invalidate(); MarkdownRenderCache.clear() }
+        .onChange(of: model.identityGeneration) { _, _ in
+            readout.invalidate()
+            MarkdownRenderCache.clear()
+        }
+        .onChange(of: model.aiDataAuthorizationRevision) { _, _ in
+            readout.invalidate()
+        }
         .onChange(of: model.generationID) { _, id in if id != nil { readout.stop() } }
         .onChange(of: model.autoReadReplies) { _, enabled in if !enabled { readout.stop() } }
         .onChange(of: model.readoutVoice) { _, _ in readout.invalidate() }
@@ -300,12 +404,15 @@ struct ChatView: View {
             readout.play(message, model: model)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
-            readout.stop(); ToraHaptics.suspendVoice()
+            readout.stop()
+            showsThinking = false
+            voice.cancel(model: model)
+            ToraHaptics.suspendVoice()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in ToraHaptics.prepareVoice() }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification).receive(on: RunLoop.main)) { _ in
             readout.stop()
-            if voice.isCapturing { voice.cancel(model: model); model.banner = L10n.text("录音被系统中断，请重试。") }
+            if voice.isCapturing { voice.cancel(model: model); model.showError() }
         }
         .onChange(of: model.sheet) { _, destination in
             if destination != nil { setComposerFocus(false); voice.cancel(model: model) }
@@ -313,11 +420,6 @@ struct ChatView: View {
         .onChange(of: sidebarInteractionActive) { _, active in
             if active { setComposerFocus(false); voice.cancel(model: model) }
         }
-        .imagePlaygroundSheet(isPresented: $showsImagePlayground) { url in
-            Task { await model.addGeneratedImage(from: url) }
-        }
-        .onChange(of: model.canUseAccount) { _, allowed in if !allowed { cancelEditing(); showsImagePlayground = false; readout.invalidate(); MarkdownRenderCache.clear() } }
-        .onChange(of: model.supportsImageGeneration) { _, supported in if !supported { showsImagePlayground = false } }
     }
 
     private func messageRow(_ message: ChatMessage) -> some View {
@@ -352,26 +454,36 @@ struct ChatView: View {
     private var header: some View {
         VStack(spacing: 0) {
             primaryHeader
-
+            if let notice = model.promotionNotice {
+                PromotionNoticeBar(notice: notice, subscribe: {
+                    ToraHaptics.tap(); setComposerFocus(false); model.sheet = .subscription
+                }, dismiss: {
+                    ToraHaptics.tap()
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { model.dismissPromotionNotice() }
+                })
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.leading, CGFloat(contentClearance.leading))
+                .padding(.trailing, CGFloat(contentClearance.trailing))
+                .transition(.opacity)
+            }
         }
     }
 
     private var primaryHeader: some View {
         GlassEffectContainer(spacing: 12) {
             HStack(spacing: 12) {
-                Button {
-                    if usesOverlayHistory { setComposerFocus(false) }
-                    voice.cancel(model: model)
-                    if let onToggleHistory { onToggleHistory() }
-                    else { ToraHaptics.selection(); model.sheet = .history }
-                } label: {
-                    Image(systemName: usesOverlayHistory ? "line.3.horizontal.decrease" : "sidebar.left")
+                if showsHistoryToggle {
+                    SidebarHeaderButton(usesOverlay: usesOverlayHistory, title: historyToggleLabel,
+                                        identifier: "chat-history-toggle") {
+                        if usesOverlayHistory { setComposerFocus(false) }
+                        voice.cancel(model: model)
+                        if let onToggleHistory { onToggleHistory() }
+                        else { ToraHaptics.selection(); model.sheet = .history }
+                    }
+                    .keyboardShortcut("s", modifiers: [.control, .command])
+                    .disabled(model.isBootstrapping || model.isStopping || isStartingConversation)
                 }
-                .buttonStyle(ChromeButtonStyle())
-                .accessibilityLabel(historyToggleLabel)
-                .accessibilityIdentifier("chat-history-toggle")
-                .keyboardShortcut("s", modifiers: [.control, .command])
-                .disabled(model.isBootstrapping || model.isStopping || isStartingConversation)
 
                 Spacer(minLength: 0)
                 if let title = model.conversation?.title {
@@ -385,10 +497,11 @@ struct ChatView: View {
 
                 headerActions
             }
+            .frame(height: ToraLayout.headerControlSize)
         }
         .padding(.leading, 22 + CGFloat(headerClearance?.leading ?? 0))
         .padding(.trailing, 16 + CGFloat(headerClearance?.trailing ?? windowLayout.headerTrailingInset))
-        .padding(.top, 22)
+        .padding(.top, ToraLayout.headerTopInset)
         .padding(.bottom, 10)
         .frame(maxWidth: .infinity)
         .environment(\.layoutDirection, .leftToRight)
@@ -401,7 +514,7 @@ struct ChatView: View {
                 model.autoReadReplies.toggle()
             } label: {
                 Image(systemName: model.autoReadReplies ? "speaker.wave.2" : "speaker.slash")
-                    .frame(width: 44, height: 44)
+                    .frame(width: ToraLayout.headerControlSize, height: ToraLayout.headerControlSize)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel(L10n.text("自动朗读"))
@@ -409,17 +522,17 @@ struct ChatView: View {
             .accessibilityHint(L10n.text("自动朗读新完成的回答"))
             .accessibilityIdentifier("chat-auto-readout")
             .accessibilityAddTraits(model.autoReadReplies ? .isSelected : [])
-            .disabled(!model.canUseAccount || model.isBootstrapping || model.isSigningOut)
+            .disabled(!model.canUseAccount || model.isBootstrapping)
 
             Button(action: startNewConversation) {
                 Image(systemName: "square.and.pencil")
-                    .frame(width: 44, height: 44)
+                    .frame(width: ToraLayout.headerControlSize, height: ToraLayout.headerControlSize)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel(L10n.text("新对话"))
             .accessibilityIdentifier("chat-new-conversation")
             .keyboardShortcut("n", modifiers: .command)
-            .accessibilityHint(model.isGenerating ? L10n.text("停止当前回答并开始新对话") : L10n.text("开始一段新的聊天"))
+            .accessibilityHint(L10n.text("开始一段新的聊天"))
             .disabled(model.isBootstrapping || model.isStopping || isStartingConversation)
         }
         .buttonStyle(.plain)
@@ -433,8 +546,8 @@ struct ChatView: View {
 
     private var messages: [ChatMessage] { model.conversation?.messages ?? [] }
 
-    private var composer: some View {
-        VStack(alignment: .leading, spacing: 4) {
+    private func composer(canvasHeight: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
             VStack(alignment: .leading, spacing: 0) {
                 if editingMessage != nil {
                     HStack {
@@ -455,135 +568,74 @@ struct ChatView: View {
                     .padding(.leading, 14).padding(.trailing, 4)
                     .background(ToraColor.mist.opacity(0.6), in: UnevenRoundedRectangle(topLeadingRadius: 18, topTrailingRadius: 18))
                     .padding(6)
-                    .composerVoiceControl(composerVoiceRegions)
                     .accessibilityIdentifier("user-message-edit-header")
                 }
                 if !composerAttachments.isEmpty {
                     MobileAttachmentStrip(attachments: composerAttachments, removable: editingMessage == nil)
-                        .composerVoiceControl(composerVoiceRegions)
                         .padding(.horizontal, 12)
                         .padding(.top, 8)
                 }
-                if voice.modeEnabled && !hasDraftContent && editingMessage == nil {
-                    HoldToSpeakInput(controller: voice, onBegin: readout.stop)
-                        .padding(.horizontal, 18)
-
-                } else {
-                    ZStack(alignment: .topLeading) {
-                        if composerText.wrappedValue.isEmpty {
-                            Text(model.isImageWorkspace ? L10n.text("描述图像") : L10n.text("输入文字或按住说话")).font(.body).foregroundStyle(ToraColor.stone)
-                                .lineLimit(1).minimumScaleFactor(0.85)
-                                .allowsHitTesting(false).accessibilityHidden(true)
-                        }
-                        ChatTextInput(text: composerText, focus: composerFocus,
-                            isEnabled: !submittingEdit && interactionAllowed && model.canUseAccount && !model.isBootstrapping && !model.isSigningOut && !isStartingConversation && (!model.isVoiceBusy || voice.isCapturing),
-                            writingTools: model.supportsWritingTools,
-                            maximumLines: dynamicTypeSize.isAccessibilitySize ? 2 : 5, send: send,
-                            isRecording: voice.isCapturing, allowsVoiceHold: editingMessage == nil,
-                            voiceRegions: composerVoiceRegions)
+                let showsPrimaryAction = model.isGeneratingInOpenConversation || hasDraftContent || editingMessage != nil
+                ComposerControlsLayout(expansion: composerExpanded ? 1 : 0, showsPrimaryAction: showsPrimaryAction) {
+                    MobileUploadButton {
+                        setComposerFocus(false)
+                        showsImagePlayground = true
                     }
-                    .padding(.horizontal, 18).padding(.vertical, 15)
-                    .frame(minWidth: 44, minHeight: 52)
-                    .contentShape(Rectangle())
-                    .simultaneousGesture(TapGesture().onEnded {
-                        if interactionAllowed && model.canUseAccount && !model.isVoiceBusy {
-                            setComposerFocus(true)
-                        }
-                    })
-                }
+                    .disabled(editingMessage != nil)
+                    .opacity(dictationVisible ? 0 : 1)
+                    .allowsHitTesting(!dictationVisible)
+                    .accessibilityHidden(dictationVisible)
+                    .layoutValue(key: ComposerSlot.self, value: .leading)
 
-                if voice.modeEnabled && !hasDraftContent && editingMessage == nil {
-                    Rectangle()
-                        .fill(ToraColor.line.opacity(0.65))
-                        .frame(height: 0.5)
-                        .padding(.horizontal, 16)
-                        .accessibilityHidden(true)
-                }
+                    composerEditor
+                        .opacity(dictationVisible ? 0 : 1)
+                        .allowsHitTesting(!dictationVisible)
+                        .accessibilityHidden(dictationVisible)
+                        .layoutValue(key: ComposerSlot.self, value: .editor)
 
-                HStack(alignment: .center, spacing: 8) {
-                    modelButton.composerVoiceControl(composerVoiceRegions)
-                    webSearchButton.composerVoiceControl(composerVoiceRegions)
-                    appleMenu.composerVoiceControl(composerVoiceRegions)
-                    Spacer(minLength: 0)
-                    Group {
-                        MobileUploadButton().disabled(editingMessage != nil)
-                        if !model.draftAttachments.isEmpty && editingMessage == nil {
-                            AttachmentVoiceHold(controller: voice) { readout.stop(); setComposerFocus(false) }
+                    if !model.composerThinkingSteps.isEmpty {
+                        ComposerControlSlot(isVisible: composerExpanded && !dictationVisible) {
+                            thinkingButton
                         }
-                        if model.isGenerating {
-                            Button {
-                                ToraHaptics.tap()
-                                Task { await model.stopGeneration() }
-                            } label: {
-                                Group {
-                                    if model.isStopping {
-                                        ProgressView().controlSize(.small).tint(ToraColor.ink)
-                                    } else {
-                                        Image(systemName: "stop.fill")
-                                            .font(.system(size: 12, weight: .semibold))
-                                    }
-                                }
-                                .foregroundStyle(ToraColor.ink)
-                                .frame(width: 36, height: 36)
-                                .background(ToraColor.mist, in: Circle())
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(model.isStopping)
-                            .accessibilityLabel(model.isStopping ? L10n.text("正在停止回答") : L10n.text("停止生成"))
-                        } else if hasDraftContent || editingMessage != nil {
-                            Button(action: send) {
-                                Image(systemName: "arrow.up")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(canSubmit ? ToraColor.accentForeground : ToraColor.stone)
-                                    .frame(width: 36, height: 36)
-                                    .background(canSubmit ? ToraColor.accent : ToraColor.mist, in: Circle())
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(!canSubmit)
-                            .keyboardShortcut(.return, modifiers: .command)
-                            .accessibilityLabel(L10n.text("发送消息"))
-                            .accessibilityIdentifier(editingMessage == nil ? "chat-send" : "user-message-edit-send")
-                        } else {
-                            MobileVoiceInput(controller: voice) { mode in if mode { readout.stop() }; setComposerFocus(!mode) }
-                        }
-                    }.composerVoiceControl(composerVoiceRegions)
+                        .layoutValue(key: ComposerSlot.self, value: .thinking)
+                    }
+
+                    ComposerControlSlot(isVisible: !dictationVisible) {
+                        dictationButton
+                    }
+                    .layoutValue(key: ComposerSlot.self, value: .dictation)
+
+                    if showsPrimaryAction {
+                        composerAction
+                            .opacity(dictationVisible ? 0 : 1)
+                            .allowsHitTesting(!dictationVisible)
+                            .accessibilityHidden(dictationVisible)
+                            .layoutValue(key: ComposerSlot.self, value: .action)
+                    }
                 }
-                .padding(.leading, 12)
-                .padding(.trailing, 10)
-                .padding(.top, 8)
-                .padding(.bottom, 8)
+                .overlay {
+                    if dictationVisible { dictationControls.transition(.opacity) }
+                }
+                .background(KeyboardDismissExclusion())
+                .animation(composerMotion, value: dictationVisible)
             }
-            .glassEffect(.regular.tint(ToraColor.composer.opacity(0.18)), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .modifier(ComposerSurface(expanded: composerExpanded))
+            .onGeometryChange(for: CGFloat.self) { geometry in
+                max(0, canvasHeight - geometry.frame(in: .named("chat-composer-canvas")).maxY)
+            } action: { onComposerBottomInsetChange($0) }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("chat-composer-surface")
-            .composerVoiceSurface(composerVoiceRegions)
-            .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .gesture(ComposerVoiceGesture(
-                enabled: inheritedEnabled && interactionAllowed && model.canUseAccount && !model.isGenerating && !model.isAppleBusy &&
-                    !model.isBootstrapping && !model.isSigningOut && !model.isImportingAttachments &&
-                    !isStartingConversation && editingMessage == nil && (!model.isVoiceBusy || voice.isCapturing),
-                capturing: voice.isCapturing, regions: composerVoiceRegions,
-                began: { voice.begin(model: model, fromEditor: true) { readout.stop(); setComposerFocus(false) } },
-                moved: { voice.drag(vertical: $0) }, ended: { voice.release(model: model) },
-                cancelled: { voice.cancel(model: model) }))
-
-            if let error = model.mediaValidationError {
-                Text(error).font(.caption).foregroundStyle(ToraColor.stone).fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 4)
-            }
 
             if let notice = composerNotice {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(notice.message)
-                        .font(.caption)
-                        .foregroundStyle(ToraColor.stone)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if let title = notice.actionTitle, let action = notice.action {
+                    if let message = notice.message {
+                        Text(message)
+                            .font(.caption)
+                            .foregroundStyle(ToraColor.stone)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else { Spacer(minLength: 0) }
+                    if let title = notice.actionTitle, let action = notice.action, !model.isSpecialEdition || action != .models {
                         Button(title) { perform(action) }
                             .font(.caption.weight(.medium))
                             .foregroundStyle(ToraColor.accentText)
@@ -595,113 +647,177 @@ struct ChatView: View {
                 .padding(.horizontal, 4)
             }
         }
-        .padding(.horizontal, 6)
-        .padding(.top, 8)
-        .padding(.bottom, 4)
         .frame(maxWidth: ToraLayout.composerWidth)
+        .padding(.horizontal, 18)
+        .padding(.top, 8)
+        .padding(.bottom, keyboardVisible ? 8 : ToraLayout.composerBottomInset)
         .frame(maxWidth: .infinity)
+        .padding(.leading, CGFloat(contentClearance.leading))
+        .padding(.trailing, CGFloat(contentClearance.trailing))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-input-composer")
+        .onChange(of: model.mediaValidationError != nil || composerNotice?.isError == true, initial: true) { _, failed in
+            if failed { model.showError() }
+        }
+        .animation(composerMotion, value: expandsWithoutKeyboard)
     }
 
-    private var modelButton: some View {
-        Button {
+    private var keyboardVisible: Bool { keyboardWindowFrame != nil }
+
+    private var composerExpanded: Bool { keyboardVisible || expandsWithoutKeyboard }
+
+    private var expandsWithoutKeyboard: Bool {
+        !dictationVisible && (showsThinking || editingMessage != nil || (editorFocused && GCKeyboard.coalesced != nil))
+    }
+
+    private var composerMotion: Animation? {
+        reduceMotion ? nil : .spring(duration: 0.38, bounce: 0.06)
+    }
+
+    private var dictationVisible: Bool { voice.phase != .idle }
+
+    private var composerEditor: some View {
+        ChatTextInput(text: composerText,
+                      placeholder: composerExpanded ? L10n.text("询问 Covey") : L10n.text("与 Covey 协作"),
+                      focus: composerFocus,
+                      isEnabled: !submittingEdit && interactionAllowed && model.canUseAccount && !model.isBootstrapping && !isStartingConversation && !model.isVoiceBusy,
+                      writingTools: model.supportsWritingTools,
+                      maximumLines: composerExpanded ? (dynamicTypeSize.isAccessibilitySize ? 2 : 5) : 1,
+                      send: send, allowsVoiceHold: false,
+                      focusChanged: { editorFocused = $0 })
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var thinkingButton: some View {
+        let progress = Double(model.composerThinkingIndex) / Double(max(1, model.composerThinkingSteps.count - 1))
+        // Keep the old reading under the picker so the sweep is visible as it closes.
+        let displayedProgress = showsThinking ? gaugeProgressBeforePicker : progress
+        return Button {
             ToraHaptics.tap()
-            setComposerFocus(false)
-            model.sheet = .models
+            if !showsThinking { gaugeProgressBeforePicker = progress }
+            showsThinking.toggle()
         } label: {
-            HStack(spacing: 5) {
-                ModelBrandIcon(model: model.selectedModel, size: 16)
-                Text(model.isImageWorkspace ? model.selectedImageModel.shortName : model.selectedModel?.name ?? L10n.text("选择模型"))
-                    .font(.footnote.weight(.medium))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
-            }
-            .foregroundStyle(ToraColor.accentText)
-            .toraComposerPicker()
+            ThinkingGauge(progress: displayedProgress)
+                .animation(reduceMotion ? nil : .spring(duration: 0.48, bounce: 0.20).delay(0.09), value: displayedProgress)
+                .foregroundStyle(.primary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(model.isGenerating || model.isBootstrapping || model.isVoiceBusy || isStartingConversation)
-        .accessibilityLabel(L10n.text("选择模型，当前为\(model.selectedModel?.name ?? L10n.text("未选择"))"))
-        .accessibilityIdentifier("chat-model-picker")
+        .disabled(model.isGenerating || model.isVoiceBusy || !interactionAllowed)
+        .accessibilityLabel(L10n.text("思考强度"))
+        .accessibilityValue(model.composerThinkingSteps.dropFirst(model.composerThinkingIndex).first?.title ?? "")
+        .accessibilityIdentifier("composer-thinking")
+        .background {
+            ThinkingPresentation(presented: showsThinking, keyboardBounds: keyboardWindowFrame, steps: model.composerThinkingSteps,
+                                 selected: model.composerThinkingIndex, choose: { index in
+                let steps = model.composerThinkingSteps
+                guard steps.indices.contains(index) else { return }
+                Task { await model.chooseComposerThinking(steps[index]) }
+            }, dismiss: { showsThinking = false })
+            .allowsHitTesting(false)
+        }
     }
 
-    @ViewBuilder
-    private var webSearchButton: some View {
-        if model.selectedModel != nil {
-            Button {
-                ToraHaptics.selection()
-                Task { await model.setWebSearchEnabled(!model.webSearchEnabled) }
-            } label: {
-                Image(systemName: "globe")
-                    .font(.system(size: 17))
-                    .foregroundStyle(model.webSearchEnabled ? ToraColor.ink : ToraColor.stone)
-                    .frame(width: 36, height: 32)
-                    .background(model.webSearchEnabled ? ToraColor.mist : .clear, in: Capsule())
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
+    private var dictationButton: some View {
+        Button {
+            voice.begin(model: model, fromEditor: true, sendWhenReady: false) {
+                showsThinking = false
+                readout.stop()
+                setComposerFocus(false)
+            }
+        } label: {
+            MicrophoneIcon().stroke(style: StrokeStyle(lineWidth: 1.9, lineCap: .round, lineJoin: .round))
+                .frame(width: 24, height: 24)
+                .foregroundStyle(.primary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(editingMessage != nil || !interactionAllowed || !model.canBeginVoiceInput)
+        .accessibilityLabel(L10n.text("语音转文字"))
+        .accessibilityIdentifier("composer-dictation")
+    }
+
+    private var dictationControls: some View {
+        HStack(spacing: 4) {
+            Button { voice.cancel(model: model) } label: {
+                composerGlyph("xmark", emphasized: false)
             }
             .buttonStyle(.plain)
-            .disabled(model.isGenerating || model.isVoiceBusy)
-            .accessibilityLabel(L10n.text("联网搜索"))
-            .accessibilityValue(model.webSearchEnabled ? L10n.text("已开启") : L10n.text("已关闭"))
+            .accessibilityLabel(L10n.text("取消"))
+            .accessibilityIdentifier("composer-cancel-dictation")
+
+            DictationMeter(samples: voice.waveformSamples, sampleTime: voice.waveformTime, listening: voice.isCapturing)
+                .frame(maxWidth: .infinity)
+                .accessibilityLabel(L10n.text("语音转文字"))
+                .accessibilityValue(model.voicePartialTranscript)
+
+            if voice.isCapturing {
+                Button { voice.release(model: model, sendWhenReady: false) } label: {
+                    composerGlyph("stop.fill", emphasized: false)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.text("完成听写"))
+                .accessibilityIdentifier("composer-finish-dictation")
+            } else {
+                ProgressView().controlSize(.small).frame(width: 44, height: 44)
+                    .accessibilityLabel(L10n.text("正在处理…"))
+            }
+            Button { voice.release(model: model, sendWhenReady: true) } label: {
+                composerGlyph("arrow.up")
+            }
+            .buttonStyle(.plain)
+            .disabled(!voice.isCapturing)
+            .accessibilityLabel(L10n.text("发送消息"))
+            .accessibilityIdentifier("composer-send-dictation")
         }
+        .padding(.horizontal, 2)
     }
 
     @ViewBuilder
-    private var appleMenu: some View {
-        if !model.isImageWorkspace && model.canUseAccount && (model.appleCapabilities.localModel || model.supportsImageGeneration) {
-            if model.isAppleBusy {
-                Button {
-                    ToraHaptics.tap()
-                    model.cancelAppleAssistance()
-                } label: {
-                    HStack(spacing: 6) { ProgressView().controlSize(.mini); Image(systemName: "xmark") }
-                        .frame(minWidth: 44, minHeight: 44)
+    private var composerAction: some View {
+        if model.isGeneratingInOpenConversation {
+            Button {
+                ToraHaptics.tap()
+                Task { await model.stopGeneration() }
+            } label: {
+                if model.isStopping {
+                    ProgressView().controlSize(.small).frame(width: 44, height: 44)
+                } else {
+                    composerGlyph("stop.fill", emphasized: false)
                 }
-                .accessibilityLabel(L10n.text("停止 Apple 智能整理"))
-            } else {
-                Menu {
-                    if model.appleCapabilities.localModel {
-                        Button(L10n.text("润色草稿"), systemImage: "pencil.and.scribble") { model.performAppleAssistance(.rewrite) }
-                            .disabled(model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        Button(L10n.text("整理对话摘要"), systemImage: "text.alignleft") { model.performAppleAssistance(.summary) }
-                            .disabled(model.conversation == nil)
-                        Button(L10n.text("提取对话待办"), systemImage: "checklist") { model.performAppleAssistance(.tasks) }
-                            .disabled(model.conversation == nil)
-                        Button(L10n.text("智能命名对话"), systemImage: "textformat") { model.performAppleAssistance(.title) }
-                            .disabled(model.conversation == nil)
-                    }
-                    if model.supportsImageGeneration {
-                        Button(L10n.text("生成配图"), systemImage: "photo.badge.plus") {
-                            ToraHaptics.tap()
-                            setComposerFocus(false)
-                            showsImagePlayground = true
-                        }
-                    }
-                } label: {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 16))
-                        .foregroundStyle(ToraColor.ink)
-                        .frame(width: 36, height: 32)
-                        .glassEffect(.regular.interactive(), in: Capsule())
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape([.interaction, .contextMenuPreview], Capsule())
-                }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .disabled(model.isGenerating || model.isVoiceBusy || model.isImportingAttachments || isStartingConversation)
-                .accessibilityLabel(L10n.text("Apple 智能操作"))
             }
+            .buttonStyle(.plain)
+            .disabled(model.isStopping)
+            .accessibilityLabel(model.isStopping ? L10n.text("正在停止回答") : L10n.text("停止生成"))
+        } else {
+            Button(action: send) { composerGlyph("arrow.up", emphasized: canSubmit) }
+                .buttonStyle(.plain)
+                .disabled(!canSubmit)
+                .keyboardShortcut(.return, modifiers: .command)
+                .accessibilityLabel(L10n.text("发送消息"))
+                .accessibilityIdentifier(editingMessage == nil ? "chat-send" : "user-message-edit-send")
         }
+    }
+
+    private func composerGlyph(_ name: String, emphasized: Bool = true) -> some View {
+        ZStack {
+            Circle().fill(emphasized ? ToraColor.controlInk : ToraColor.controlInk.opacity(0.06))
+            Image(systemName: name)
+                .font(.system(size: name == "stop.fill" ? 12 : 17, weight: .semibold))
+                .foregroundStyle(emphasized ? ToraColor.controlFace : ToraColor.controlInk)
+        }
+        .frame(width: 32, height: 32)
+        .frame(width: 44, height: 44)
+        .contentShape(Rectangle())
     }
 
     private var canSubmit: Bool {
         if let editingMessage {
             return !submittingEdit && model.canEditUserMessage(editingMessage.id) && hasDraftContent
         }
-        return !model.isCheckingImageQuota && model.canSend && !(!model.isImageWorkspace && model.selectedModel?.source == .official && model.needsVerification)
+        return model.canSend
     }
 
     private var hasDraftContent: Bool {
@@ -719,28 +835,27 @@ struct ChatView: View {
     }
 
     private var composerNotice: ComposerNotice? {
-        guard !model.isImageWorkspace else { return nil }
         guard !model.isBootstrapping else { return nil }
         guard let selected = model.selectedModel else {
             guard model.conversation != nil else { return nil }
             return ComposerNotice(
-                message: L10n.text("此对话的模型已不可用，请重新选择。"),
+                message: nil,
                 actionTitle: L10n.text("选择模型"), action: .models
             )
         }
         if !selected.allowed {
-            return ComposerNotice(message: L10n.text("当前模型不可用，请选择其他模型。"), actionTitle: L10n.text("选择模型"), action: .models)
+            return ComposerNotice(message: nil, actionTitle: L10n.text("选择模型"), action: .models)
         }
         if selected.source == .official {
             if model.account == nil {
-                return ComposerNotice(message: L10n.text("使用官方模型需要登录 Tora。"), actionTitle: L10n.text("登录 Tora"), action: .login)
+                return ComposerNotice(message: L10n.text("使用官方模型需要登录 Covey。"), actionTitle: L10n.text("登录 Covey"), action: .login)
             }
             if model.account?.banned == true {
-                return ComposerNotice(message: model.account?.banReason ?? L10n.text("此账号目前不可用。"), actionTitle: L10n.text("选择其他模型"), action: .models)
+                return ComposerNotice(message: nil, actionTitle: L10n.text("选择其他模型"), action: .models)
             }
             if !model.sessionVerified {
                 return ComposerNotice(
-                    message: model.isRefreshingModels ? L10n.text("正在确认账号连接…") : L10n.text("暂时无法确认账号连接，消息尚未发送。"),
+                    message: model.isRefreshingModels ? L10n.text("正在确认账号连接…") : nil,
                     actionTitle: model.isRefreshingModels ? nil : L10n.text("重试连接"), action: .refreshAccount
                 )
             }
@@ -749,9 +864,16 @@ struct ChatView: View {
             }
         }
         if let effort = model.reasoningEffort, !selected.efforts.contains(effort) {
-            return ComposerNotice(message: L10n.text("当前模型不支持已保存的思考强度，请重新选择模型。"), actionTitle: L10n.text("选择模型"), action: .models)
+            return ComposerNotice(message: nil, actionTitle: L10n.text("选择模型"), action: .models)
         }
         return nil
+    }
+
+    private func configureVoiceRecorder(replace: Bool = false) {
+        if model.speechInputProvider == .onDevice {
+            let locale = model.speechLocale
+            voice.configure(MobileRecorderFactory(make: { NativeSpeechRecorder(locale: locale) }), replace: replace)
+        } else { voice.configure(recorderFactory, replace: replace) }
     }
 
     private func setComposerFocus(_ focused: Bool) { composerFocus = ChatTextFocus(focused: focused) }
@@ -809,10 +931,10 @@ struct ChatView: View {
         ToraHaptics.tap()
         setComposerFocus(false)
         switch action {
-        case .models: model.sheet = .models
+        case .models: model.sheet = .settings
         case .login: model.sheet = .login
         case .verification: model.sheet = .verification
-        case .refreshAccount: Task { await model.refreshAccount() }
+        case .refreshAccount: Task { await model.refreshAccount(reportConnectionFailure: true) }
         }
     }
 
@@ -854,11 +976,63 @@ struct ChatView: View {
     }
 }
 
+/// Shown under the header in the last 48 hours of free promotional access.
+private struct PromotionNoticeBar: View {
+    let notice: PromotionNotice
+    let subscribe: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 600)) { context in
+            HStack(spacing: 12) {
+                Image(systemName: "gift")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(ToraColor.accentText)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(notice.message(now: context.date))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(ToraColor.ink)
+                    Text(L10n.text("结束后恢复原有套餐，订阅可继续使用。"))
+                        .font(.caption)
+                        .foregroundStyle(ToraColor.stone)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button(L10n.text("订阅"), action: subscribe)
+                    .font(.subheadline.weight(.semibold))
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("promotion-notice-subscribe")
+                Button(action: dismiss) {
+                    Image(systemName: "xmark")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(ToraColor.stone)
+                        .frame(width: 32, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.text("关闭"))
+                .accessibilityIdentifier("promotion-notice-dismiss")
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 4)
+            .padding(.vertical, 6)
+            .frame(maxWidth: ToraLayout.composerWidth)
+            .background(ToraColor.userBubble, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .frame(maxWidth: .infinity)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("promotion-notice")
+        }
+    }
+}
+
 private struct ComposerNotice {
     enum Action { case models, login, verification, refreshAccount }
-    var message: String
+    var message: String?
     var actionTitle: String?
     var action: Action?
+    var isError: Bool { message == nil && action == .models }
 }
 
 private struct MessageRow: View {
@@ -876,6 +1050,8 @@ private struct MessageRow: View {
     var retry: () -> Void
     @State private var copied = false
     @State private var feedbackPresented = false
+    @State private var reporting = false
+    @State private var sharePresented = false
     @State private var sourcesPresented = false
     @State private var selectedSources: [ChatCitation]?
     @State private var feedbackBusy = false
@@ -900,8 +1076,9 @@ private struct MessageRow: View {
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 12)
                                 .background(ToraColor.userBubble, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                .contentShape([.interaction, .contextMenuPreview], RoundedRectangle(cornerRadius: 18, style: .continuous))
                                 .accessibilityLabel(L10n.text("你：\(message.text)"))
-                                .modifier(MessageLongPressMenu(isEnabled: !selectingText, actions: { ownMessageMenuItems }))
+                                .modifier(MessageLongPressMenu(isEnabled: !selectingText, timestamp: message.createdAt, actions: { ownMessageMenuItems }))
                         }
                     }
                     if let attached = message.attachments, !attached.isEmpty {
@@ -921,14 +1098,19 @@ private struct MessageRow: View {
         .onChange(of: model.canUseAccount) { _, allowed in
             if !allowed { feedbackPresented = false; sourcesPresented = false; selectingText = false }
         }
-        .sheet(isPresented: $feedbackPresented) {
-            ReplyFeedbackView(messageID: message.id, initial: message.feedback).environmentObject(model)
+        .fullScreenCover(isPresented: $feedbackPresented) {
+            ReplyFeedbackView(messageID: message.id, initial: message.feedback, reporting: reporting)
+                .workspaceSidebar()
+                .environmentObject(model)
         }
-        .sheet(isPresented: $sourcesPresented) { ReplySourcesView(citations: selectedSources ?? sources) }
+        .sheet(isPresented: $sharePresented) { ActivityShareView(items: [message.text]) }
+        .fullScreenCover(isPresented: $sourcesPresented) {
+            ReplySourcesView(citations: selectedSources ?? sources).workspaceSidebar()
+        }
         .onChange(of: message.replyVersionID) { _, _ in selectingText = false; selectedText = nil }
         .task(id: copied) {
             guard copied else { return }
-            do { try await Task.sleep(for: .seconds(2)) }
+            do { try await Task.sleep(for: .milliseconds(1600)) }
             catch { return }
             copied = false
         }
@@ -942,27 +1124,35 @@ private struct MessageRow: View {
         selectingText = true
     }
 
-    private func menuAction(_ title: LocalizedPhrase, _ symbol: String, enabled: Bool = true, action: @escaping () -> Void) -> UIAction {
-        UIAction(title: L10n.text(title), image: UIImage(systemName: symbol), attributes: enabled ? [] : .disabled) { _ in action() }
+    private func menuAction(_ title: LocalizedPhrase, _ symbol: String, enabled: Bool = true, action: @escaping () -> Void) -> MessageMenuAction {
+        MessageMenuAction(title: L10n.text(title), symbol: symbol, enabled: enabled, action: action)
     }
 
-    private var ownMessageMenuItems: [UIMenuElement] {
-        [menuAction("修改", "square.and.pencil", enabled: model.canEditUserMessage(message.id)) {
-            ToraHaptics.tap(); readout.stop(); edit()
-        }, menuAction("复制", "doc.on.doc") {
-            ToraHaptics.tap(); UIPasteboard.general.string = message.text; model.banner = L10n.text("已复制")
-        }, menuAction("选择文本", "text.cursor", action: beginTextSelection)]
+    private var ownMessageMenuItems: [MessageMenuAction] {
+        [
+            menuAction("复制", "doc.on.doc") {
+                ToraHaptics.tap(); UIPasteboard.general.string = message.text; model.banner = L10n.text("已复制")
+            },
+            menuAction("编辑", "square.and.pencil", enabled: model.canEditUserMessage(message.id)) {
+                ToraHaptics.tap(); readout.stop(); edit()
+            },
+            menuAction("选择文本", "text.cursor", action: beginTextSelection),
+            menuAction("添加到记忆", "brain.head.profile") { ToraHaptics.tap(); model.remember(message.text) },
+            menuAction("分享提示", "square.and.arrow.up") { sharePresented = true },
+        ]
     }
 
-    private var replyMenuItems: [UIMenuElement] {
-        var items: [UIMenuElement] = [
+    private var replyMenuItems: [MessageMenuAction] {
+        var items = [
             menuAction("复制", "doc.on.doc") { UIPasteboard.general.string = message.text; copied = true; ToraHaptics.tap() },
             menuAction("选择文本", "text.cursor", action: beginTextSelection),
+            menuAction("分享", "square.and.arrow.up") { sharePresented = true },
             menuAction("重新生成", "arrow.clockwise", enabled: canRetry && !feedbackBusy, action: retry)
         ]
         if message.status == .complete {
+            items.append(menuAction("举报内容", "exclamationmark.bubble") { ToraHaptics.tap(); reporting = true; feedbackPresented = true })
             items.append(menuAction("有帮助", "hand.thumbsup", enabled: !feedbackBusy && !model.isGenerating, action: submitHelpful))
-            items.append(menuAction("没帮助", "hand.thumbsdown", enabled: !feedbackBusy && !model.isGenerating) { ToraHaptics.tap(); feedbackPresented = true })
+            items.append(menuAction("没帮助", "hand.thumbsdown", enabled: !feedbackBusy && !model.isGenerating) { ToraHaptics.tap(); reporting = false; feedbackPresented = true })
             if message.finishReason != "content_filter" {
                 items.append(menuAction("朗读回答", "speaker.wave.2", enabled: !model.isVoiceBusy && !model.isGenerating) { readout.toggle(message, model: model) })
             }
@@ -1010,7 +1200,8 @@ private struct MessageRow: View {
                     } else {
                         MarkdownContent(text: message.text, anchorScope: message.id, reflowLayout: reflowLayout).equatable()
                             .contentShape(Rectangle())
-                            .modifier(MessageLongPressMenu(actions: { replyMenuItems }))
+                            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 12))
+                            .modifier(MessageLongPressMenu(timestamp: message.createdAt, actions: { replyMenuItems }))
                     }
                 }
             }
@@ -1030,13 +1221,6 @@ private struct MessageRow: View {
                 .buttonStyle(.plain).accessibilityLabel(L10n.text("参考来源"))
             }
 
-            if message.status == .failed {
-                Text(message.error ?? L10n.text("回答未完成，请重试。"))
-                    .font(.footnote)
-                    .foregroundStyle(ToraColor.danger)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
             if reachedLengthLimit {
                 Text(L10n.text("回答达到长度限制，内容可能不完整。"))
                     .font(.footnote)
@@ -1045,9 +1229,7 @@ private struct MessageRow: View {
             }
 
             if message.status == .streaming {
-                if message.imageGeneration == true, model.isRenderingImage(message.id) {
-                    ImageGenerationWaitingView()
-                } else if (message.imageGeneration != true || message.text.isEmpty) && !thinkingActive && !webActivityActive {
+                if !thinkingActive && !webActivityActive {
                     ReplyGenerationDots().accessibilityLabel(isStopping ? L10n.text("正在停止…") : L10n.text("生成中…"))
                 }
             } else {
@@ -1056,7 +1238,7 @@ private struct MessageRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(L10n.text("Tora 的回答"))
+        .accessibilityLabel(L10n.text("Covey 的回答"))
     }
 
     private func thinkingTitle(at date: Date) -> Text {
@@ -1145,65 +1327,98 @@ private struct MessageRow: View {
     }
 
     private var messageActions: some View {
-        ScrollView(.horizontal) {
+        ViewThatFits(in: .horizontal) {
             HStack(spacing: 0) {
-                if message.replyVersionCount > 1 {
-                    HStack(spacing: 0) {
-                        Button { selectVersion(message.replyVersionIndex - 1) } label: {
-                            Image(systemName: "chevron.backward").frame(width: 44, height: 44)
-                        }
-                        .disabled(model.isGenerating || message.replyVersionIndex == 0)
-                        .accessibilityLabel(L10n.text("上一个回答"))
-                        Text("\(message.replyVersionIndex + 1) / \(message.replyVersionCount)")
-                            .font(.footnote.monospacedDigit()).fixedSize()
-                            .accessibilityIdentifier("reply-version-position")
-                        Button { selectVersion(message.replyVersionIndex + 1) } label: {
-                            Image(systemName: "chevron.forward").frame(width: 44, height: 44)
-                        }
-                        .disabled(model.isGenerating || message.replyVersionIndex + 1 == message.replyVersionCount)
-                        .accessibilityLabel(L10n.text("下一个回答"))
-                    }.padding(.trailing, 6)
+                replyVersions
+                replyActionButtons
+                stoppedLabel
+            }
+            .fixedSize(horizontal: true, vertical: false)
+
+            VStack(alignment: .leading, spacing: 2) {
+                replyVersions
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 44, maximum: 44), spacing: 0)], alignment: .leading, spacing: 2) {
+                    replyActionButtons
                 }
-                if !message.text.isEmpty {
-                    Button {
-                        ToraHaptics.tap(); UIPasteboard.general.string = message.text; copied = true
-                    } label: { actionIcon(copied ? "checkmark" : "doc.on.doc", selected: copied) }
-                    .accessibilityLabel(copied ? L10n.text("已复制回答") : L10n.text("复制回答"))
-                    .modifier(MessageLongPressMenu(actions: { [menuAction("选择文本", "text.cursor", action: beginTextSelection)] }))
-                }
-                if message.status == .complete && !message.text.isEmpty {
-                    Button { submitHelpful() } label: {
-                        actionIcon(message.feedback?.rating == 1 ? "hand.thumbsup.fill" : "hand.thumbsup", selected: message.feedback?.rating == 1)
-                    }
-                    .accessibilityLabel(L10n.text("有帮助"))
-                    .disabled(feedbackBusy || model.isGenerating)
-                    Button { ToraHaptics.tap(); feedbackPresented = true } label: {
-                        actionIcon(message.feedback?.rating == -1 ? "hand.thumbsdown.fill" : "hand.thumbsdown", selected: message.feedback?.rating == -1)
-                    }
-                    .accessibilityLabel(L10n.text("没帮助"))
-                    .disabled(feedbackBusy || model.isGenerating)
-                }
-                if message.status == .complete && message.finishReason != "content_filter" && !message.text.isEmpty {
-                    ChatReadoutButton(controller: readout, message: message)
-                }
-                Button(action: retry) { actionIcon("arrow.clockwise") }
-                    .accessibilityLabel(L10n.text("重新生成"))
-                    .disabled(!canRetry || feedbackBusy)
-                if model.canUseAccount && model.appleCapabilities.localModel && !message.text.isEmpty {
-                    Menu {
-                        Button(L10n.text("总结这条回答")) { model.performAppleAssistance(.summary, text: message.text) }
-                        Button(L10n.text("提取待办")) { model.performAppleAssistance(.tasks, text: message.text) }
-                    } label: { actionIcon("sparkles") }
-                    .disabled(model.isGenerating || model.isAppleBusy)
-                    .accessibilityLabel(L10n.text("使用 Apple 智能整理回答"))
-                }
-                if message.status == .stopped {
-                    Text(L10n.text("已停止")).font(.caption).padding(.trailing, 4)
-                }
+                stoppedLabel
             }
         }
-        .scrollIndicators(.hidden).frame(height: 44)
-        .buttonStyle(.plain).foregroundStyle(ToraColor.stone)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .buttonStyle(.plain)
+        .foregroundStyle(ToraColor.stone)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("reply-action-toolbar")
+    }
+
+    @ViewBuilder
+    private var replyVersions: some View {
+        if message.replyVersionCount > 1 {
+            HStack(spacing: 0) {
+                Button { selectVersion(message.replyVersionIndex - 1) } label: {
+                    Image(systemName: "chevron.backward").frame(width: 44, height: 44)
+                }
+                .disabled(model.isGenerating || message.replyVersionIndex == 0)
+                .accessibilityLabel(L10n.text("上一个回答"))
+                Text("\(message.replyVersionIndex + 1) / \(message.replyVersionCount)")
+                    .font(.footnote.monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .accessibilityIdentifier("reply-version-position")
+                Button { selectVersion(message.replyVersionIndex + 1) } label: {
+                    Image(systemName: "chevron.forward").frame(width: 44, height: 44)
+                }
+                .disabled(model.isGenerating || message.replyVersionIndex + 1 == message.replyVersionCount)
+                .accessibilityLabel(L10n.text("下一个回答"))
+            }
+            .padding(.trailing, 6)
+        }
+    }
+
+    @ViewBuilder
+    private var replyActionButtons: some View {
+        if !message.text.isEmpty {
+            Button {
+                ToraHaptics.tap(); UIPasteboard.general.string = message.text; copied = true
+            } label: { actionIcon(copied ? "checkmark" : "doc.on.doc", selected: copied)
+                    .contentTransition(.symbolEffect(.replace))
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: copied)
+            }
+            .accessibilityLabel(copied ? L10n.text("已复制回答") : L10n.text("复制回答"))
+            .modifier(MessageLongPressMenu(actions: { [menuAction("选择文本", "text.cursor", action: beginTextSelection)] }))
+        }
+        if message.status == .complete && !message.text.isEmpty {
+            Button { submitHelpful() } label: {
+                actionIcon(message.feedback?.rating == 1 ? "hand.thumbsup.fill" : "hand.thumbsup", selected: message.feedback?.rating == 1)
+            }
+            .accessibilityLabel(L10n.text("有帮助"))
+            .disabled(feedbackBusy || model.isGenerating)
+            Button { ToraHaptics.tap(); reporting = false; feedbackPresented = true } label: {
+                actionIcon(message.feedback?.rating == -1 ? "hand.thumbsdown.fill" : "hand.thumbsdown", selected: message.feedback?.rating == -1)
+            }
+            .accessibilityLabel(L10n.text("没帮助"))
+            .disabled(feedbackBusy || model.isGenerating)
+        }
+        if message.status == .complete && message.finishReason != "content_filter" && !message.text.isEmpty {
+            ChatReadoutButton(controller: readout, message: message)
+        }
+        Button(action: retry) { actionIcon("arrow.clockwise") }
+            .accessibilityLabel(L10n.text("重新生成"))
+            .disabled(!canRetry || feedbackBusy)
+        if model.canUseAccount && model.appleCapabilities.localModel && !message.text.isEmpty {
+            Menu {
+                Button(L10n.text("总结这条回答")) { model.performAppleAssistance(.summary, text: message.text) }
+                Button(L10n.text("提取待办")) { model.performAppleAssistance(.tasks, text: message.text) }
+            } label: { actionIcon("sparkles") }
+            .disabled(model.isGenerating || model.isAppleBusy)
+            .accessibilityLabel(L10n.text("使用 Apple 智能整理回答"))
+        }
+    }
+
+    @ViewBuilder
+    private var stoppedLabel: some View {
+        if message.status == .stopped {
+            Text(L10n.text("已停止")).font(.caption).padding(.trailing, 4)
+        }
     }
 
     private func actionIcon(_ name: String, selected: Bool = false) -> some View {
@@ -1286,6 +1501,7 @@ private struct MarkdownContent: View, Equatable {
             case .list(let marker, let content): value = marker + "  " + content
             case .quote(let content): value = content; color = .secondaryLabel
             case .code(_, let content): value = content; style = .subheadline; code = true
+            case .table(let table): value = table.plainText
             case .rule: value = "—"
             }
             let paragraph = NSMutableParagraphStyle()
@@ -1384,6 +1600,24 @@ private struct MarkdownContent: View, Equatable {
             .fixedSize(horizontal: false, vertical: true)
         case .code(let language, let value):
             CodeBlockView(language: language, code: value)
+        case .table(let table):
+            ScrollView(.horizontal) {
+                Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
+                    ForEach(Array(([table.headers] + table.rows).enumerated()), id: \.offset) { index, cells in
+                        GridRow {
+                            ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
+                                Text(inline(cell)).fontWeight(index == 0 ? .semibold : .regular)
+                                    .frame(minWidth: 100, maxWidth: 300, alignment: .leading)
+                                    .padding(.horizontal, 12).padding(.vertical, 10)
+                                    .background(index == 0 ? ToraColor.chrome : ToraColor.paper)
+                                    .overlay(alignment: .bottom) { Rectangle().fill(ToraColor.line).frame(height: 0.5) }
+                            }
+                        }
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay { RoundedRectangle(cornerRadius: 12).stroke(ToraColor.line, lineWidth: 0.5) }
+            }.accessibilityIdentifier("markdown-table")
         case .rule:
             Divider()
         }
@@ -1444,6 +1678,8 @@ private struct CodeBlockView: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(copied ? ToraColor.accentText : ToraColor.stone)
                 .accessibilityLabel(copied ? L10n.text("代码已复制") : L10n.text("复制代码"))
+                ShareLink(item: code) { Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).accessibilityLabel(L10n.text("分享代码"))
             }
             .padding(.horizontal, 14)
             .background(ToraColor.chrome.opacity(0.35))
@@ -1477,6 +1713,7 @@ private enum MarkdownBlock {
     case list(String, String)
     case quote(String)
     case code(String, String)
+    case table(MarkdownTable)
     case rule
 
     static func parse(_ text: String) -> [MarkdownBlock] {
@@ -1489,7 +1726,9 @@ private enum MarkdownBlock {
 
         func flushParagraph() {
             guard !paragraph.isEmpty else { return }
-            blocks.append(.paragraph(paragraph.joined(separator: "\n")))
+            let text = paragraph.joined(separator: "\n")
+            if let table = MarkdownTable.parse(text) { blocks.append(.table(table)) }
+            else { blocks.append(.paragraph(text)) }
             paragraph.removeAll(keepingCapacity: true)
         }
 
@@ -1590,4 +1829,8 @@ private enum MarkdownRenderCache {
         return value
     }
     static func clear() { parsed.removeAllObjects(); styled.removeAllObjects() }
+}
+
+private extension View {
+    func erasedChatView() -> AnyView { AnyView(self) }
 }

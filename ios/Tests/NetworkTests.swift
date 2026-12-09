@@ -5,6 +5,53 @@ import XCTest
 final class NetworkTests: XCTestCase {
     private let origin = URL(string: "https://api.fixture.invalid")!
 
+    @MainActor
+    func testGuestChatSendsOnlyTextToToraWithoutAUserSession() async throws {
+        TestURLProtocol.install { request in
+            XCTAssertEqual(request.url?.path, "/mobile/guest/chat")
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            let payload = try fixtureRequestBody(request)
+            XCTAssertEqual(Set(payload.keys), ["messages"])
+            XCTAssertEqual(payload["messages"] as? [[String: String]], [["role": "user", "content": "guest prompt"]])
+            return .stream([try fixtureDelta(text: "fixture reply", finish: "stop"), "[DONE]"])
+        }
+        var reply = ""
+        let service = GuestChatService(baseURL: origin, client: TestURLProtocol.client())
+        try await service.reply(to: [GuestMessage(role: .user, content: "guest prompt")]) { reply += $0 }
+        XCTAssertEqual(reply, "fixture reply")
+    }
+
+    func testAppStoreBindingUsesToraAuthorizationAndSubmitsTheSignedTransaction() async throws {
+        let accountToken = UUID(uuidString: "8f4a3a49-7afb-4c6f-ae50-c4d061cbd312")!
+        TestURLProtocol.install { request in
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-tora-account")
+            switch request.url?.path {
+            case "/billing/app-store/account-token":
+                return try .json(["appAccountToken": accountToken.uuidString])
+            case "/billing/app-store/transactions":
+                let body = try fixtureRequestBody(request)
+                XCTAssertEqual(body.keys.sorted(), ["signedTransaction"])
+                if body["signedTransaction"] as? String == "current.account.signature" {
+                    return try .json(["ok": true])
+                }
+                return try .json(["code": "app_store_account_mismatch", "detail": "Wrong Tora account"], status: 409)
+            default:
+                throw URLError(.unsupportedURL)
+            }
+        }
+        let service = AccountDataService(client: TestURLProtocol.client(), baseURL: origin, token: "fixture-tora-account")
+        let token = try await service.appStoreAccountToken()
+        XCTAssertEqual(token.appAccountToken, accountToken)
+        try await service.syncAppStoreTransaction("current.account.signature")
+        do {
+            try await service.syncAppStoreTransaction("other.account.signature")
+            XCTFail("A transaction bound to another account must not be acknowledged")
+        } catch let error as ChatError {
+            XCTAssertEqual(error, .http(409, "app_store_account_mismatch", "Wrong Tora account"))
+        }
+    }
+
     func testHTTPSAddressValidationAndOriginComparison() throws {
         XCTAssertEqual(try HTTPClient.httpsURL(" HTTPS://EXAMPLE.COM:443/v1/ ").absoluteString, "https://example.com/v1")
         XCTAssertEqual(try HTTPClient.httpsURL("https://example.com/", originOnly: true).absoluteString, "https://example.com")
@@ -42,37 +89,6 @@ final class NetworkTests: XCTestCase {
         for try await event in service.stream(model: model, credential: "fixture-session", messages: [WireMessage(role: .user, content: "你好")], effort: "high", messageID: "message-fixture-123", requestID: "request-fixture-123") { events.append(event) }
         XCTAssertEqual(events, [.reasoning("先思考"), .text("你好"), .text("，世界。"), .finished("stop")])
         XCTAssertEqual(TestURLProtocol.requests.count, 1)
-    }
-
-    func testDoubaoOfficialStreamUsesAuthenticatedGatewayAndThinkingSetting() async throws {
-        let model = ChatModel(id: "official-" + OfficialChatPolicy.doubaoID, name: "Doubao Seed 2.1 Lite", model: OfficialChatPolicy.doubaoID,
-                              source: .official, baseURL: nil, efforts: ["low", "medium", "high"], allowed: true)
-        XCTAssertTrue(model.supportsThinkingToggle)
-        XCTAssertFalse(model.supportsDeepSeekFeatures)
-        let service = ChatService(client: TestURLProtocol.client())
-        for thinking in [true, false] {
-            TestURLProtocol.install { request in
-                XCTAssertEqual(request.url?.absoluteString, "https://api.fixture.invalid/tochat/v1/chat/completions")
-                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer tora-session-only")
-                XCTAssertEqual(request.value(forHTTPHeaderField: "x-tochat-mode"), "chat")
-                XCTAssertEqual(request.value(forHTTPHeaderField: "x-tochat-message-id"), "reply-version-fixture")
-                let body = try fixtureRequestBody(request)
-                XCTAssertEqual(body["model"] as? String, OfficialChatPolicy.doubaoID)
-                XCTAssertEqual((body["thinking"] as? [String: String])?["type"], thinking ? "enabled" : "disabled")
-                XCTAssertEqual(body["reasoning_effort"] as? String, thinking ? "medium" : nil)
-                XCTAssertNil(body["safety_check"]); XCTAssertNil(body["tools"])
-                return .stream([try fixtureDelta(reasoning: "豆包思考摘要"), try fixtureDelta(text: "豆包回答", finish: "stop"), "[DONE]"])
-            }
-            var events: [ChatEvent] = []
-            for try await event in service.stream(model: model, credential: "tora-session-only", messages: [WireMessage(role: .user, content: "测试")],
-                effort: thinking ? "medium" : nil, messageID: "reply-version-fixture", officialBaseURL: origin, thinking: thinking) { events.append(event) }
-            XCTAssertEqual(events, [.reasoning("豆包思考摘要"), .text("豆包回答"), .finished("stop")])
-        }
-        TestURLProtocol.install { _ in try .json(["detail": "登录过期"], status: 401) }
-        do {
-            for try await _ in service.stream(model: model, credential: "expired-tora-token", messages: [], effort: nil, officialBaseURL: origin) {}
-            XCTFail("Gateway authentication failure must propagate")
-        } catch { XCTAssertTrue((error as? ChatError)?.requiresLogin == true) }
     }
 
     func testCustomStreamUsesOnlyConfiguredEndpointAndCredential() async throws {
@@ -368,18 +384,179 @@ final class NetworkTests: XCTestCase {
                 XCTAssertEqual(values["code"] as? String, "123456")
                 XCTAssertNil(values["cf-turnstile-response"])
                 XCTAssertEqual(values["password"] as? String, isRegistration ? "signup-password-fixture" : nil)
+                XCTAssertEqual(values["username"] as? String, isRegistration ? "chosen-name" : nil)
                 return try .json(["token": "email-session-fixture", "id": 999])
             }
             let service = AuthService(baseURL: origin, client: TestURLProtocol.client())
             let session: AuthSession
             if isRegistration {
-                session = try await service.signUp(email: "person@fixture.invalid", code: "123456", password: "signup-password-fixture")
+                session = try await service.signUp(email: "person@fixture.invalid", username: "chosen-name", code: "123456", password: "signup-password-fixture")
             } else {
                 session = try await service.emailLogin(email: "person@fixture.invalid", code: "123456")
             }
             XCTAssertEqual(session.profile.id, 77, "The token response must not substitute for auth/me")
             XCTAssertEqual(TestURLProtocol.requests.map { $0.url?.path }, [isRegistration ? "/auth/signup" : "/auth/email-login", "/auth/me"])
         }
+    }
+
+    func testFirstProviderSignInWaitsForUsernameBeforeLoadingTheAccount() async throws {
+        for provider in ["apple", "google"] {
+            let registrationToken = String(repeating: "ab", count: 32)
+            TestURLProtocol.install { request in
+                switch request.url?.path {
+                case "/auth/\(provider)/login":
+                    let values = try fixtureRequestBody(request)
+                    XCTAssertEqual(values["identity_token"] as? String, "fixture-id-token")
+                    XCTAssertEqual(values["challenge_id"] as? String, "fixture-challenge")
+                    XCTAssertNil(values["username"])
+                    return try .json(["registration_token": registrationToken], status: 202)
+                case "/auth/federated/register":
+                    let values = try fixtureRequestBody(request)
+                    XCTAssertEqual(values["registration_token"] as? String, registrationToken)
+                    XCTAssertEqual(values["username"] as? String, "chosen-name")
+                    XCTAssertNil(values["identity_token"])
+                    return try .json(["token": "fixture-session"])
+                case "/auth/me":
+                    XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-session")
+                    return try .json(["id": 77, "email": "person@fixture.invalid", "username": "chosen-name"])
+                default:
+                    XCTFail("Unexpected path \(request.url?.path ?? "")")
+                    throw URLError(.unsupportedURL)
+                }
+            }
+            let service = AuthService(baseURL: origin, client: TestURLProtocol.client())
+            let result: FederatedAuthResult
+            if provider == "apple" {
+                result = try await service.appleSignIn(identityToken: "fixture-id-token", challengeID: "fixture-challenge")
+            } else {
+                result = try await service.googleSignIn(identityToken: "fixture-id-token", challengeID: "fixture-challenge")
+            }
+            guard case .registration(let registration) = result else { return XCTFail("Expected a registration proof") }
+            XCTAssertEqual(TestURLProtocol.requests.map { $0.url?.path }, ["/auth/\(provider)/login"])
+            let session = try await service.completeRegistration(registration, username: "chosen-name")
+            XCTAssertEqual(session.profile.id, 77)
+            XCTAssertEqual(session.profile.displayName, "chosen-name")
+        }
+    }
+
+    func testQQRegistrationAcceptsAnAccountWithAUsernameAndNoEmail() async throws {
+        let registrationToken = String(repeating: "ef", count: 32)
+        TestURLProtocol.install { request in
+            switch request.url?.path {
+            case "/auth/qq/login":
+                let body = try fixtureRequestBody(request)
+                XCTAssertEqual(body["access_token"] as? String, "fixture-qq-token")
+                XCTAssertEqual(body["supports_optional_email"] as? String, "true")
+                return try .json(["registration_token": registrationToken, "allows_email_verification": true], status: 202)
+            case "/auth/federated/register":
+                let body = try fixtureRequestBody(request)
+                XCTAssertEqual(body["registration_token"] as? String, registrationToken)
+                XCTAssertEqual(body["username"] as? String, "qq-username")
+                XCTAssertNil(body["email"])
+                XCTAssertNil(body["code"])
+                return try .json(["token": "fixture-session"])
+            case "/auth/me":
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-session")
+                return try .json(["id": 77, "username": "qq-username", "email": ""])
+            default:
+                throw URLError(.unsupportedURL)
+            }
+        }
+        let service = AuthService(baseURL: origin, client: TestURLProtocol.client())
+        guard case .registration(let proof) = try await service.qqSignIn(accessToken: "fixture-qq-token") else {
+            return XCTFail("QQ authorization must ask for a username before creating an account")
+        }
+        XCTAssertTrue(proof.allowsEmailVerification)
+        XCTAssertFalse(proof.requiresEmailVerification)
+        let session = try await service.completeRegistration(proof, username: "qq-username")
+        XCTAssertEqual(session.profile.displayName, "qq-username")
+        XCTAssertEqual(session.profile.email, "")
+    }
+
+    func testAccountDeletionCanSendQQConfirmationWithoutAnEmailCode() async throws {
+        TestURLProtocol.install { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-session")
+            switch request.url?.path {
+            case "/account/deletion/capability":
+                return try .json(["appleRequired": false, "revocationAvailable": false, "emailRequired": false])
+            case "/account":
+                XCTAssertEqual(request.httpMethod, "DELETE")
+                let body = try fixtureRequestBody(request)
+                XCTAssertEqual(body["confirmation"] as? String, "DELETE")
+                XCTAssertEqual(body["qqAccessToken"] as? String, "fixture-qq-deletion")
+                XCTAssertEqual(body["code"] as? String, "")
+                XCTAssertNil(body["appleProof"])
+                return try .json(["ok": true])
+            default:
+                throw URLError(.unsupportedURL)
+            }
+        }
+        let service = MobilePlatformService(client: TestURLProtocol.client(), baseURL: origin, token: "fixture-session")
+        let capability = try await service.deletionCapability()
+        XCTAssertFalse(capability.requiresEmailCode)
+        try await service.deleteAccount(code: "", qqAccessToken: "fixture-qq-deletion")
+    }
+
+    func testUsernameValidationFollowsTheRegistrationContract() {
+        XCTAssertEqual(AuthInputPolicy.username("  真寻_23  "), "真寻_23")
+        XCTAssertEqual(AuthInputPolicy.username(String(repeating: "a", count: 32))?.count, 32)
+        for invalid in [" ", "a", "tora@example.invalid", "two words", "🧪", String(repeating: "a", count: 33)] {
+            XCTAssertNil(AuthInputPolicy.username(invalid))
+        }
+    }
+
+    func testGitHubCallbackStaysBoundToTheOriginalAuthorizationAndUsesTheRegistrationFlow() async throws {
+        let state = String(repeating: "a", count: 64)
+        let handoff = String(repeating: "f", count: 64)
+        var authorize = URLComponents(string: "https://github.com/login/oauth/authorize")!
+        authorize.queryItems = [
+            URLQueryItem(name: "client_id", value: "Ov23liyHK0cQGPcKBqmO"),
+            URLQueryItem(name: "redirect_uri", value: "https://api.cogniticteam.com/auth/github/callback"),
+            URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "scope", value: "user:email"),
+            URLQueryItem(name: "state", value: state),
+            URLQueryItem(name: "code_challenge", value: String(repeating: "a", count: 43)),
+            URLQueryItem(name: "code_challenge_method", value: "S256")
+        ]
+        let address = try XCTUnwrap(authorize.string)
+        TestURLProtocol.install { request in
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            switch request.url?.path {
+            case "/auth/github/start":
+                return try .json(["authorization_url": address, "state": state, "handoff_token": handoff])
+            case "/auth/github/login":
+                let values = try fixtureRequestBody(request)
+                XCTAssertEqual(values["code"] as? String, "fixture-code")
+                XCTAssertEqual(values["state"] as? String, state)
+                XCTAssertEqual(values["handoff_token"] as? String, handoff)
+                return try .json(["registration_token": String(repeating: "e", count: 64)], status: 202)
+            default:
+                XCTFail("Unexpected GitHub login request")
+                throw URLError(.unsupportedURL)
+            }
+        }
+        let service = AuthService(baseURL: origin, client: TestURLProtocol.client())
+        let flow = try await service.beginGitHubSignIn()
+        XCTAssertTrue(flow.isValid)
+        for address in [
+            "cognitic-tora://auth/github?state=another&code=fixture-code",
+            "cognitic-tora://auth/wrong?state=\(state)&code=fixture-code",
+            "cognitic-tora://auth/github?state=\(state)&code=a&code=b",
+            "cognitic-tora://auth/github?state=\(state)&error=access_denied"
+        ] {
+            do {
+                _ = try await service.completeGitHubSignIn(flow, callback: XCTUnwrap(URL(string: address)))
+                XCTFail("Rejected callbacks must never contact the server")
+            } catch {
+                XCTAssertEqual(TestURLProtocol.requests.count, 1)
+            }
+        }
+        let callback = try XCTUnwrap(URL(string: "cognitic-tora://auth/github?state=\(state)&code=fixture-code"))
+        guard case .registration(let registration) = try await service.completeGitHubSignIn(flow, callback: callback) else {
+            return XCTFail("A new GitHub identity must wait for a username")
+        }
+        XCTAssertEqual(registration.baseURL, origin)
+        XCTAssertEqual(TestURLProtocol.requests.map { $0.url?.path }, ["/auth/github/start", "/auth/github/login"])
     }
 
     func testLoginTokenCannotBypassMeFailureOrStableIdentityValidation() async throws {

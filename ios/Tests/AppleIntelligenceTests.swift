@@ -43,7 +43,7 @@ final class AppleIntelligenceTests: XCTestCase {
         let saved = AuthSession(token: fixtureSessionToken, profile: fixtureProfile())
         try credentials.set(String(decoding: JSONEncoder().encode(saved), as: UTF8.self), for: fixtureSessionKey())
         let model = AppModel(preferences: preferences, credentials: credentials, client: TestURLProtocol.client(),
-                             databaseURL: directory.appending(path: "cold.sqlite3"), apple: FixtureAppleIntelligence())
+                             databaseURL: directory.appending(path: "cold.sqlite3"), apple: FixtureAppleIntelligence(), aiConsent: ApprovedAIConsentFixture())
         async let first: Void = model.bootstrap()
         async let second: Void = model.bootstrap()
         _ = await (first, second)
@@ -272,7 +272,7 @@ final class AppleIntelligenceTests: XCTestCase {
         preferences.serviceURL = fixtureServiceURL.absoluteString
         let apple = FixtureAppleIntelligence()
         let model = AppModel(preferences: preferences, credentials: MemoryCredentials(), client: TestURLProtocol.client(), databaseURL: url, store: store,
-                             apple: apple, images: GeneratedImageStore(root: directory.appending(path: "images")))
+                             apple: apple, images: GeneratedImageStore(root: directory.appending(path: "images")), aiConsent: ApprovedAIConsentFixture())
         await model.bootstrap()
         try await model.acceptSession(AuthSession(token: fixtureSessionToken, profile: fixtureProfile()), from: fixtureServiceURL)
         return (model, apple, store, directory)

@@ -90,11 +90,7 @@ struct GeneratedChatImageView: View {
                     .accessibilityLabel(L10n.text("生成的图片"))
                     .onTapGesture { ToraHaptics.tap(); showsViewer = true }
                     .accessibilityAction { showsViewer = true }
-            } else if failed {
-                Label(L10n.text("无法读取此设备保存的配图"), systemImage: "photo.badge.exclamationmark")
-                    .font(.footnote)
-                    .foregroundStyle(ToraColor.stone)
-            } else { ProgressView().frame(minHeight: 100) }
+            } else if !failed { ProgressView().frame(minHeight: 100) }
         }
         .task(id: model.owner + id.uuidString) {
             image = nil
@@ -104,13 +100,13 @@ struct GeneratedChatImageView: View {
                 let bytes = try await model.generatedImageData(id)
                 try Task.checkCancellation()
                 guard owner == model.owner, model.canUseAccount else { return }
-                guard let value = UIImage(data: bytes) else { failed = true; return }
+                guard let value = UIImage(data: bytes) else { failed = true; model.showError(); return }
                 image = value
-            } catch { if owner == model.owner, !Task.isCancelled { failed = true } }
+            } catch { if owner == model.owner, !Task.isCancelled { failed = true; model.show(error) } }
         }
         .onChange(of: model.owner) { _, _ in image = nil }
         .fullScreenCover(isPresented: $showsViewer) {
-            ChatImageViewer(initial: .generated(id))
+            ChatImageViewer(initial: .generated(id)).workspaceSidebar()
         }
     }
 }

@@ -4,8 +4,10 @@ from pathlib import Path
 import collections,json,re,subprocess,tempfile,platform
 ROOT=Path(__file__).resolve().parents[2]
 manifest=json.loads((ROOT/'ios/localization-manifest.json').read_text())['strings']
-codes=['en','en-GB','zh-Hans','zh-HK','zh-Hant','ja','ko','fr','de','it','ar','es','pt','ru','hi']
+codes=['en','en-GB','zh-Hans','zh-HK','zh-Hant']
 errors=[]
+actual={path.stem for path in (ROOT/'ios/Tora/Resources').glob('*.lproj')}
+if actual!=set(codes):errors.append('Unexpected language bundles: '+repr(sorted(actual ^ set(codes))))
 def tokens(s):return sorted(re.findall(r'%(?:\d+\$)?@|%%',s))
 for code in codes:
  folder=ROOT/'ios/Tora/Resources'/(code+'.lproj')
@@ -32,7 +34,7 @@ with tempfile.TemporaryDirectory(prefix='tora-localization-audit-') as temporary
   return re.sub(r'\\(u\{[0-9a-fA-F]+\}|[nrt0"\x27\\])',lambda m:chr(int(m[1][2:-1],16)) if m[1].startswith('u{') else {'n':'\n','r':'\r','t':'\t','0':'\0','"':'"',"'":"'",'\\':'\\'}[m[1]],s)
  for row in json.loads(inventory.read_text()):
   source=Path(row['file']).read_bytes();prefix=source[:row['start']].rstrip()
-  if prefix.endswith(b'L10n.text('):
+  if prefix.endswith((b'L10n.text(', b'L10n.runtime(', b'menuAction(')):
    key=decode(row['key'])
    if row['arguments']:key=re.sub(r'%(?!\d+\$@)','%%',key)
    if key not in manifest:errors.append(Path(row['file']).name+': unregistered '+key)

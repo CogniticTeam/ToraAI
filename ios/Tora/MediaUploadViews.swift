@@ -23,6 +23,7 @@ struct PickedMobileMedia: Transferable {
 }
 
 struct MobileUploadButton: View {
+    var createImage: () -> Void
     @EnvironmentObject private var model: AppModel
     @State private var showsPhotos = false
     @State private var showsFiles = false
@@ -36,29 +37,55 @@ struct MobileUploadButton: View {
 
     var body: some View {
         let capabilities = model.selectedModel?.media ?? MediaCapabilities()
+        let uploadsUnavailable = model.isAppleBusy || model.draftAttachments.count >= MediaInputPolicy.maximumCount
         Group {
-            if capabilities.canUpload && model.canUseAccount {
+            if model.canUseAccount {
                 Menu {
                     if capabilities.images {
                         Button(L10n.text("拍照"), systemImage: "camera") { openCamera() }
+                            .disabled(uploadsUnavailable)
                     }
                     if capabilities.images || capabilities.videos {
                         Button(L10n.text("相册"), systemImage: "photo.on.rectangle") {
                             context = model.draftInputContext(); selected = []; showsPhotos = true; ToraHaptics.tap()
                         }
+                        .disabled(uploadsUnavailable)
                     }
-                    Button(L10n.text("文件"), systemImage: "folder") {
-                        context = model.draftInputContext(); showsFiles = true; ToraHaptics.tap()
+                    if capabilities.canUpload {
+                        Button(L10n.text("文件"), systemImage: "folder") {
+                            context = model.draftInputContext(); showsFiles = true; ToraHaptics.tap()
+                        }
+                        .disabled(uploadsUnavailable)
+                    }
+                    if model.isAppleBusy {
+                        Button(L10n.text("停止 Apple 智能整理"), systemImage: "stop.circle") { model.cancelAppleAssistance() }
+                    } else if model.appleCapabilities.localModel {
+                        Section(L10n.text("Apple 智能操作")) {
+                            Button(L10n.text("润色草稿"), systemImage: "pencil.and.scribble") { model.performAppleAssistance(.rewrite) }
+                                .disabled(model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            Button(L10n.text("整理对话摘要"), systemImage: "text.alignleft") { model.performAppleAssistance(.summary) }
+                                .disabled(model.conversation == nil)
+                            Button(L10n.text("提取对话待办"), systemImage: "checklist") { model.performAppleAssistance(.tasks) }
+                                .disabled(model.conversation == nil)
+                            Button(L10n.text("智能命名对话"), systemImage: "textformat") { model.performAppleAssistance(.title) }
+                                .disabled(model.conversation == nil)
+                        }
+                    }
+                    if model.supportsImageGeneration {
+                        Button(L10n.text("生成配图"), systemImage: "photo.badge.plus", action: createImage)
+                    }
+                    if !capabilities.canUpload && !model.appleCapabilities.localModel && !model.supportsImageGeneration && !model.isAppleBusy {
+                        Text(L10n.text("当前模型仅支持文字输入。"))
                     }
                 } label: {
                     Group { if loading || model.isImportingAttachments { ProgressView().controlSize(.mini) } else { Image(systemName: "plus") } }
-                        .font(.system(size: 19))
-                        .foregroundStyle(ToraColor.ink)
+                        .font(.system(size: 21, weight: .medium))
+                        .foregroundStyle(.primary)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(model.isGenerating || model.isVoiceBusy || model.isAppleBusy || loading || model.draftAttachments.count >= MediaInputPolicy.maximumCount)
+                .disabled(model.isGenerating || model.isVoiceBusy || loading)
                 .accessibilityLabel(L10n.text("添加附件"))
             }
         }
@@ -69,7 +96,7 @@ struct MobileUploadButton: View {
                 showsCamera = false
                 switch result {
                 case .success(let url): if let url, let context { importFiles([url], context: context, ownedTemporary: true) }
-                case .failure: model.banner = L10n.text("无法保存拍摄的照片，请重试。")
+                case .failure(let error): model.show(error)
                 }
             }
             .ignoresSafeArea()
@@ -79,12 +106,12 @@ struct MobileUploadButton: View {
             switch result {
             case .success(let urls):
                 guard urls.count <= MediaInputPolicy.maximumCount - model.draftAttachments.count else {
-                    model.banner = L10n.text("每次最多添加 6 个附件，请减少选择后重试。")
+                    model.showError()
                     return
                 }
                 importFiles(urls, context: context)
             case .failure(let error):
-                if (error as NSError).code != NSUserCancelledError { model.banner = L10n.text("未能读取所选文件，请重试。") }
+                if (error as NSError).code != NSUserCancelledError { model.show(error) }
             }
         }
         .onChange(of: selected) { _, items in
@@ -101,7 +128,7 @@ struct MobileUploadButton: View {
                         guard let file = try await item.loadTransferable(type: PickedMobileMedia.self) else { throw ChatError.storage }
                         defer { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }
                         await model.importAttachment(from: file.url, context: context)
-                    } catch { if !Task.isCancelled, model.owner == context.owner { model.banner = (error as? ChatError)?.localizedDescription ?? L10n.text("无法读取所选图片或视频，请重试。") } }
+                    } catch { if !Task.isCancelled, model.owner == context.owner { model.show(error) } }
                 }
             }
         }
@@ -127,7 +154,7 @@ struct MobileUploadButton: View {
 
     private func openCamera() {
         ToraHaptics.tap()
-        guard UIImagePickerController.isSourceTypeAvailable(.camera) else { model.banner = L10n.text("当前设备没有可用相机。"); return }
+        guard UIImagePickerController.isSourceTypeAvailable(.camera) else { model.showError(); return }
         let request = model.draftInputContext()
         context = request
         cameraPermission?.cancel()
@@ -135,7 +162,7 @@ struct MobileUploadButton: View {
             let allowed = await AVCaptureDevice.requestAccess(for: .video)
             guard !Task.isCancelled, model.draftInputContext() == request else { return }
             if allowed { showsCamera = true }
-            else { model.banner = L10n.text("请在系统设置中允许 Tora 使用相机后重试。") }
+            else { model.showError() }
         }
     }
 
@@ -155,7 +182,7 @@ struct MobileUploadButton: View {
     }
 }
 
-private struct CameraCapture: UIViewControllerRepresentable {
+struct CameraCapture: UIViewControllerRepresentable {
     var completion: (Result<URL?, Error>) -> Void
     func makeCoordinator() -> Coordinator { Coordinator(completion: completion) }
     func makeUIViewController(context: Context) -> UIImagePickerController {
@@ -228,7 +255,11 @@ private struct AttachmentThumbnail: View {
         HStack(spacing: 6) {
             if let image { Image(uiImage: image).resizable().scaledToFill().frame(width: 54, height: 54).clipped().clipShape(RoundedRectangle(cornerRadius: 8)) }
             else { Image(systemName: attachment.kind == .video ? "film" : attachment.kind == .image ? "photo" : "doc").frame(width: 30, height: 44) }
-            Text(attachment.name).font(.caption).lineLimit(2).frame(maxWidth: 100, alignment: .leading)
+            Text(attachment.name)
+                .font(.caption)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: 118, alignment: .leading)
         }
         .foregroundStyle(ToraColor.ink)
         .task(id: model.owner + attachment.id.uuidString) {
@@ -241,7 +272,7 @@ private struct AttachmentThumbnail: View {
         .contentShape(Rectangle())
         .onTapGesture { if image != nil { ToraHaptics.tap(); showsViewer = true } }
         .fullScreenCover(isPresented: $showsViewer) {
-            ChatImageViewer(initial: .attachment(attachment))
+            ChatImageViewer(initial: .attachment(attachment)).workspaceSidebar()
         }
     }
 }

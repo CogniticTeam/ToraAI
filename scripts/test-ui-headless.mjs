@@ -156,8 +156,8 @@ await page.route('https://api.cogniticteam.com/models', (route) => route.fulfill
       '手动语言偏好应在刷新后覆盖系统语言');
     out.push('手动语言偏好持久化: true（zh-CN 系统保持 en-US）');
     await page.waitForFunction(() => {
-      const last = document.querySelector('.chat-greeting-character:last-child');
-      return !last || getComputedStyle(last).opacity === '1';
+      const greeting = document.querySelector('[data-chat-greeting]');
+      return !greeting || getComputedStyle(greeting).opacity === '1';
     });
     await page.screenshot({ path: '/tmp/tora-shot-1-home.png' });
     shots.push('主应用');

@@ -1,4 +1,4 @@
-// 隔离 ASAPI 与浏览器状态：验证主题页、预设/空白/自定义背景、重启持久化。
+// 隔离 ASAPI 与浏览器状态：验证主题页、纯色/自定义背景、旧预设回退与重启持久化。
 import { strict as assert } from 'node:assert';
 import { createRequire } from 'node:module';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
@@ -58,7 +58,13 @@ try {
 	}, base);
 	await page.reload({ waitUntil: 'domcontentloaded' });
 	await page.locator('#tour-chat-input').first().waitFor({ state: 'visible' });
-	assert.equal(await page.evaluate(() => document.documentElement.dataset.appBackground), 'lavender');
+	assert.equal(await page.evaluate(() => document.documentElement.dataset.appBackground), 'none');
+	assert.equal(await page.locator('.app-wallpaper').first().evaluate(el => getComputedStyle(el).backgroundImage), 'none');
+	await page.evaluate(() => {
+		localStorage.setItem('tora.background', 'midnight');
+		window.dispatchEvent(new Event('tora:background-changed'));
+	});
+	assert.equal(await page.evaluate(() => document.documentElement.dataset.appBackground), 'none', '旧版内置背景偏好应回退为纯色');
 
 	await page.getByRole('button', { name: /theme-test/i }).first().click();
 	await page.getByText('设置', { exact: true }).first().click();
@@ -112,26 +118,26 @@ try {
 	await page.waitForTimeout(350);
 	await page.screenshot({ path: '/tmp/tora-theme-settings-light.png' });
 
-	await page.getByRole('button', { name: '雾蓝' }).click();
-	assert.equal(await page.evaluate(() => localStorage.getItem('tora.background')), 'mist');
-	assert.equal(await page.evaluate(() => document.documentElement.dataset.appBackground), 'mist');
+	for (const name of ['柔紫', '雾蓝', '暖灰', '深夜']) {
+		assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, `不应再显示内置背景：${name}`);
+	}
 	await page.getByRole('button', { name: '无背景' }).click();
+	assert.equal(await page.evaluate(() => localStorage.getItem('tora.background')), 'none');
 	assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.app-wallpaper')).backgroundImage), 'none');
-	await page.getByRole('button', { name: '深夜' }).click();
-	assert.equal(await page.evaluate(() => document.documentElement.dataset.appBackground), 'midnight');
 	await page.getByRole('button', { name: '深色', exact: true }).click();
 	assert.equal(await page.evaluate(() => document.documentElement.classList.contains('dark')), true);
-	await page.waitForFunction(()=>[...document.querySelectorAll('.app-wallpaper')].every(el=>getComputedStyle(el).backgroundColor==='rgb(27, 27, 26)'));
-	assert.equal(await page.locator('[data-sidebar=footer]').evaluate(el=>getComputedStyle(el.parentElement).backgroundColor),'rgb(27, 27, 26)');
-	assert.ok(await page.locator('.app-wallpaper').last().evaluate(el=>getComputedStyle(el).backgroundImage.includes('tora-midnight.jpg')),'原有深色预设背景应恢复显示');
+	const canvasColor = await page.locator('.app-wallpaper').first().evaluate(el => getComputedStyle(el).backgroundColor);
+	await page.waitForFunction(color => [...document.querySelectorAll('.app-wallpaper')].every(el => getComputedStyle(el).backgroundColor === color), canvasColor);
+	assert.equal(await page.locator('[data-sidebar=footer]').evaluate(el => getComputedStyle(el.parentElement).backgroundColor), canvasColor);
+	assert.ok(await page.locator('.app-wallpaper').last().evaluate(el => getComputedStyle(el).backgroundImage === 'none'), '深色模式也应保持纯色背景');
 	await page.waitForTimeout(200);
 	await page.screenshot({ path: '/tmp/tora-theme-settings-dark.png' });
 
 	const uploadInput = page.locator('input[type="file"][accept="image/png,image/jpeg,image/webp"]');
 	await uploadInput.setInputFiles({ name: 'invalid.txt', mimeType: 'text/plain', buffer: Buffer.from('not an image') });
 	await page.getByRole('alert').getByText('请选择 PNG、JPEG 或 WebP 图片').waitFor({ state: 'visible' });
-	assert.equal(await page.evaluate(() => document.documentElement.dataset.appBackground), 'midnight', '无效文件不得改变背景');
-	const customFile = join(process.cwd(), 'packages/desktop/frontend/public/images/tora-soft-backdrop.jpg');
+	assert.equal(await page.evaluate(() => document.documentElement.dataset.appBackground), 'none', '无效文件不得改变背景');
+	const customFile = join(process.cwd(), 'packages/desktop/frontend/public/icon.png');
 	await uploadInput.setInputFiles(customFile);
 	await page.waitForFunction(() => document.documentElement.dataset.appBackground === 'custom');
 	await page.waitForFunction(()=>[...document.querySelectorAll('.app-wallpaper')].every(el=>getComputedStyle(el).backgroundImage.includes('data:image/jpeg')));
@@ -172,7 +178,7 @@ try {
 	await page.getByTestId('session-import-dialog').waitFor({ state: 'hidden' });
 	assert.deepEqual(runtimeRequests,[],'设置页不应读取或改写内部运行配置');
 	assert.deepEqual(errors, [], `页面脚本错误：${errors.join(' | ')}`);
-	console.log('主题页、预设背景、无背景、自定义导入与移除、深浅色及重载持久化：通过');
+	console.log('主题页、旧预设回退、纯色背景、自定义导入与移除、深浅色及重载持久化：通过');
 } finally {
 	await browser.close();
 	server.closeAllConnections?.();

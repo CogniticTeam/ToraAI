@@ -1,0 +1,14 @@
+/* Share extension strings. */
+"发送到 Covey" = "Send to Covey";
+"取消" = "Cancel";
+"发送" = "Send";
+"完成" = "Done";
+"想让 Covey 做什么？（可选）" = "What should Covey do? (optional)";
+"会在 Covey 中新建对话并带入这些内容，由你确认后再发送。" = "Covey opens a new conversation with this content. Nothing is sent until you tap Send there.";
+"没有可以发送到 Covey 的内容。支持文字、链接、图片、PDF 和文本文件。" = "Nothing here can be sent to Covey. Text, links, images, PDFs and text files are supported.";
+"暂时无法发送到 Covey，请稍后再试。" = "Can’t send to Covey right now. Try again later.";
+"已交给 Covey。打开 Covey 即可继续。" = "Handed to Covey. Open Covey to continue.";
+"未命名文件" = "Untitled file";
+"有 %d 项无法添加（类型不支持、文件过大或超过 6 个）。" = "%d items couldn’t be added (unsupported type, too large, or more than 6).";
+"已收到分享的内容" = "Shared to Covey";
+"轻点在 Covey 中继续。" = "Tap to continue in Covey.";

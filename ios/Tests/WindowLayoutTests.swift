@@ -13,13 +13,12 @@ final class WindowLayoutTests: XCTestCase {
     }
 
     func testTabletAndExpandedWindowsUseTwoColumns() {
-        for width in [720.0, 744, 768, 834, 1024, 1180, 1366] {
+        for width in [720.0, 744, 768, 834, 951, 1024, 1180, 1366] {
             let layout = AppWindowLayout(width: width)
             XCTAssertTrue(layout.usesDockedSidebar)
             XCTAssertTrue(layout.hasDockedSidebar(collapsed: false))
             XCTAssertFalse(layout.hasOverlayHistory(open: true))
-            XCTAssertGreaterThanOrEqual(layout.dockedSidebarWidth, 260)
-            XCTAssertLessThanOrEqual(layout.dockedSidebarWidth, 320)
+            XCTAssertEqual(layout.dockedSidebarWidth / width, 960.0 / 2853.0, accuracy: 0.001)
             XCTAssertGreaterThanOrEqual(layout.chatWidth(sidebarCollapsed: false), 459)
             XCTAssertEqual(layout.chatWidth(sidebarCollapsed: false) + layout.dockedSidebarWidth + 1, width, accuracy: 0.001)
             XCTAssertEqual(layout.chatOffset(sidebarCollapsed: false, historyOpen: false), layout.dockedSidebarWidth + 1)
@@ -32,6 +31,16 @@ final class WindowLayoutTests: XCTestCase {
         XCTAssertEqual(layout.chatWidth(sidebarCollapsed: true), 1024)
         XCTAssertEqual(layout.chatOffset(sidebarCollapsed: true, historyOpen: true), 0)
         XCTAssertTrue(layout.historyVisible(collapsed: false, open: false))
+    }
+
+    func testResizingExpandedWindowFillsTheCurrentViewportAtEverySidebarPosition() {
+        for width in [681.0, 765, 820, 853, 891, 951] {
+            let layout = AppWindowLayout(width: width, expandedHandset: true)
+            for progress in [0.0, 0.25, 0.5, 1.0] {
+                let left = layout.chatOffset(historyProgress: progress)
+                XCTAssertEqual(left + layout.chatWidth(historyProgress: progress), width, accuracy: 0.001)
+            }
+        }
     }
 
     func testCompactHeightDoesNotCreatePhoneLandscapeColumns() {
@@ -63,13 +72,13 @@ final class WindowLayoutTests: XCTestCase {
         XCTAssertEqual(layout.authenticationHeight(available: 1200), 860)
         XCTAssertEqual(layout.authenticationHeight(available: 420), 420)
         XCTAssertTrue(layout.usesDockedSidebar)
-        XCTAssertEqual(layout.chatWidth(sidebarCollapsed: false), 736)
+        XCTAssertEqual(layout.chatWidth(sidebarCollapsed: false), 678)
     }
 
     func testAuthenticationIsBoundedAndStillFitsSmallWindows() {
         XCTAssertEqual(AppWindowLayout(width: 320).authenticationWidth, 320)
         XCTAssertEqual(AppWindowLayout(width: 393).authenticationWidth, 393)
-        XCTAssertEqual(AppWindowLayout(width: 1024).authenticationWidth, 560)
+        XCTAssertEqual(AppWindowLayout(width: 1024).authenticationWidth, 652)
         XCTAssertEqual(AppWindowLayout(width: 1366).authenticationHeight(available: 1366), 860)
         XCTAssertEqual(AppWindowLayout(width: 844, compactHeight: true).authenticationHeight(available: 300), 300)
     }

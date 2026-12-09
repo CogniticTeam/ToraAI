@@ -73,35 +73,29 @@ svg.lucide {
 @custom-variant dark (&:is(.dark *));
 
 :root {
-	--tora-click-duration: 140ms;
-	--tora-press-scale: 0.975;
-	/* —— Tora × MiniMax 品牌色板 ——
-	   ink/sub/faint/panel/line 与官网 website/index.html 完全一致；
-	   primary 采用品牌紫 #7A27FF（官网渐变起点），让默认按钮/激活态一眼可辨。 */
-	--text: #5c5b55;
-	--text-h: #1d1d1a;
-	--bg: #f3f2ee;
-	--border: #e0ded7;
-	--code-bg: #f4f4f1;
-	--accent: #e7e5df;
-	--accent-bg: #e7e5df;
-	--accent-border: #171717;
-	--social-bg: #f5f5f2;
-	--shadow: rgba(0, 0, 0, 0.06) 0 10px 20px -10px, rgba(0, 0, 0, 0.04) 0 2px 6px -2px;
+	--tora-click-duration: 120ms;
+	--tora-press-scale: 0.985;
+	--text: #3d3d3a;
+	--text-h: #141413;
+	--bg: #faf9f5;
+	--border: #e6e3da;
+	--code-bg: #f3f1ea;
+	--accent: #efece4;
+	--accent-bg: #efece4;
+	--accent-border: #141413;
+	--social-bg: #f3f1ea;
+	--shadow: rgba(40, 38, 32, 0.06) 0 10px 24px -14px, rgba(40, 38, 32, 0.04) 0 2px 6px -2px;
 
-	/* 品牌色（官网三色渐变） */
-	--brand: #171717;
-	--brand-2: #30302e;
-	--brand-blue: #171717;
-	--brand-blue-2: #30302e;
-	--brand-pink: #171717;
-	--brand-pink-2: #30302e;
-	--grad-purple: linear-gradient(100deg, #171717, #30302e);
-	--grad-blue: linear-gradient(100deg, #171717, #30302e);
-	--grad-pink: linear-gradient(100deg, #171717, #30302e);
+	--brand: #141413;
+	--brand-2: #3d3d3a;
+	--brand-blue: #141413;
+	--brand-blue-2: #3d3d3a;
+	--brand-pink: #141413;
+	--brand-pink-2: #3d3d3a;
+	--grad-purple: linear-gradient(100deg, #141413, #3d3d3a);
+	--grad-blue: linear-gradient(100deg, #141413, #3d3d3a);
+	--grad-pink: linear-gradient(100deg, #141413, #3d3d3a);
 
-	/*font: 18px/145% var(--sans);*/
-	/* letter-spacing: 0.18px; */
 	color-scheme: light;
 	color: var(--text);
 	background: var(--bg);
@@ -114,90 +108,61 @@ svg.lucide {
 		font-size: 16px;
 	}
 
-	/* --foreground: oklch(0.145 0 0); */
-
-	--background: #f3f2ee;
-	--foreground: #1d1d1a;
-
-	--card: #fcfcfb;
-
-	--card-foreground: #1d1d1a;
-
-	--popover: #fcfcfb;
-
-	--popover-foreground: #1d1d1a;
-
-	/* primary = 品牌紫，对应官网渐变起点 */
-	--primary: #1d1d1a;
-
-	--primary-foreground: #fcfcfb;
-
-	--secondary: #eceae4;
-
-	--secondary-foreground: #1d1d1a;
-
-	--muted: #eceae4;
-
-	--muted-foreground: #5f5e58;
-
-	--accent-foreground: #1d1d1a;
-
-	--destructive: oklch(0.577 0.245 27.325);
-
-	--input: #d8d6cf;
-
-	--ring: #1d1d1a;
-
+	--background: #faf9f5;
+	--foreground: #141413;
+	--card: #ffffff;
+	--card-foreground: #141413;
+	--popover: #ffffff;
+	--popover-foreground: #141413;
+	--primary: #141413;
+	--primary-foreground: #faf9f5;
+	--secondary: #f0eee6;
+	--secondary-foreground: #141413;
+	--muted: #f0eee6;
+	--muted-foreground: #6b6a64;
+	--accent-foreground: #141413;
+	--destructive: #b4404b;
+	--input: #dcd8cc;
+	--ring: #141413;
 	--chart-1: oklch(0.87 0 0);
-
 	--chart-2: oklch(0.556 0 0);
-
 	--chart-3: oklch(0.439 0 0);
-
 	--chart-4: oklch(0.371 0 0);
-
 	--chart-5: oklch(0.269 0 0);
 
 	/* 圆角：统一使用紧凑的圆边矩形，避免按钮、卡片和浮层呈胶囊形。 */
 	--radius: 0.75rem;
-
-	--sidebar: #e6e4de;
-
-	--sidebar-foreground: #3f3e39;
-
-	--sidebar-primary: #1d1d1a;
-
-	--sidebar-primary-foreground: #fcfcfb;
-
-	--sidebar-accent: #f7f6f2;
-
-	--sidebar-accent-foreground: #1d1d1a;
-
+	--sidebar: #f3f1ea;
+	--sidebar-foreground: #3d3d3a;
+	--sidebar-primary: #141413;
+	--sidebar-primary-foreground: #faf9f5;
+	--sidebar-accent: #ffffff;
+	--sidebar-accent-foreground: #141413;
 	--sidebar-border: transparent;
-
-	--sidebar-ring: #1d1d1a;
+	--sidebar-ring: #141413;
 
 	/* 实色柔和档：替代原先的 bg-primary/10、bg-destructive/10 等半透明 tint，
 	   可读性优先——任何表面不得依赖 alpha 混合表达层次。 */
-	--primary-soft: #eceae4;
-	--destructive-soft: #fbe9ea;
-	--destructive-soft-hover: #f6dbdc;
-	/* 弹窗遮罩：半透明压暗层。曾用不透明实色（light #7a7b7c / dark #060608），
-	   观感是「打开设置后整个 app 变全白/全黑」——背景被完全盖住、失去上下文。
-	   改回 alpha 半透明，保留背后 UI 的轮廓。 */
-	--scrim: rgba(28, 27, 23, 0.42);
-
-	--text-secondary: #4e4d48;
-	--text-tertiary: #6e6d67;
-	--text-data: #6a6963;
-	--surface-muted: #f1f0ea;
-	--row-hover: #f6f5f1;
-	--panel-shadow: 0 1px 2px rgba(40, 38, 32, 0.04), 0 24px 48px -30px rgba(40, 38, 32, 0.22);
-	--tab-shadow: 0 1px 2px rgba(40, 38, 32, 0.05);
+	--primary-soft: #ebe8de;
+	--destructive-soft: #fbefed;
+	--destructive-soft-hover: #f6e1de;
+	--scrim: rgba(20, 20, 19, 0.36);
+	--text-secondary: #4a4945;
+	--text-tertiary: #6b6a64;
+	--text-data: #6b6a64;
+	--surface-muted: #f0eee6;
+	--row-hover: #f3f1ea;
+	--panel-shadow: 0 1px 2px rgba(40, 38, 32, 0.04), 0 16px 40px -28px rgba(40, 38, 32, 0.22);
+	--tab-shadow: 0 1px 2px rgba(40, 38, 32, 0.06);
+	--bubble-user: #f0eee6;
+	--bubble-user-hover: #e8e5db;
+	--nav-active-shadow: 0 1px 2px rgba(40, 38, 32, 0.06), 0 0 0 1px #e6e3da;
 }
 
 @theme inline {
 	--font-heading: var(--font-sans);
+	/* 与官网一致的衬线标题字体：只用于欢迎语、品牌字标等少量展示文字。 */
+	--font-serif: 'Iowan Old Style', 'Palatino Linotype', Georgia, 'Songti SC', 'STSong', 'Noto Serif SC', 'Source Han Serif SC', serif;
 	/* 全局统一系统字体：不打包任何 webfont。
 	   -apple-system 在 macOS 上会按字符集自动回退（拉丁 → SF，中文 → 苹方），
 	   所以中英混排不需要额外声明 CJK 字体。标记区（.cn-markdown）不做覆盖，
@@ -283,87 +248,74 @@ svg.lucide {
 
 .dark {
 	color-scheme: dark;
-	--text: #c4c3bc;
-	--bg: #121211;
-	--background: #121211;
-	--foreground: #f4f3ee;
-	--card: #1b1b19;
-	--card-foreground: #f4f3ee;
-	--popover: #222220;
-	--popover-foreground: #f4f3ee;
-	--primary: #f4f3ee;
-	--primary-foreground: #171716;
-	--secondary: #262624;
-	--secondary-foreground: #f4f3ee;
-	--muted: #262624;
-	--muted-foreground: #a8a79f;
-	--accent: #2c2c29;
-	--accent-foreground: #f4f3ee;
-	--destructive: oklch(0.704 0.191 22.216);
-	--border: #343430;
-	--input: #3c3c37;
-	--ring: #f4f3ee;
+	--text: #d6d3c9;
+	--bg: #1d1c1a;
+	--background: #1d1c1a;
+	--foreground: #f5f3ec;
+	--card: #262523;
+	--card-foreground: #f5f3ec;
+	--popover: #2a2926;
+	--popover-foreground: #f5f3ec;
+	--primary: #f5f3ec;
+	--primary-foreground: #1d1c1a;
+	--secondary: #2f2e2b;
+	--secondary-foreground: #f5f3ec;
+	--muted: #2f2e2b;
+	--muted-foreground: #b0aea5;
+	--accent: #34332f;
+	--accent-foreground: #f5f3ec;
+	--destructive: #f08b94;
+	--border: #363531;
+	--input: #46443f;
+	--ring: #f5f3ec;
 	--chart-1: oklch(0.87 0 0);
 	--chart-2: oklch(0.556 0 0);
 	--chart-3: oklch(0.439 0 0);
 	--chart-4: oklch(0.371 0 0);
 	--chart-5: oklch(0.269 0 0);
-	--sidebar: #10100f;
-	--sidebar-foreground: #e8e7e1;
-	--sidebar-primary: #f4f3ee;
-	--sidebar-primary-foreground: #171716;
-	--sidebar-accent: #242422;
-	--sidebar-accent-foreground: #f4f3ee;
+	--sidebar: #181816;
+	--sidebar-foreground: #e6e3da;
+	--sidebar-primary: #f5f3ec;
+	--sidebar-primary-foreground: #1d1c1a;
+	--sidebar-accent: #2a2926;
+	--sidebar-accent-foreground: #f5f3ec;
 	--sidebar-border: transparent;
-	--sidebar-ring: #f4f3ee;
+	--sidebar-ring: #f5f3ec;
 
-	--primary-soft: #2c2c29;
-	--destructive-soft: #402024;
-	--destructive-soft-hover: #4d262b;
-	--scrim: rgba(0, 0, 0, 0.6);
-
-	--text-secondary: #d0cfc7;
-	--text-tertiary: #9c9b93;
-	--text-data: #9c9b93;
-	--surface-muted: #262624;
-	--row-hover: #222220;
-	--panel-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 24px 48px -28px rgba(0, 0, 0, 0.7);
-	--tab-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+	--primary-soft: #34332f;
+	--destructive-soft: #3f2326;
+	--destructive-soft-hover: #4b292d;
+	--scrim: rgba(0, 0, 0, 0.56);
+	--text-secondary: #d6d3c9;
+	--text-tertiary: #a3a198;
+	--text-data: #a3a198;
+	--surface-muted: #2b2a27;
+	--row-hover: #252422;
+	--panel-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 20px 44px -28px rgba(0, 0, 0, 0.66);
+	--tab-shadow: 0 1px 2px rgba(0, 0, 0, 0.36);
+	--bubble-user: #2f2e2b;
+	--bubble-user-hover: #383733;
+	--nav-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 0 0 1px #34332f;
 }
 
-/* 背景统一由 html[data-app-background] 选择，工作区/设置/登录共用。
-   无背景时完全去掉图片；卡片保持实色，叠层只保护背景上的文字对比。 */
+/* 工作区、设置和登录默认使用主题纯色；仅用户主动导入图片时启用背景叠层。 */
 :root {
-	--app-wallpaper-image: url('/images/tora-soft-backdrop.jpg');
-	--app-wallpaper-scrim: rgba(255, 255, 255, 0.2);
-}
-html[data-app-background='mist'] { --app-wallpaper-image: url('/images/tora-mist.jpg'); }
-html[data-app-background='stone'] { --app-wallpaper-image: url('/images/tora-stone.jpg'); }
-html[data-app-background='midnight'] {
-	--app-wallpaper-image: url('/images/tora-midnight.jpg');
-	--app-wallpaper-scrim: rgba(255, 255, 255, 0.85);
+	--app-wallpaper-image: none;
+	--app-wallpaper-scrim: rgba(255, 255, 255, 0.6);
 }
 html[data-app-background='custom'] {
 	--app-wallpaper-image: var(--app-custom-wallpaper, none);
-	--app-wallpaper-scrim: rgba(255, 255, 255, 0.6);
 }
-html.dark { --app-wallpaper-scrim: rgba(25, 25, 26, 0.86); }
-html.dark[data-app-background='midnight'] { --app-wallpaper-scrim: rgba(25, 25, 26, 0.25); }
 html.dark[data-app-background='custom'] { --app-wallpaper-scrim: rgba(25, 25, 26, 0.6); }
 .app-wallpaper {
-	background-color: var(--background);
-	background-image:
-		linear-gradient(var(--app-wallpaper-scrim), var(--app-wallpaper-scrim)),
-		var(--app-wallpaper-image);
+	background-color: var(--sidebar);
+	background-image: var(--app-wallpaper-image);
 	background-position: center;
 	background-repeat: no-repeat;
 	background-size: cover;
 }
-html[data-app-background='none'] .app-wallpaper { background-image: none; }
-/* Explicit custom wallpaper choices also apply to sign-in surfaces. */
-html[data-app-background='custom'] .app-wallpaper,
-html.dark[data-app-background='custom'] .app-wallpaper {
- background-image: linear-gradient(var(--app-wallpaper-scrim), var(--app-wallpaper-scrim)), var(--app-wallpaper-image);
+html[data-app-background='custom'] .app-wallpaper {
+	background-image: linear-gradient(var(--app-wallpaper-scrim), var(--app-wallpaper-scrim)), var(--app-wallpaper-image);
 }
 
 @layer base {
@@ -436,28 +388,24 @@ html.dark[data-app-background='custom'] .app-wallpaper {
 	-webkit-app-region: no-drag;
 }
 
-/* ============================================================
-   动画 / 模糊 / 玻璃化（v2 优化）
-   节奏：克制专业（150–250ms，spring 微弹）。
-   ============================================================ */
+/* 共享动效：短距离、无回弹，优先 opacity 与 transform。 */
 
 /* ---- 动画令牌（暴露给 Tailwind v4 @theme inline）---- */
 @theme inline {
-	--ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
-	--ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
-	--ease-in-out-quart: cubic-bezier(0.76, 0, 0.24, 1);
+	--ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+	--ease-out-quart: cubic-bezier(0.22, 1, 0.36, 1);
+	--ease-in-out-quart: cubic-bezier(0.65, 0, 0.35, 1);
 
-	--animate-instant: 100ms;
-	--animate-fast: 180ms;
-	--animate-base: 240ms;
-	--animate-slow: 360ms;
+	--animate-instant: 90ms;
+	--animate-fast: 160ms;
+	--animate-base: 220ms;
+	--animate-slow: 320ms;
 
 	/* Tailwind v4 把 @theme 内的 --animate-* 编译成 animate-* 工具类 */
 	--animate-fade-in: fade-in var(--animate-fast) var(--ease-out-quart) both;
 	--animate-fade-up: fade-up var(--animate-base) var(--ease-out-quart) both;
 	--animate-scale-in: scale-in var(--animate-base) var(--ease-spring) both;
 	--animate-shimmer: shimmer 2.4s linear infinite;
-	--animate-ring-pulse: ring-pulse 1.6s var(--ease-out-quart) infinite;
 }
 
 /* ---- 通用动画 ---- */
@@ -472,7 +420,7 @@ html.dark[data-app-background='custom'] .app-wallpaper {
 @keyframes fade-up {
 	from {
 		opacity: 0;
-		transform: translateY(8px);
+		transform: translateY(6px);
 	}
 	to {
 		opacity: 1;
@@ -482,33 +430,15 @@ html.dark[data-app-background='custom'] .app-wallpaper {
 @keyframes scale-in {
 	from {
 		opacity: 0;
-		transform: scale(0.96);
+		transform: scale(0.98);
 	}
 	to {
 		opacity: 1;
 		transform: scale(1);
 	}
 }
-@keyframes ring-pulse {
-	/* 呼吸环用实色描边表达（原为透明扩散环，半透明禁用后改用边框脉冲） */
-	0% {
-		outline: 2px solid var(--ring);
-	}
-	70% {
-		outline: 2px solid var(--foreground);
-	}
-	100% {
-		outline: 2px solid var(--ring);
-	}
-}
 
-/* ---- 表面档位（v3：去玻璃化）----
-   可读性优先：所有表面一律不透明实色、无 backdrop-filter。
-   三档保留 class 名以兼容既有调用点（card variant、popover/dropdown/select、
-   dialog/sheet/drawer 浮层），视觉差异只由「底色深浅 + 阴影强度 + 边框」表达：
-   内容（--background/--card）→ glass-soft（浅色微灰）→ glass（同软档+中阴影）
-   → glass-strong（浮层最高对比边框+重阴影）。
-   深色模式浮层必须比页面底（#16171d）亮一档，避免「面板陷进背景」。 */
+/* 表面使用不透明实色，以细边框和轻阴影区分内容、菜单与模态浮层。 */
 /* 账号菜单包含普通项、链接与额度组件：统一点击区域，长译文可自然增高。 */
 .tora-account-menu [data-slot='dropdown-menu-item'] {
 	min-height: 36px;
@@ -531,11 +461,11 @@ html.dark[data-app-background='custom'] .app-wallpaper {
 		box-shadow var(--animate-fast) var(--ease-out-quart);
 }
 .glass {
-	background-color: var(--muted);
+	background-color: var(--popover);
 	border: 1px solid var(--border);
 	box-shadow:
-		0 1px 2px rgba(0, 0, 0, 0.12),
-		0 12px 32px -16px rgba(0, 0, 0, 0.35);
+		0 1px 2px rgba(0, 0, 0, 0.06),
+		0 12px 32px -18px rgba(0, 0, 0, 0.22);
 	transition:
 		background-color var(--animate-base) var(--ease-out-quart),
 		border-color var(--animate-base) var(--ease-out-quart),
@@ -545,8 +475,8 @@ html.dark[data-app-background='custom'] .app-wallpaper {
 	background-color: var(--popover);
 	border: 1px solid var(--border);
 	box-shadow:
-		0 4px 12px rgba(0, 0, 0, 0.18),
-		0 24px 56px -20px rgba(0, 0, 0, 0.45);
+		0 4px 12px rgba(0, 0, 0, 0.1),
+		0 24px 64px -24px rgba(0, 0, 0, 0.3);
 	transition:
 		background-color var(--animate-base) var(--ease-out-quart),
 		border-color var(--animate-base) var(--ease-out-quart),
@@ -557,18 +487,18 @@ html.dark[data-app-background='custom'] .app-wallpaper {
 	border-color: var(--border);
 }
 .dark .glass {
-	background-color: var(--secondary);
+	background-color: var(--popover);
 	border-color: var(--border);
 	box-shadow:
-		0 1px 2px rgba(0, 0, 0, 0.5),
-		0 12px 32px -16px rgba(0, 0, 0, 0.6);
+		0 1px 2px rgba(0, 0, 0, 0.36),
+		0 12px 32px -18px rgba(0, 0, 0, 0.52);
 }
 .dark .glass-strong {
 	background-color: var(--popover);
-	border-color: #2b2e37;
+	border-color: var(--border);
 	box-shadow:
-		0 4px 12px rgba(0, 0, 0, 0.6),
-		0 28px 60px -20px rgba(0, 0, 0, 0.85);
+		0 4px 12px rgba(0, 0, 0, 0.42),
+		0 28px 64px -24px rgba(0, 0, 0, 0.72);
 }
 
 /* ---- 卡片悬浮 / 按钮按压（公共微交互）---- */
@@ -579,13 +509,13 @@ html.dark[data-app-background='custom'] .app-wallpaper {
 		border-color var(--animate-fast) var(--ease-out-quart);
 }
 .lift:hover {
-	transform: translateY(-2px);
+	transform: translateY(-1px);
 	box-shadow:
-		0 2px 4px rgba(0, 0, 0, 0.04),
-		0 16px 36px -16px rgba(0, 0, 0, 0.22);
+		0 1px 2px rgba(0, 0, 0, 0.03),
+		0 12px 28px -18px rgba(0, 0, 0, 0.18);
 }
 .lift:active {
-	transform: translateY(0) scale(0.99);
+	transform: translateY(0) scale(0.995);
 	transition-duration: var(--animate-instant);
 }
 .dark .lift:hover {
@@ -599,11 +529,6 @@ html.dark[data-app-background='custom'] .app-wallpaper {
 }
 .press:active {
 	transform: scale(var(--tora-press-scale));
-}
-
-/* ---- 焦点环（外发光，呼吸一次后归位）---- */
-.focus-ring:focus-visible {
-	animation: ring-pulse 1.6s var(--ease-out-quart);
 }
 
 /* ---- 系统 reduce-motion 兜底 ---- */
@@ -622,23 +547,21 @@ html.dark[data-app-background='custom'] .app-wallpaper {
 /* ---- 全局交互动画 ---- */
 /* 点击反馈：Tora 自有按钮/链接/菜单项共享主题页配置，不向内置网页注入。 */
 button {
-	transition-property: transform, background-color, border-color, color, box-shadow, opacity, filter;
+	transition-property: transform, background-color, border-color, color, box-shadow, opacity;
 	transition-duration: var(--tora-click-duration);
-	transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+	transition-timing-function: var(--ease-out-quart);
 }
 html[data-motion-click='on'] button:not(:disabled):not([aria-disabled='true']):active {
 	transform: scale(var(--tora-press-scale));
-	filter: brightness(0.96);
 }
 html[data-motion-click='on'] [data-sidebar='menu-button']:active {
 	transform: none;
-	filter: none;
 }
 :where(a[href], [role='button'], [role='menuitem'], [role='tab'], [role='option'], [role='switch'], summary) {
 	transition: opacity var(--tora-click-duration) ease-out;
 }
 html[data-motion-click='on'] :where(a[href], [role='button'], [role='menuitem'], [role='tab'], [role='option'], [role='switch'], summary):not([aria-disabled='true']):active {
-	opacity: 0.82;
+	opacity: 0.88;
 }
 html[data-motion-click='off'] :is(button, a[href], [role='button'], [role='menuitem'], [role='tab'], [role='option'], [role='switch'], summary):active {
 	transform: none !important;
@@ -662,19 +585,19 @@ body {
 }
 /* 热力图格子入场 */
 @keyframes heat-cell-in {
-	from { opacity: 0; transform: scale(0.6); }
+	from { opacity: 0; transform: scale(0.85); }
 	to { opacity: 1; transform: scale(1); }
 }
 .heat-cell-in {
-	animation: heat-cell-in 0.3s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+	animation: heat-cell-in var(--animate-base) var(--ease-out-quart) both;
 }
 
 /* ---- 登录动效（LoginAnimation.tsx，Tora 自有品牌风） ---- */
 @keyframes brand-breathe {
 	0%, 100% { transform: scale(1); opacity: 1; }
-	50% { transform: scale(1.06); opacity: 0.9; }
+	50% { transform: scale(1.025); opacity: 0.94; }
 }
-.brand-breathe { animation: brand-breathe 2.4s ease-in-out infinite; }
+.brand-breathe { animation: brand-breathe 3.2s ease-in-out infinite; }
 
 @keyframes ring-spin { to { transform: rotate(360deg); } }
 .ring-spin { animation: ring-spin 0.9s linear infinite; }
@@ -775,28 +698,31 @@ body {
 		filter var(--animate-fast) var(--ease-out-quart);
 }
 .btn-brand:hover {
-	transform: translateY(-1px);
-	filter: brightness(1.08);
-	box-shadow: 0 8px 18px -8px rgba(0, 0, 0, 0.5);
+	filter: brightness(1.04);
+	box-shadow: 0 6px 16px -10px rgba(0, 0, 0, 0.36);
 }
 .btn-brand:active {
-	transform: translateY(0) scale(0.97);
+	transform: scale(var(--tora-press-scale));
 }
 
 /* 输入框发送键采用固定的墨黑主操作色。深色主题的 --primary 为浅色，
    通用 disabled:opacity-50 会把它混成一枚无层次的纯灰圆块；这里保留
    明确的可用/不可用对比，同时不改变登录、安装等其他品牌按钮。 */
 .composer-shell .btn-brand {
-	background: #171717;
-	color: #fff;
+	background: #141413;
+	color: #faf9f5;
 }
 .dark .composer-shell .btn-brand {
-	background: #f5f5f4;
-	color: #171717;
+	background: #f5f3ec;
+	color: #1d1c1a;
+}
+.dark .composer-shell .btn-brand:disabled {
+	background: #3a3935;
+	color: #8f8d85;
 }
 .composer-shell .btn-brand:disabled {
-	background: #30302e;
-	color: #a6a6a1;
+	background: #dcd8cc;
+	color: #faf9f5;
 	opacity: 1;
 	box-shadow: none;
 	filter: none;
@@ -829,7 +755,7 @@ body {
 }
 
 /* 项目状态条和输入卡片共享一条中轴，卡片轻盖住灰色状态条的下沿。 */
-.composer-context { background: color-mix(in oklab, var(--foreground) 5%, var(--background)); }
+.composer-context { background: var(--surface-muted); }
 
 /* 新输入卡片用黑白灰边框与轻阴影；聚焦时保持克制，不引入品牌色光晕。 */
 .composer-shell {
@@ -837,13 +763,17 @@ body {
 		border-color var(--animate-base) var(--ease-out-quart),
 		box-shadow var(--animate-base) var(--ease-out-quart);
 }
-/* ToChat 聊天模式单行胶囊；工作模式不匹配此选择器，保持原有布局。 */
+/* Covey Chat 聊天模式单行胶囊；工作模式不匹配此选择器，保持原有布局。 */
 .composer-shell[data-composer-variant="capsule"] {
 	border-radius: 9999px;
 	padding: 6px 8px;
 }
+.composer-shell[data-composer-variant="capsule"][data-notice-layout="inline"] {
+	border-radius: 28px;
+}
 .composer-shell[data-composer-variant="capsule"][data-multiline="true"],
-.composer-shell[data-composer-variant="capsule"][data-has-attachments="true"] {
+.composer-shell[data-composer-variant="capsule"][data-has-attachments="true"],
+.composer-shell[data-composer-variant="capsule"][data-notice-layout="stacked"] {
 	border-radius: 24px;
 }
 .composer-shell[data-composer-variant="capsule"][data-multiline="false"] .composer-body {
@@ -876,8 +806,8 @@ body {
 	top: 12px;
 }
 .composer-shell:not(:hover):not(:focus-within) {
-	border-color: color-mix(in oklab, var(--foreground) 8%, var(--border));
-	box-shadow: 0 1px 2px rgba(40, 38, 32, 0.04), 0 18px 40px -28px rgba(40, 38, 32, 0.28);
+	border-color: var(--border);
+	box-shadow: 0 1px 2px rgba(40, 38, 32, 0.05), 0 24px 48px -30px rgba(40, 38, 32, 0.32);
 }
 .dark .composer-shell:not(:hover):not(:focus-within) {
 	box-shadow: 0 3px 14px rgba(0, 0, 0, 0.22), 0 12px 30px -18px rgba(0, 0, 0, 0.42);
@@ -886,7 +816,7 @@ body {
 	border-color: color-mix(in oklab, var(--foreground) 18%, var(--border));
 }
 .composer-shell:focus-within {
-	border-color: color-mix(in oklab, var(--foreground) 24%, var(--border));
+	border-color: color-mix(in oklab, var(--foreground) 18%, var(--border));
 	box-shadow:
 		0 1px 2px rgba(24, 30, 37, 0.04),
 		0 0 0 3px color-mix(in oklab, var(--foreground) 5%, transparent),
@@ -958,8 +888,16 @@ body {
 		0 12px 32px -16px rgba(0, 0, 0, 0.5);
 }
 
+/* 主内容区是一块浮在暖色画布上的纸面：与侧栏同底色的画布 + 圆角描边面板，
+   与官网卡片语言一致。自定义壁纸时面板保持半透明，让壁纸仍然可见。 */
 .app-stage {
-	background: transparent;
+	background: var(--background);
+	border: 1px solid var(--border);
+	border-radius: 14px;
+	box-shadow: var(--panel-shadow);
+}
+html[data-app-background='custom'] .app-stage {
+	background: color-mix(in oklab, var(--background) 84%, transparent);
 }
 /* 只有左侧导航和对话列表使用滑动亮底，避免页面里的菜单按钮被画成同一块选中框。 */
 .nav-highlight-host > [data-sidebar="menu-button"] {
@@ -970,11 +908,11 @@ body {
 	padding-inline: 0.7rem;
 	background: transparent;
 	transition-property: background-color, color;
-	transition-duration: 0.28s;
-	transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+	transition-duration: var(--animate-base);
+	transition-timing-function: var(--ease-out-quart);
 }
 .nav-highlight-host > [data-sidebar="menu-button"]:hover {
-	background: color-mix(in oklab, var(--sidebar-accent) 70%, transparent);
+	background: color-mix(in oklab, var(--sidebar-accent) 60%, var(--sidebar));
 }
 .nav-highlight-host > [data-sidebar="menu-button"][data-active="true"],
 .nav-highlight-host > [data-sidebar="menu-button"][data-active="true"]:hover {
@@ -1160,11 +1098,6 @@ body {
 	.first-launch-actions { align-items: flex-start; flex-direction: column; gap: 13px; }
 }
 
-/* 空会话标题逐字显现，不通过计时器反复触发 React 重渲染。 */
-.chat-greeting-character { white-space: pre; animation: chat-greeting-character-in .08s ease-out both; }
-@keyframes chat-greeting-character-in { from { opacity: 0; } to { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .chat-greeting-character { animation: none !important; opacity: 1; } }
-
 /* xterm 默认把滚动视口涂黑；跟随应用主题，防止浅色主题出现黑底深字。 */
 .tora-terminal .xterm-viewport { background-color: var(--background) !important; }
 
@@ -1231,12 +1164,11 @@ body {
 .first-run-finish { width: min(390px, 100%); padding: 28px; border: 1px solid var(--border); border-radius: var(--radius-rect); background: var(--card); color: var(--card-foreground); text-align: center; box-shadow: 0 26px 70px rgba(0, 0, 0, .28); }
 .first-run-finish-mark { display: grid; place-items: center; width: 45px; height: 45px; margin: 0 auto; border-radius: 11px; background: var(--foreground); color: var(--background); font-size: 22px; }
 @keyframes tora-message-send-enter {
-	from { opacity: 0; transform: translate3d(0, 24px, 0) scale(.97); }
-	to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+	from { opacity: 0; transform: translate3d(0, 8px, 0); }
+	to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 .message-send-entrance {
-	transform-origin: right bottom;
-	animation: tora-message-send-enter 380ms cubic-bezier(.16, 1, .3, 1) both;
+	animation: tora-message-send-enter var(--animate-base) var(--ease-out-quart) both;
 }
 @media (prefers-reduced-motion: reduce) { .message-send-entrance { animation: none; } }
 .message-actions { display: inline-flex; align-items: center; gap: 2px; }
@@ -1268,3 +1200,14 @@ body {
 .chat-dock[data-motion="fast"] > [data-panel] { transition-duration: 150ms; }
 .chat-dock:has(> [data-separator="active"]) > [data-panel] { transition: none; }
 @media (prefers-reduced-motion: reduce) { .chat-dock > [data-panel] { transition: none !important; } }
+
+@keyframes tora-copy-confirm {
+	from { opacity: .45; scale: .82; }
+	to { opacity: 1; scale: 1; }
+}
+
+
+/* Chromium's webview is an independent hit-testing surface. */
+.chat-dock:has(> [data-separator="active"]) webview {
+	pointer-events: none;
+}

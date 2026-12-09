@@ -29,7 +29,7 @@ actor GeneratedImageStore {
         try (output as Data).write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         #if os(iOS)
-        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: file.path)
+        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: file.path)
         #endif
         return id
     }
@@ -45,6 +45,19 @@ actor GeneratedImageStore {
         let url = folder(owner).appending(path: id.uuidString + ".jpg")
         guard (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? .max) <= 10_000_000 else { throw ChatError.storage }
         return try Data(contentsOf: url)
+    }
+
+    func restore(_ data: Data, id: UUID, owner: String) throws {
+        guard !data.isEmpty, data.count <= 30_000_000, let source = CGImageSourceCreateWithData(data as CFData,nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source,0,nil) as? [CFString:Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0, width <= 16000, height <= 16000 else { throw ChatError.storage }
+        let directory = folder(owner); try FileManager.default.createDirectory(at: directory,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        let file = directory.appending(path:id.uuidString+".jpg"); try data.write(to:file,options:.atomic)
+        try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:file.path)
+        #if os(iOS)
+        try FileManager.default.setAttributes([.protectionKey:FileProtectionType.completeUntilFirstUserAuthentication],ofItemAtPath:file.path)
+        #endif
     }
 
     func remove(ids: [UUID], owner: String) {

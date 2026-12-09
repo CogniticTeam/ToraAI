@@ -15,12 +15,10 @@ import minimax from '@/assets/providers/si-minimax.svg';
 import ollama from '@/assets/providers/si-ollama.svg';
 import openrouter from '@/assets/providers/si-openrouter.svg';
 import xiaomi from '@/assets/providers/si-xiaomi.svg';
-import apiyi from '@/assets/providers/site-apiyi.png';
 import bigmodel from '@/assets/providers/site-bigmodel.png';
 import byteplus from '@/assets/providers/site-byteplus.png';
 import hunyuan from '@/assets/providers/site-hunyuan.png';
 import ppio from '@/assets/providers/site-ppio.ico';
-import shuliuyun from '@/assets/providers/site-shuliuyun.svg';
 import siliconflow from '@/assets/providers/site-siliconflow.png';
 import volcengine from '@/assets/providers/site-volcengine.png';
 import zai from '@/assets/providers/site-zai.svg';
@@ -45,8 +43,6 @@ export const PROVIDER_ICONS: Record<string, string> = {
 	'stepfun-global': stepfun,
 	zai,
 	openrouter,
-	apiyi,
-	shuliuyun,
 	'kimi-cn': kimi,
 	'kimi-global': kimi,
 	byteplus,

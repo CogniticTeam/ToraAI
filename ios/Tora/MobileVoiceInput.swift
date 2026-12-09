@@ -9,10 +9,17 @@ protocol MobileAudioRecording: AnyObject {
     var elapsed: Double { get }
     var completed: ((URL) -> Void)? { get set }
     var failed: ((String) -> Void)? { get set }
+    var transcriptionCompleted: ((String) -> Void)? { get set }
+    var partialTranscript: ((String) -> Void)? { get set }
     func requestPermission() async -> Bool
     func start() async
     func stop()
     func cancel()
+}
+
+extension MobileAudioRecording {
+    var transcriptionCompleted: ((String) -> Void)? { get { nil } set {} }
+    var partialTranscript: ((String) -> Void)? { get { nil } set {} }
 }
 
 @MainActor
@@ -37,7 +44,7 @@ final class MobileAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDele
         preparing = true
         let granted = await AVAudioApplication.requestRecordPermission()
         guard operation == request else { return }
-        guard granted else { cancel(); failed?(L10n.text("请在系统设置中允许 Tora 使用麦克风后重试。")); return }
+        guard granted else { cancel(); failed?(L10n.text("请在系统设置中允许 Covey 使用麦克风后重试。")); return }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.record, mode: .measurement, options: [.allowBluetoothHFP])
@@ -156,16 +163,22 @@ final class MobileVoiceController: ObservableObject {
     @Published private(set) var phase = VoiceHoldState.idle
     @Published private(set) var elapsed: Double = 0
     @Published private(set) var level: Double = 0
+    @Published private(set) var waveformSamples: [Double] = []
+    private(set) var waveformTime = CACurrentMediaTime()
+    static let waveformInterval = 0.045
     private var recorder: (any MobileAudioRecording)?
     private var context: VoiceInputContext?
     private var recordedFile: URL?
+    private var recordedTranscript: String?
+    private var sendsWhenReady = true
     private var work: Task<Void, Never>?
     private var meter: Task<Void, Never>?
     private var permissionTask: Task<Void, Never>?
     private var modeEpoch = UUID()
     var isCapturing: Bool { phase.isCapturing }
 
-    func configure(_ factory: MobileRecorderFactory) {
+    func configure(_ factory: MobileRecorderFactory, replace: Bool = false) {
+        if replace { recorder?.cancel(); recorder = nil }
         if recorder == nil { recorder = factory.make() }
         ToraHaptics.prepareVoice()
     }
@@ -185,11 +198,11 @@ final class MobileVoiceController: ObservableObject {
             guard let self, let model, !Task.isCancelled, epoch == self.modeEpoch, self.modeEnabled else { return }
             self.permissionReady = allowed
             if allowed { ToraHaptics.prepareVoice() }
-            if !allowed { self.modeEnabled = false; model.banner = L10n.text("请在系统设置中允许 Tora 使用麦克风后重试。") }
+            if !allowed { self.modeEnabled = false; model.showError() }
         }
     }
 
-    func begin(model: AppModel, fromEditor: Bool = false, willStart: () -> Void = {}) {
+    func begin(model: AppModel, fromEditor: Bool = false, sendWhenReady: Bool = true, willStart: () -> Void = {}) {
         guard (fromEditor || (modeEnabled && permissionReady)), phase == .idle, let recorder,
               model.canBeginVoiceInput else { return }
         // Respond to recognition before model snapshots, publishers, keyboard
@@ -197,10 +210,21 @@ final class MobileVoiceController: ObservableObject {
         ToraHaptics.voicePulse()
         guard let request = model.beginVoiceInput() else { return }
         willStart()
+        sendsWhenReady = sendWhenReady
         context = request
         phase.begin()
         elapsed = 0
         level = 0
+        waveformSamples.removeAll(keepingCapacity: true)
+        recorder.transcriptionCompleted = { [weak self, weak model] text in
+            guard let self, let model, self.context?.id == request.id, model.voiceRequestID == request.id else { return }
+            self.recordedTranscript = text
+            if self.phase == .finishing { self.submit(model: model, request: request) }
+        }
+        recorder.partialTranscript = { [weak model] text in
+            guard let model, model.voiceRequestID == request.id else { return }
+            model.voicePartialTranscript = text
+        }
         recorder.completed = { [weak self, weak model] url in
             guard let self, let model, self.context?.id == request.id, model.voiceRequestID == request.id else {
                 try? FileManager.default.removeItem(at: url); return
@@ -208,10 +232,10 @@ final class MobileVoiceController: ObservableObject {
             self.recordedFile = url
             if self.phase == .finishing { self.submit(model: model, request: request) }
         }
-        recorder.failed = { [weak self, weak model] error in
+        recorder.failed = { [weak self, weak model] _ in
             guard let self, let model, self.context?.id == request.id, model.voiceRequestID == request.id else { return }
             self.cancel(model: model, feedback: self.phase.isCapturing)
-            model.banner = error
+            model.showError()
         }
         work = Task { @MainActor [weak self, weak model] in
             guard let self, let model, self.phase.isCapturing, model.voiceRequestID == request.id, !Task.isCancelled else { return }
@@ -221,7 +245,7 @@ final class MobileVoiceController: ObservableObject {
                 self.permissionReady = allowed
                 if !allowed {
                     self.cancel(model: model)
-                    model.banner = L10n.text("请在系统设置中允许 Tora 使用麦克风后重试。")
+                    model.showError()
                     return
                 }
             }
@@ -231,7 +255,10 @@ final class MobileVoiceController: ObservableObject {
             while !Task.isCancelled, let self, self.phase.isCapturing {
                 self.elapsed = recorder.elapsed
                 self.level = max(0, min(1, recorder.level))
-                do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
+                self.waveformTime = CACurrentMediaTime()
+                self.waveformSamples.append(self.level)
+                if self.waveformSamples.count > 200 { self.waveformSamples.removeFirst() }
+                do { try await Task.sleep(for: .seconds(Self.waveformInterval)) } catch { break }
             }
         }
     }
@@ -243,7 +270,8 @@ final class MobileVoiceController: ObservableObject {
         if next != phase { phase = next }
     }
 
-    func release(model: AppModel) {
+    func release(model: AppModel, sendWhenReady: Bool? = nil) {
+        if let sendWhenReady { sendsWhenReady = sendWhenReady }
         var next = phase
         let result = next.release()
         if result != .ignore { ToraHaptics.voicePulse() }
@@ -254,16 +282,19 @@ final class MobileVoiceController: ObservableObject {
         case .submit:
             meter?.cancel()
             guard let context else { cancel(model: model, feedback: false); return }
-            if recordedFile != nil { submit(model: model, request: context) }
+            if recordedFile != nil || recordedTranscript != nil { submit(model: model, request: context) }
             else if recorder?.recording == true { recorder?.stop() }
             else { cancel(model: model, feedback: false) }
         }
     }
 
     private func submit(model: AppModel, request: VoiceInputContext) {
+        if let text = recordedTranscript {
+            recordedTranscript = nil; model.submitLocalVoiceInput(text, context: request, sendWhenReady: sendsWhenReady); return
+        }
         guard let url = recordedFile else { return }
         recordedFile = nil
-        model.submitVoiceInput(wav: url, context: request, sendWhenReady: true)
+        model.submitVoiceInput(wav: url, context: request, sendWhenReady: sendsWhenReady)
     }
 
     func synchronize(requestID: UUID?) { if context != nil, requestID != context?.id { resetCapture() } }
@@ -285,7 +316,7 @@ final class MobileVoiceController: ObservableObject {
         work = nil; meter = nil; context = nil; phase = .idle
         level = 0
         if let recordedFile { try? FileManager.default.removeItem(at: recordedFile) }
-        recordedFile = nil
+        recordedFile = nil; recordedTranscript = nil
     }
 }
 
@@ -467,6 +498,7 @@ final class VoiceHoldControl: UIControl {
 }
 
 struct VoiceRecordingOverlay: View {
+    @EnvironmentObject private var model: AppModel
     @ObservedObject var controller: MobileVoiceController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -480,6 +512,10 @@ struct VoiceRecordingOverlay: View {
                 VoiceSoundWaves(level: controller.level, reduceMotion: reduceMotion, cancelling: cancelling)
                     .frame(maxWidth: 320)
                     .frame(height: 60)
+                if !model.voicePartialTranscript.isEmpty {
+                    Text(model.voicePartialTranscript).font(.callout).multilineTextAlignment(.center)
+                        .lineLimit(3).frame(maxWidth: 440).padding(.horizontal, 20)
+                }
             }
             .foregroundStyle(ToraColor.ink)
             .frame(maxWidth: .infinity)
@@ -530,7 +566,7 @@ private struct VoiceSoundWaves: View {
             ], startPoint: .leading, endPoint: .trailing)
         }
         .animation(reduceMotion ? nil : .linear(duration: 0.04), value: level)
-        .accessibilityLabel(L10n.text("实时语音波纹"))
+        .accessibilityHidden(true)
         .accessibilityIdentifier("voice-sound-waves")
     }
 }

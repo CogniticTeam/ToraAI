@@ -18,6 +18,16 @@ final class HTTPClient: @unchecked Sendable {
         }
     }
 
+    func newSession(resourceTimeout: TimeInterval) -> HTTPClient {
+        let configuration = session.configuration
+        configuration.timeoutIntervalForResource = resourceTimeout
+        return HTTPClient(session: URLSession(configuration: configuration, delegate: SameOriginRedirects(), delegateQueue: nil))
+    }
+
+    func invalidateSession() {
+        session.invalidateAndCancel()
+    }
+
     static func httpsURL(_ raw: String, originOnly: Bool = false) throws -> URL {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count <= 2048, var components = URLComponents(string: trimmed),

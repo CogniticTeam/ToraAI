@@ -2,12 +2,11 @@
   "name": "@tora/desktop",
   "version": "1.1.1",
   "type": "module",
-  "description": "Tora 桌面版（Electron 壳：启动本地 ASAPI 服务并托管 agentscope 风格前端）",
+  "description": "Covey 桌面版（Electron 壳：启动本地 ASAPI 服务并托管 agentscope 风格前端）",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "build:folia": "node ../../scripts/build-folia.mjs",
-    "build:ui": "npm run build:folia && cd frontend && npm run build",
+    "build:ui": "npm run build --prefix frontend",
     "dist:mac": "npm run build:ui && electron-builder --mac dmg zip --universal --publish never",
     "dist:win": "npm run build:ui && electron-builder --win nsis --x64 --publish never",
     "release:mac": "npm run build:ui && electron-builder --mac dmg zip --universal --publish always",
@@ -21,9 +20,10 @@
     "electron-updater": "^6.8.9"
   },
   "build": {
+    "electronLanguages": ["en", "en-US", "en-GB", "en_US", "en_GB", "zh", "zh-CN", "zh-TW", "zh-HK", "zh_CN", "zh_TW", "zh_HK", "zh-Hans", "zh-Hant", "Base"],
     "appId": "com.cocode.desktop",
-    "productName": "Tora",
-    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
+    "productName": "Covey",
+    "artifactName": "Tora-${version}-${os}-${arch}.${ext}",
     "directories": {
       "output": "release"
     },
@@ -45,15 +45,10 @@
       {
         "from": "frontend/dist",
         "to": "desktop/frontend/dist"
-      },
-      {
-        "from": "folia",
-        "to": "folia",
-        "filter": ["server.mjs", "netease-runtime.mjs", "embedded-sw.js", "package.json", "package-lock.json", "UPSTREAM.json", "LICENSE.folia.txt", "dist/**/*", "upstream-api/**/*", "node_modules/**/*"]
       }
     ],
     "mac": {
-      "artifactName": "${productName}-${version}-mac.${ext}",
+      "artifactName": "Tora-${version}-mac.${ext}",
       "target": [
         "dmg",
         "zip"

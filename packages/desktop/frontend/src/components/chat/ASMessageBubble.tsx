@@ -24,10 +24,9 @@ import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from 'reac
 
 import { renderToolCall } from './tool-renderers';
 import {
-	countDiffStats,
 	collectChangedFiles,
 	DiffStats,
-	getResultDiff,
+	getResultDiffStats,
 	groupToolState,
 	ToolStateIcon,
 } from './tool-renderers/_shared';
@@ -333,12 +332,15 @@ function AudioInlineControl({ block }: { block: DataBlock }) {
  */
 function CopyButton({ text }: { text: string }) {
 	const { t } = useTranslation();
-	const [copied, setCopied] = useState(false);
+	const [copySequence, flashCopied] = useState(0);
+	useEffect(() => {
+		if (!copySequence) return;
+		const timer = window.setTimeout(() => flashCopied(0), 1600);
+		return () => window.clearTimeout(timer);
+	}, [copySequence]);
 
 	const handleCopy = async () => {
-		if (!(await copyToClipboard(text))) return;
-		setCopied(true);
-		setTimeout(() => setCopied(false), 2000);
+		if (await copyToClipboard(text)) flashCopied(value => value + 1);
 	};
 
 	return (
@@ -350,7 +352,7 @@ function CopyButton({ text }: { text: string }) {
 			aria-label={t('messageBubble.copy')}
 			onClick={handleCopy}
 		>
-			{copied ? <Check /> : <Copy />}
+			{copySequence ? <Check key={copySequence} className="motion-safe:animate-[tora-copy-confirm_180ms_ease-out_both]" /> : <Copy />}
 		</Button>
 	);
 }
@@ -415,9 +417,8 @@ function summarizeToolGroup(calls: ToolCallWithResult[], t: TFunction) {
 		} else if (name === 'Edit' || name === 'Write') {
 			nEdit += 1;
 			// Sum the real +/- line changes from the backend-provided diff.
-			const diff = result ? getResultDiff(result) : undefined;
-			if (diff) {
-				const stats = countDiffStats(diff);
+			const stats = getResultDiffStats(result);
+			if (stats) {
 				insertions += stats.insertions;
 				deletions += stats.deletions;
 			}
@@ -664,9 +665,9 @@ function ASMessageBubbleComponent({
 		<motion.div
 			data-send-entrance={animateSend ? 'true' : undefined}
 			className={animateSend ? 'message-send-entrance' : undefined}
-			initial={isUser ? false : { opacity: 0, y: 8 }}
+			initial={isUser ? false : { opacity: 0, y: 4 }}
 			animate={{ opacity: 1, y: 0 }}
-			transition={{ duration: 0.3, ease: [0.25, 1, 0.5, 1] }}
+			transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
 		>
 			<Message align={isUser ? 'end' : 'start'} data-role={message.role} className="outline-none"
 				onPointerDown={event => {
@@ -717,7 +718,12 @@ function ASMessageBubbleComponent({
 						{t('messageBubble.taskProcess.noConclusion')}
 					</p>
 				)}
-				{changedFiles.length > 0 && <ChangedFilesCard files={changedFiles} />}
+				{changedFiles.length > 0 && (
+					<ChangedFilesCard
+						files={changedFiles}
+						verification={(message.metadata?.harness as { verification?: unknown } | undefined)?.verification}
+					/>
+				)}
 				{!isUser && replyFinished && (webPreview || htmlFile) && <WebPreviewCard replyId={message.id} entry={typeof webPreview?.entry === 'string' ? webPreview.entry : htmlFile?.path} />}
 				{message.finished_reason === ReplyFinishedReason.ERROR && (
 					<Alert
@@ -817,7 +823,7 @@ function ThinkingBlockView({ block }: { block: ThinkingBlock }) {
 				    -webkit-text-fill-color: transparent 并用渐变当字色，而这个属性
 				    会被子元素继承。加在外层容器上等于把整块文字变透明（容器自己没有
 				    文字可画），界面看起来就是个空位。 */}
-				<div className="group w-full flex items-center gap-2 text-left text-sm text-muted-foreground cursor-pointer">
+				<div className="group w-full flex items-center gap-2 text-start text-sm tabular-nums text-muted-foreground cursor-pointer">
 					<span className={cn(isRunning && 'shimmer')}>
 						{t(
 							elapsedText === '0s'

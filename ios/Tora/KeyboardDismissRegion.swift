@@ -6,6 +6,21 @@ extension Notification.Name {
     static let toraDismissInlineSelection = Notification.Name("tora.dismissInlineMessageSelection")
 }
 
+/// Marks SwiftUI controls that manage focus themselves, including a composer
+/// that changes layout when its editor loses focus.
+struct KeyboardDismissExclusion: UIViewRepresentable {
+    final class Marker: UIView {}
+
+    func makeUIView(context: Context) -> Marker {
+        let marker = Marker()
+        marker.isUserInteractionEnabled = false
+        marker.accessibilityElementsHidden = true
+        return marker
+    }
+
+    func updateUIView(_ uiView: Marker, context: Context) {}
+}
+
 /// One non-canceling listener per App window also covers sheets, forms and padding around inputs.
 @MainActor
 struct KeyboardDismissRegion: UIViewRepresentable {
@@ -53,9 +68,11 @@ struct KeyboardDismissRegion: UIViewRepresentable {
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard let window = observedWindow, touch.window === window,
                   Self.editingResponder(in: window) != nil else { return false }
+            if Self.isExcluded(touch, in: window) { return false }
             var target = touch.view
             while let view = target {
-                // Keep focus changes, cursor positioning, text selection, controls and embedded verification native.
+                // Let alerts and controls commit their actions before changing the keyboard layout.
+                if view.next is UIAlertController { return false }
                 if view is UIControl || view is UITextView || view is WKWebView || view is UIPickerView { return false }
                 target = view.superview
             }
@@ -64,6 +81,14 @@ struct KeyboardDismissRegion: UIViewRepresentable {
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
+
+        private static func isExcluded(_ touch: UITouch, in view: UIView) -> Bool {
+            guard !view.isHidden, view.alpha > 0.01 else { return false }
+            if view is KeyboardDismissExclusion.Marker {
+                return view.bounds.contains(touch.location(in: view))
+            }
+            return view.subviews.contains { isExcluded(touch, in: $0) }
+        }
 
         private static func editingResponder(in view: UIView) -> UIView? {
             if view.accessibilityIdentifier == "user-message-selectable-text" { return view }

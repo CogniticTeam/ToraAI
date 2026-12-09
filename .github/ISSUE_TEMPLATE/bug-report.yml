@@ -35,7 +35,7 @@ body:
     id: mode
     attributes:
       label: "发生问题的模式"
-      options: ["ToCode", "ToChat — 聊天", "ToChat — 工作", "CLI", "其他 / 不确定"]
+      options: ["Covey Code", "Covey Chat — 聊天", "Covey Chat — 工作", "CLI", "其他 / 不确定"]
     validations:
       required: true
   - type: textarea

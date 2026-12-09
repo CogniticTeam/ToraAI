@@ -3,7 +3,7 @@
 // 架构（v4：双通道、均免费）：
 //   1) BYOK：用户配置了自己的 GLM Key（~/.tora/voice-config.json）→ 直连
 //      智谱。
-//   2) 云端：未配置 Key但已登录 → 走 Tora 免费 ASR 网关
+//   2) 云端：未配置 Key但已登录 → 走 Covey 免费 ASR 网关
 //      /asr/v1/audio/transcriptions，用登录 token 鉴权，不计费。
 //
 //   · 渲染层录音（16kHz 单声道 Float32 PCM）→ IPC voice:transcribe →
@@ -110,7 +110,7 @@ export async function transcribeSamples(samples, opts = {}) {
   const key = readConfig().glmAsrKey ?? '';
   const token = opts.token ?? '';
   if (!key && !token) {
-    throw new Error('未配置 GLM-ASR API Key，且未登录 Tora 账号（语音识别不可用）');
+    throw new Error('未配置 GLM-ASR API Key，且未登录 Covey 账号（语音识别不可用）');
   }
   if (!samples || samples.length < SAMPLE_RATE * 0.2) return ''; // <0.2s 视为误触
 

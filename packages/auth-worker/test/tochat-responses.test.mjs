@@ -18,12 +18,6 @@ test('Responses failed, incomplete or truncated streams cannot become successful
  assert.throws(()=>responsesChatStream(Response.json({output:[]}),'gpt-6.1-sol'),/流式/);
 });
 
-test('Ark omits unsupported summary configuration, preserves encrypted context and multimedia; GPT rejects audio/video',()=>{
- const media={model:'doubao-seed-2-1-lite-260915',messages:[{role:'user',content:[{type:'input_audio',audio_url:'data:audio/wav;base64,aGVsbG8='},{type:'input_video',video_url:'data:video/mp4;base64,aGVsbG8='}]},{role:'assistant',tora_response_items:[{...context,tora_provider:'ark'}],content:'ok'}]};
- const ark=toResponsesBody(media,'high',8192,'ark');assert.deepEqual(ark.reasoning,{effort:'high'});assert.equal(ark.input[0].type,'message');assert.equal(ark.input[0].content[0].audio_url,media.messages[0].content[0].audio_url);assert.equal(ark.input[0].content[1].fps,1);assert.deepEqual(ark.input[1],context);
- assert.throws(()=>toResponsesBody(media,'high',8192),/不支持音频/);
-});
-
 test('model switches never send another provider encrypted reasoning',()=>{
  const messages=[{role:'assistant',content:'previous',tora_response_items:[context,{...context,id:'ark_context',tora_provider:'ark'}]}];
  assert.deepEqual(toResponsesBody({model:'gpt-6-sol',messages},'low',1024).input.filter(p=>p.type==='reasoning').map(p=>p.id),['rs_test']);
@@ -46,36 +40,8 @@ test('Grok Responses omits summary and isolates encrypted reasoning from GPT and
 });
 
 
-test('Ark thinking toggle reaches Responses and disabled mode omits reasoning effort',()=>{
- for(const type of ['enabled','disabled']){
-  const result=toResponsesBody({model:'doubao-seed-2-1-lite-260915',thinking:{type},messages:[{role:'user',content:'hello'}]},'medium',8192,'ark');
-  assert.deepEqual(result.thinking,{type});
-  assert.deepEqual(result.reasoning,type==='enabled'?{effort:'medium'}:undefined);
- }
- assert.equal(toResponsesBody({model:'gpt-6-sol',thinking:{type:'disabled'},messages:[]},'high',8192).thinking,undefined);
-});
-
-test('Ark search uses its own server tool and forwards citations as Chat annotations',async()=>{
- const options=toResponsesBody({model:'doubao-seed-2-1-lite-260915',messages:[{role:'user',content:'Search today'}],web_search_options:{}},'low',200,'ark');
- assert.deepEqual(options.tools,[{type:'web_search'}]);
- assert.equal(toResponsesBody({model:'gpt-6.1-sol',messages:[{role:'user',content:'hello'}],web_search_options:{}},'low',200,'openai').tools,undefined);
- const event={type:'response.completed',response:{status:'completed',output:[{type:'message',content:[{type:'output_text',text:'Search result',annotations:[{type:'url_citation',url:'https://example.com',title:'Source',start_index:0,end_index:6}]}]}]}};
- const input=new Response('data: '+JSON.stringify(event)+'\n\n',{headers:{'content-type':'text/event-stream'}});
- const output=await responsesChatStream(input,'doubao-seed-2-1-lite-260915','ark').text();
- assert.match(output,/url_citation/);assert.match(output,/https:\/\/example.com/);assert.match(output,/Search result/);
-});
-
 test('native search progress and reasoning completion remain incremental',async()=>{
  const events=[{type:'response.web_search_call.searching'},{type:'response.web_search_call.completed'},{type:'response.output_item.done',item:{type:'reasoning'}},{type:'response.completed',response:{status:'completed',output:[{type:'message',content:[{type:'output_text',text:'done'}]}]}}];
  const source=new Response(events.map(x=>'data: '+JSON.stringify(x)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}});
- const text=await responsesChatStream(source,'doubao-fixture','ark').text();assert.match(text,/"phase":"searching"/);assert.match(text,/"phase":"complete"/);assert.match(text,/"reasoning_done":true/);
-});
-
-test('image tool result round keeps its call ID and forbids repeated execution',()=>{
- const image={model:'doubao-seed-2-1-lite-260915',messages:[{role:'user',content:'Create a poster'},{role:'assistant',content:'I will make it.',tool_calls:[{id:'image_1',function:{name:'generate_image',arguments:'{"prompt":"forest","use_reference_image":false}'}}]},{role:'tool',tool_call_id:'image_1',content:'{"status":"success","image_displayed":true}'}],tools:[{type:'function',function:{name:'generate_image',description:'Generate one image',parameters:{type:'object'}}}],tool_choice:'none'};
- const converted=toResponsesBody(image,'low',1024,'ark');
- assert.equal(converted.tool_choice,'none');
- assert.equal(converted.tools[0].name,'generate_image');
- assert.equal(converted.input.find(v=>v.type==='function_call_output').call_id,'image_1');
- assert.equal(converted.input.find(v=>v.type==='function_call').call_id,'image_1');
+ const text=await responsesChatStream(source,'gpt-6-sol','openai').text();assert.match(text,/"phase":"searching"/);assert.match(text,/"phase":"complete"/);assert.match(text,/"reasoning_done":true/);
 });

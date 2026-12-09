@@ -1,18 +1,45 @@
 import Foundation
+import CryptoKit
 
 struct AuthSession: Codable, Sendable {
     let token: String
     let profile: AccountProfile
 }
 
+struct RecentPasswordAccount: Codable, Equatable, Sendable {
+    let id: Int
+    let email: String
+    let displayName: String
+}
+
 enum EmailPurpose: String {
     case login, signup, reset
 }
 
-struct AppleAuthChallenge: Decodable, Sendable {
+struct ProviderAuthChallenge: Decodable, Sendable {
     let id: String
     let nonce: String
     let expires_at: Double
+
+    var isValid: Bool {
+        id.utf8.count == 64 && nonce.utf8.count == 64 && expires_at.isFinite && expires_at > 0
+    }
+
+    var nonceHash: String {
+        SHA256.hash(data: Data(nonce.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+struct FederatedRegistration: Sendable {
+    let token: String
+    let baseURL: URL
+    var requiresEmailVerification = false
+    var allowsEmailVerification = false
+}
+
+enum FederatedAuthResult: Sendable {
+    case authenticated(AuthSession)
+    case registration(FederatedRegistration)
 }
 
 struct AppleAccountLink: Decodable, Equatable, Sendable {
@@ -24,13 +51,86 @@ struct AuthService: Sendable {
     let baseURL: URL
     let client: HTTPClient
 
-    func appleChallenge(linking: Bool, token: String?) async throws -> AppleAuthChallenge {
+    func appleChallenge(linking: Bool, token: String?) async throws -> ProviderAuthChallenge {
         try await post("auth/apple/challenge", ["intent": linking ? "link" : "login"], token: token)
     }
 
-    func appleSignIn(identityToken: String, challengeID: String) async throws -> AuthSession {
-        let response: TokenResponse = try await post("auth/apple/login", ["identity_token": identityToken, "challenge_id": challengeID])
+    func appleSignIn(identityToken: String, challengeID: String) async throws -> FederatedAuthResult {
+        try await federatedSignIn("auth/apple/login", ["identity_token": identityToken, "challenge_id": challengeID])
+    }
+
+    func googleChallenge() async throws -> ProviderAuthChallenge {
+        do {
+            let challenge: ProviderAuthChallenge = try await post("auth/google/challenge", [:])
+            guard challenge.isValid else { throw ChatError.invalidResponse("") }
+            return challenge
+        } catch ChatError.http(404, _, _) {
+            throw ChatError.http(404, "google_unavailable", "")
+        }
+    }
+
+    func googleSignIn(identityToken: String, challengeID: String) async throws -> FederatedAuthResult {
+        do {
+            return try await federatedSignIn("auth/google/login", ["identity_token": identityToken, "challenge_id": challengeID])
+        } catch ChatError.http(404, _, _) {
+            throw ChatError.http(404, "google_unavailable", "")
+        }
+    }
+
+    func beginGitHubSignIn() async throws -> GitHubAuthFlow {
+        let flow: GitHubAuthFlow = try await post("auth/github/start", [:])
+        guard flow.isValid else { throw GitHubAuthFlow.invalidAuthorization }
+        return flow
+    }
+
+    func completeGitHubSignIn(_ flow: GitHubAuthFlow, callback: URL) async throws -> FederatedAuthResult {
+        let code = try flow.authorizationCode(from: callback)
+        return try await federatedSignIn("auth/github/login", ["state": flow.state, "handoff_token": flow.handoff_token, "code": code])
+    }
+
+    func qqSignIn(accessToken: String) async throws -> FederatedAuthResult {
+        do {
+            return try await federatedSignIn("auth/qq/login", [
+                "access_token": accessToken, "supports_optional_email": "true"
+            ])
+        } catch ChatError.http(404, _, _) {
+            throw ChatError.http(404, "qq_unavailable", "")
+        }
+    }
+
+    func sendQQRegistrationCode(_ registration: FederatedRegistration, email: String) async throws {
+        guard registration.baseURL == baseURL,
+              registration.requiresEmailVerification || registration.allowsEmailVerification else { throw CancellationError() }
+        let result: OKResponse = try await post("auth/qq/email-code", [
+            "registration_token": registration.token, "email": email
+        ])
+        guard result.ok else { throw ChatError.invalidResponse("") }
+    }
+
+    func completeRegistration(_ registration: FederatedRegistration, username: String,
+                              email: String = "", code: String = "") async throws -> AuthSession {
+        guard registration.baseURL == baseURL else { throw CancellationError() }
+        var values = ["registration_token": registration.token, "username": username]
+        if registration.requiresEmailVerification || (registration.allowsEmailVerification && !email.isEmpty) {
+            values["email"] = email
+            values["code"] = code
+        }
+        let response: TokenResponse = try await post("auth/federated/register", values)
         return try await session(token: response.token)
+    }
+
+    private func federatedSignIn(_ path: String, _ values: [String: String]) async throws -> FederatedAuthResult {
+        let response: FederatedTokenResponse = try await post(path, values)
+        switch (response.token, response.registration_token) {
+        case (let token?, nil):
+            return .authenticated(try await session(token: token))
+        case (nil, let token?) where token.utf8.count == 64 && token.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }):
+            return .registration(FederatedRegistration(token: token, baseURL: baseURL,
+                                                       requiresEmailVerification: response.requires_email_verification == true,
+                                                       allowsEmailVerification: response.allows_email_verification == true))
+        default:
+            throw ChatError.credentials
+        }
     }
 
     func linkApple(identityToken: String, challengeID: String, token: String) async throws -> AppleAccountLink {
@@ -44,9 +144,14 @@ struct AuthService: Sendable {
     static func appleMessage(for error: Error) -> String {
         if case let ChatError.http(_, code, _) = error {
             switch code {
+            case "apple_revocation_unavailable": return L10n.text("Apple 账号注销服务尚未完成配置，请联系管理员。")
+            case "apple_deletion_proof_required", "apple_revocation_failed": return L10n.text("请使用已绑定的 Apple 账号重新确认注销。")
             case "apple_link_required": return L10n.text("请先登录现有账号，再到账号管理中绑定 Apple。")
             case "apple_already_linked": return L10n.text("此 Apple 账号或当前账号已有其他绑定。")
             case "apple_email_required": return L10n.text("请允许 Apple 提供邮箱后重试。")
+            case "apple_unavailable": return L10n.text("服务暂时不可用，请稍后重试。")
+            case "account_unavailable": return L10n.text("此账号目前不可用。")
+            case "unauthorized", "session_expired": return L10n.text("登录已过期，请重新登录。")
             default: break
             }
         }
@@ -56,6 +161,12 @@ struct AuthService: Sendable {
     func signIn(account: String, password: String) async throws -> AuthSession {
         let result: TokenResponse = try await post("auth/login", ["account": account, "password": password])
         return try await session(token: result.token)
+    }
+
+    func accountExists(_ account: String) async throws -> Bool {
+        struct Result: Decodable { let registered: Bool }
+        let result: Result = try await post("auth/check", ["account": account])
+        return result.registered
     }
 
     func sendCode(email: String, purpose: EmailPurpose, verification: String? = nil) async throws {
@@ -73,8 +184,8 @@ struct AuthService: Sendable {
         return try await session(token: result.token)
     }
 
-    func signUp(email: String, code: String, password: String) async throws -> AuthSession {
-        let result: TokenResponse = try await post("auth/signup", ["email": email, "code": code, "password": password])
+    func signUp(email: String, username: String, code: String, password: String) async throws -> AuthSession {
+        let result: TokenResponse = try await post("auth/signup", ["email": email, "username": username, "code": code, "password": password])
         return try await session(token: result.token)
     }
 
@@ -89,7 +200,9 @@ struct AuthService: Sendable {
             throw ChatError.invalidResponse(L10n.text("登录凭据无效，请重新登录。"))
         }
         let profile: AccountProfile = try await client.json(at: baseURL.appending(path: "auth/me"), token: token)
-        guard profile.id > 0, !profile.email.isEmpty else { throw ChatError.invalidResponse(L10n.text("账号信息无效，请更新登录服务。")) }
+        guard profile.id > 0, !profile.email.isEmpty || AuthInputPolicy.username(profile.username ?? "") != nil else {
+            throw ChatError.invalidResponse(L10n.text("账号信息无效，请更新登录服务。"))
+        }
         return AuthSession(token: token, profile: profile)
     }
 
@@ -100,6 +213,10 @@ struct AuthService: Sendable {
 
     func catalog(token: String) async throws -> OfficialCatalog {
         try await client.json(at: baseURL.appending(path: "tochat/quota"), token: token)
+    }
+
+    func mobileModelCatalog(token: String) async throws -> OfficialCatalog {
+        try await client.json(at: baseURL.appending(path: "mobile/official-models"), token: token, timeout: 5)
     }
 
     func verifyTrial(token: String, verification: String) async throws {
@@ -118,6 +235,24 @@ struct AuthService: Sendable {
         guard let failure = failure as? ChatError else { return L10n.text("无法连接登录服务，请检查网络后重试。") }
         switch failure {
         case .http(let status, let code, let detail):
+            switch code {
+            case "invalid_username": return L10n.text("用户名需为 2–32 位字母、数字、下划线或连字符。")
+            case "username_taken": return L10n.text("该用户名已被使用，请换一个。")
+            case "registration_expired": return L10n.text("授权已过期，请重新授权后注册。")
+            case "identity_registered": return L10n.text("此账号已注册，请重新登录。")
+            case "google_authorization_invalid": return L10n.text("Google 授权未完成，请重试。")
+            case "google_unavailable": return L10n.text("Google 登录暂不可用，请稍后重试。")
+            case "google_email_required": return L10n.text("请使用已验证邮箱的 Google 账号。")
+            case "github_authorization_invalid": return L10n.text("GitHub 授权未完成，请重试。")
+            case "github_email_required": return L10n.text("请先验证 GitHub 账号的邮箱。")
+            case "github_not_configured": return L10n.text("GitHub 登录暂未配置。")
+            case "qq_authorization_invalid": return L10n.text("QQ 授权未完成，请重试。")
+            case "qq_unavailable": return L10n.text("QQ 登录暂不可用，请稍后重试。")
+            case "email_unavailable": return L10n.text("验证码发送失败，请重试。")
+            case "invalid_code": return L10n.text("验证码错误或已过期。")
+            case "account_unavailable": return L10n.text("此账号目前不可用。")
+            default: break
+            }
             switch status {
             case 400, 422: return L10n.text("填写的信息未通过验证，请检查账号、密码或验证码后重试。")
             case 401: return L10n.text("账号、密码或验证码无效，或登录已失效。请检查后重试。")
@@ -158,6 +293,12 @@ struct AuthService: Sendable {
 }
 
 private struct TokenResponse: Decodable { let token: String }
+private struct FederatedTokenResponse: Decodable {
+    let token: String?
+    let registration_token: String?
+    let requires_email_verification: Bool?
+    let allows_email_verification: Bool?
+}
 private struct OKResponse: Decodable { let ok: Bool }
 private struct ResetResponse: Decodable { let resetToken: String }
 private struct VerificationResponse: Decodable { let ok: Bool; let verified: Bool }

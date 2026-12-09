@@ -2,10 +2,13 @@ import SwiftUI
 
 @main
 struct ToraApp: App {
+    @UIApplicationDelegateAdaptor(ToraAppDelegate.self) private var appDelegate
     @StateObject private var model: AppModel
 
     init() {
-        let model = AppModel()
+        let model = AppModel(regionalRouting: true)
+        model.generationLifecycle = IOSGenerationLifecycle()
+        model.conversationSync = CloudKitConversationSync.shared
         _model = StateObject(wrappedValue: model)
         AppleIntentRouter.shared.bind(model)
     }
@@ -14,6 +17,12 @@ struct ToraApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(model)
+                .onOpenURL { url in
+                    if !QQAccountSignIn.handle(url) { GoogleAccountSignIn.handle(url) }
+                }
+                .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                    if let url = activity.webpageURL { QQAccountSignIn.handle(url) }
+                }
                 .tint(ToraColor.accent)
                 .preferredColorScheme(colorScheme)
                 .environment(\.locale, L10n.locale)
@@ -21,13 +30,6 @@ struct ToraApp: App {
                 #if DEBUG
                 .task {
                     if CommandLine.arguments.contains("--voice-haptic-diagnostic") { await ToraHaptics.diagnoseVoiceHardware() }
-                    if CommandLine.arguments.contains("--image-tool-diagnostic") {
-                        for _ in 0..<160 {
-                            if model.canUseAccount && !model.officialModels.isEmpty { break }
-                            try? await Task.sleep(for: .milliseconds(100))
-                        }
-                        await model.diagnoseModelImageTools()
-                    }
                 }
                 #endif
         }

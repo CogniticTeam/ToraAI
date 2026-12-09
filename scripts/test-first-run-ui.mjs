@@ -85,11 +85,10 @@ await page.route('https://api.cogniticteam.com/models', route => route.fulfill({
 	await page.locator('#tour-llm-select').first().waitFor({ state: 'visible' });
 	const greeting = page.getByRole('heading', { name: 'Tora要构建些什么？' }).first();
 	await greeting.waitFor({ state: 'visible' });
-	assert.equal(await greeting.locator('.chat-greeting-character').count(), Array.from('Tora要构建些什么？').length, '空会话标题应按字拆分播放动画');
-	const characterDelays = await greeting.locator('.chat-greeting-character').evaluateAll(elements => elements.map(element => Number.parseFloat(getComputedStyle(element).animationDelay)));
-	assert.ok(characterDelays.every((delay, index) => index === 0 || delay > characterDelays[index - 1]), '标题动画应按文字顺序逐字播放');
-	assert.ok(characterDelays.at(-1) > 0.5, '标题应保留之前较从容的逐字节奏');
-	assert.equal(await greeting.locator('.chat-greeting-cursor').count(), 0, '不应恢复后来添加的快速指针动画');
+	assert.equal(await greeting.locator('.chat-greeting-character').count(), 0, '空会话标题不应再逐字拆分播放');
+	const greetingMotion = await greeting.evaluate(element => ({ name: getComputedStyle(element).animationName, duration: Number.parseFloat(getComputedStyle(element).animationDuration) }));
+	assert.equal(greetingMotion.name, 'fade-up', '标题应整体轻淡入');
+	assert.ok(greetingMotion.duration >= 0.16 && greetingMotion.duration <= 0.24, '标题入场应短促且克制');
 	const sessionsBefore = (await (await fetch(`${base}/sessions/`)).json()).sessions.length;
 	await page.locator('.first-run-coach').waitFor({ state: 'visible' });
 	const spotlight = page.locator('.first-run-focus');
@@ -152,11 +151,11 @@ await page.route('https://api.cogniticteam.com/models', route => route.fulfill({
 	await page.getByRole('button', { name: /进入 Tora/ }).click();
 	await greeting.waitFor({ state: 'visible' });
 	await page.waitForFunction(() => {
-		const endings = [...document.querySelectorAll('h1[aria-label="Tora要构建些什么？"] .chat-greeting-character:last-child')];
-		return endings.length > 0 && endings.every(element => getComputedStyle(element).opacity === '1');
+		const element = document.querySelector('[data-chat-greeting]');
+		return element && getComputedStyle(element).opacity === '1';
 	});
-	assert.ok(await page.locator('h1[aria-label="Tora要构建些什么？"] .chat-greeting-character').evaluateAll(elements => elements.every(element => getComputedStyle(element).opacity === '1')), '逐字动画结束后不得缺字');
-	await page.screenshot({ path: '/tmp/tora-greeting-typewriter-complete.png' });
+	assert.equal(await greeting.textContent(), 'Tora要构建些什么？', '整体淡入后标题应完整显示');
+	await page.screenshot({ path: '/tmp/tora-greeting-fade-complete.png' });
 	assert.equal(await page.evaluate(() => localStorage.getItem('tora:first-run:tour:v1')), '1');
 	await page.route('https://api.cogniticteam.com/supporters?page=*', route => {
 		const pageNumber = Number(new URL(route.request().url()).searchParams.get('page'));
@@ -208,7 +207,7 @@ await page.route('https://api.cogniticteam.com/models', route => route.fulfill({
 	await page.locator('#tour-llm-select').first().waitFor({ state: 'visible' });
 	const englishGreeting = page.getByRole('heading', { name: 'What should Tora build?' }).first();
 	await englishGreeting.waitFor({ state: 'visible' });
-	assert.equal(await englishGreeting.locator('.chat-greeting-character').first().evaluate(element => getComputedStyle(element).animationName), 'none', '减少动态效果时标题应直接完整显示');
+	assert.ok(await englishGreeting.evaluate(element => Number.parseFloat(getComputedStyle(element).animationDuration) <= 0.001), '减少动态效果时标题应直接完整显示');
 	await page.getByRole('heading', { name: 'Choose your own model' }).waitFor({ state: 'visible' });
 	await page.locator('#tour-llm-select').first().click();
 	await page.getByRole('button', { name: 'Set up later' }).click();

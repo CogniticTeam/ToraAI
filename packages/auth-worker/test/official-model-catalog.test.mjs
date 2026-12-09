@@ -8,7 +8,7 @@ import {handleToChat} from '../src/tochat.js';
 
 function fixture(){
  const sqlite=new DatabaseSync(':memory:');sqlite.exec('CREATE TABLE users(id INTEGER PRIMARY KEY); INSERT INTO users VALUES(1),(2);');
- for(const file of ['0003_subscriptions.sql','0004_quota_resets.sql','0008_model_access_trials.sql','0010_doubao_work.sql','0011_official_model_catalog.sql'])sqlite.exec(readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8'));
+ for(const file of ['0003_subscriptions.sql','0004_quota_resets.sql','0017_app_store_subscriptions.sql','0019_subscription_promotions.sql','0008_model_access_trials.sql','0010_doubao_work.sql','0011_official_model_catalog.sql'])sqlite.exec(readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8'));
  sqlite.prepare('INSERT INTO user_subscription VALUES(?,?,?,?,?,?,?)').run(1,'plus',Date.now()+86400000,500000000,1600000000,7000000000,Date.now());
  const db={prepare(sql){return{bind(...args){return{run(){return{meta:{changes:sqlite.prepare(sql).run(...args).changes}};},first(){return sqlite.prepare(sql).get(...args)||null;},all(){return{results:sqlite.prepare(sql).all(...args)};}};}};},async batch(statements){sqlite.exec('BEGIN');try{const results=statements.map(statement=>statement.run());sqlite.exec('COMMIT');return results;}catch(e){sqlite.exec('ROLLBACK');throw e;}}};
  const env={DB:db,DEEPSEEK_API_KEY:'existing-synthetic-key',MODEL_CATALOG_ENCRYPTION_KEY:randomBytes(32).toString('base64'),TURNSTILE_DEV_BYPASS:'1'},tasks=[],ctx={waitUntil(p){tasks.push(p);}};
@@ -81,7 +81,7 @@ test('validation rejects unsafe endpoints, malformed pricing, incompatible multi
   const catalog=await readOfficialCatalog(f.env),model=newModel(catalog);
   for(const url of ['http://public.example/v1','https://127.0.0.1/v1','https://[::1]/v1','https://user:secret@example.com/v1','https://example.com/v1?api_key=secret','https://example.local/v1'])assert.throws(()=>validateChannel({id:'test',name:'test',url,protocol:'chat',adapter:'openai',enabled:true}));
   for(const rates of [{input:0,cached:1,output:1},{input:-1,cached:1,output:1},{input:1.2,cached:1,output:1},{input:1,cached:1,output:1,longInput:2}])assert.throws(()=>validateModel({...model,rates},catalog.channels));
-  assert.throws(()=>validateModel({...model,inputModalities:['text','audio']},catalog.channels),/方舟/);
+  assert.throws(()=>validateModel({...model,inputModalities:['text','audio']},catalog.channels),/输入能力/);
   const invalid=await edit(f.env,'model-channels','POST',{id:'injected',name:'test',url:'https://example.com/v1',protocol:'chat',adapter:'openai',enabled:true,secretRef:'ADMIN_TOKEN'});assert.equal(invalid.status,422);
   const count=f.sqlite.prepare('SELECT COUNT(*) n FROM official_catalog_audit').get().n;assert.equal(count,0);
   assert.ok(adminCatalog(catalog,f.env).encryptionReady);

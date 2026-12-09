@@ -107,7 +107,7 @@ export function modelGroupsWithQuota(groups: Record<string, CredentialWithModels
 	})]));
 }
 
-export function useAvailableModels(live = false, includeBuiltin = true) {
+export function useAvailableModels(live = false, includeBuiltin = false) {
 	const { data, isPending, error, refetch } = useQuery({
 		queryKey: includeBuiltin ? AVAILABLE_MODELS_KEY : [...AVAILABLE_MODELS_KEY,'custom'],
 		queryFn: () => fetchGroups(includeBuiltin),

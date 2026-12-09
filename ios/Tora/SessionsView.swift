@@ -1,530 +1,314 @@
+import ImageIO
 import SwiftUI
 
 struct SessionsView: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @FocusState private var searchIsFocused: Bool
-    @State private var query = ""
-    @State private var localOwner: String?
-    @State private var isSearching = false
+    @Environment(\.appWindowLayout) private var layout
     @State private var openingID: UUID?
-    @State private var isCreatingConversation = false
+    @State private var creating = false
     @State private var pendingRename: ConversationSummary?
     @State private var renameTitle = ""
     @State private var pendingDelete: ConversationSummary?
+    @State private var localSearch: SidebarSearchOrigin?
+    @State private var showsDesktopQR = false
 
     var onClose: () -> Void = {}
+    var onSearch: ((SidebarSearchOrigin) -> Void)?
+    var onChatNavigation: () -> Void = {}
+    var onOpenPanel: ((AppSheet) -> Void)?
     var onNavigationBusyChange: (Bool) -> Void = { _ in }
     var isActive = true
-    var headerLeadingInset: Double = 0
+    var footerBottomInset = ToraLayout.composerBottomInset
+    var contentClearance = AppHeaderClearance()
+    var headerClearance = AppHeaderClearance()
+
+    private static let recentConversationLimit = 5
+
+    private var busy: Bool { openingID != nil || creating || model.isStopping || model.isSigningOut }
+    private var background: Color { Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .init(white: 0.085, alpha: 1) : .init(white: 0.977, alpha: 1) }) }
 
     var body: some View {
-        let request = HistorySearchRequest(owner: model.owner, query: query)
-
         VStack(spacing: 0) {
-            searchField
-                .padding(.horizontal, 16)
-                .padding(.leading, CGFloat(headerLeadingInset))
-                .padding(.top, 22)
-                .padding(.bottom, 4)
-                .environment(\.layoutDirection, .leftToRight)
-
-            historyList
-
-            accountFooter
+            header
+            list
+            footer
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(ToraColor.paper.ignoresSafeArea())
-        .foregroundStyle(ToraColor.ink)
-        .tint(ToraColor.accentText)
-        .onAppear {
-            onNavigationBusyChange(navigationDisabled)
-            if let localOwner, localOwner != model.owner {
-                resetLocalState(for: model.owner)
-            } else {
-                localOwner = model.owner
-                query = model.historyQuery
-            }
+        .padding(.leading, CGFloat(contentClearance.leading))
+        .padding(.trailing, CGFloat(contentClearance.trailing))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .foregroundStyle(.primary).tint(.primary)
+        .background(background.ignoresSafeArea())
+        .onAppear { onNavigationBusyChange(busy) }
+        .onChange(of: busy) { _, value in onNavigationBusyChange(value) }
+        .onDisappear { onNavigationBusyChange(false) }
+        .onChange(of: model.owner) { _, _ in pendingRename = nil; pendingDelete = nil; openingID = nil; creating = false }
+        .accessibilityAction(.escape) { if !busy { onClose() } }
+        .sheet(isPresented: $showsDesktopQR) {
+            DesktopQRScannerView().environmentObject(model)
         }
-        .onChange(of: model.owner) { _, owner in
-            resetLocalState(for: owner)
+        .fullScreenCover(item: $localSearch, onDismiss: model.finishSidebarSearchNavigation) { origin in
+            SidebarSearchView(origin: origin, close: { localSearch = nil },
+                              openedConversation: { localSearch = nil; onClose() })
+                .workspaceSidebar()
+                .environmentObject(model)
         }
-        .onChange(of: navigationDisabled) { _, busy in
-            onNavigationBusyChange(busy)
-        }
-        .onChange(of: isActive) { _, active in
-            if !active { searchIsFocused = false }
-        }
-        .task(id: request) {
-            await searchHistory(request)
-        }
-        .onChange(of: renameTitle) { _, value in
-            if value.count > 80 { renameTitle = String(value.prefix(80)) }
-        }
-        .accessibilityAction(.escape) {
-            guard !navigationDisabled else { return }
-            searchIsFocused = false
-            onClose()
-        }
-        .alert(L10n.text("重命名对话"), isPresented: renamePresented, presenting: pendingRename) { summary in
+        .alert(L10n.text("重命名对话"), isPresented: Binding(get: { pendingRename != nil }, set: { if !$0 { pendingRename = nil } }), presenting: pendingRename) { item in
             TextField(L10n.text("对话名称"), text: $renameTitle)
-            Button(L10n.text("取消"), role: .cancel) { ToraHaptics.tap() }
+                .onChange(of: renameTitle) { _, text in if text.count > 80 { renameTitle = String(text.prefix(80)) } }
+            Button(L10n.text("取消"), role: .cancel) {}
             Button(L10n.text("保存")) {
-                ToraHaptics.tap()
-                guard !navigationDisabled, localOwner == model.owner else { return }
-                let title = renameTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                let owner = model.owner
-                Task {
-                    guard owner == model.owner else { return }
-                    await model.renameConversation(summary.id, title: title)
-                }
+                let owner = model.owner, title = String(renameTitle.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+                Task { if owner == model.owner { await model.renameConversation(item.id, title: title) } }
             }
-            .disabled(navigationDisabled || renameTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || renameTitle.count > 80)
-        } message: { _ in
-            Text(L10n.text("最多 80 个字符。"))
+            .disabled(renameTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy)
         }
-        .confirmationDialog(L10n.text("删除这段对话？"), isPresented: deletePresented, titleVisibility: .visible, presenting: pendingDelete) { summary in
-            Button(L10n.text("删除对话"), role: .destructive) {
-                ToraHaptics.warning()
-                guard !navigationDisabled, localOwner == model.owner else { return }
+        .confirmationDialog(L10n.text("删除这段对话？"), isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+                            titleVisibility: .visible, presenting: pendingDelete) { item in
+            Button(L10n.text("删除"), role: .destructive) {
                 let owner = model.owner
-                Task {
-                    guard owner == model.owner else { return }
-                    await model.deleteConversation(summary.id)
-                }
+                Task { if owner == model.owner { await model.deleteConversation(item.id) } }
             }
-            .disabled(navigationDisabled)
-            Button(L10n.text("取消"), role: .cancel) { ToraHaptics.tap() }
-        } message: { summary in
-            Text(L10n.text("「\(summary.title)」将从此设备删除，无法撤销。\(model.conversation?.id == summary.id && model.isGenerating ? L10n.text("正在生成的回答也会停止。") : "")"))
+            Button(L10n.text("取消"), role: .cancel) {}
+        } message: { item in
+            Text(L10n.text("「\(item.title)」将从此设备删除，无法撤销。\(model.generatingConversationID == item.id ? L10n.text("正在生成的回答也会停止。") : "")"))
         }
     }
 
-    private var searchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(ToraColor.stone)
-                .accessibilityHidden(true)
-
-            TextField(L10n.text("搜索对话内容…"), text: $query, prompt: Text(L10n.text("搜索对话内容…")).foregroundStyle(ToraColor.stone))
-                .writingToolsBehavior(.disabled)
-                .foregroundStyle(ToraColor.ink)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-                .focused($searchIsFocused)
-                .frame(minHeight: 44)
-                .accessibilityLabel(L10n.text("搜索对话内容"))
-                .accessibilityIdentifier("history-search-field")
-
-            if model.appleCapabilities.semanticSearch && model.canUseAccount {
-                Button {
-                    ToraHaptics.selection()
-                    model.semanticHistory.toggle()
-                    Task { await model.searchHistory(query) }
-                } label: {
-                    Image(systemName: model.semanticHistory ? "sparkles.square.fill.on.square" : "sparkles")
-                        .foregroundStyle(model.semanticHistory ? ToraColor.ink : ToraColor.stone)
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(model.semanticHistory ? L10n.text("关闭智能检索") : L10n.text("开启智能检索"))
-                .accessibilityHint(L10n.text("在本机按标题与摘要的含义查找对话"))
+    private var header: some View {
+        HStack {
+            Text("Covey")
+                .font(.system(size: 22, weight: .semibold))
+                .padding(.leading, 6)
+                .offset(y: 4)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("sidebar-wordmark")
+            Spacer()
+            if isActive {
+                SidebarHeaderButton(usesOverlay: false, title: L10n.text("收起历史侧栏"),
+                                    identifier: layout.usesDockedSidebar ? "chat-history-toggle" : "sidebar-close",
+                                    action: onClose)
+                    .disabled(busy)
             }
+        }
+        .frame(height: ToraLayout.headerControlSize)
+        .padding(.leading, 32 + CGFloat(max(0, headerClearance.leading - contentClearance.leading)))
+        .padding(.trailing, 24 + CGFloat(max(0, headerClearance.trailing - contentClearance.trailing)))
+        .padding(.top, ToraLayout.headerTopInset).padding(.bottom, 6)
+    }
 
-            if !query.isEmpty {
+    private var footer: some View {
+        HStack(spacing: 0) {
+            Button {
+                ToraHaptics.tap()
+                if model.canUseAccount { showsDesktopQR = true }
+                else { model.sheet = .login }
+            } label: {
+                Image(systemName: "qrcode.viewfinder").font(.system(size: 19.5, weight: .medium))
+                    .frame(width: 48, height: 48).contentShape(Rectangle())
+            }
+            .accessibilityLabel(L10n.text("扫码登录")).accessibilityIdentifier("sidebar-desktop-qr")
+            Button { presentSearch(.search) } label: {
+                Image(systemName: "magnifyingglass").font(.system(size: 19.5, weight: .medium))
+                    .frame(width: 48, height: 48).contentShape(Rectangle())
+            }
+            .accessibilityLabel(L10n.text("搜索")).accessibilityIdentifier("sidebar-search")
+            Button {
+                ToraHaptics.tap()
+                openPanel(.settings)
+            } label: {
+                AccountAvatar(profile: model.account).frame(width: 48, height: 48).contentShape(Rectangle())
+            }
+            .accessibilityLabel(L10n.text("打开设置"))
+            .accessibilityValue(model.account?.displayName ?? "")
+            .accessibilityIdentifier("sidebar-account")
+            .keyboardShortcut(",", modifiers: .command)
+        }
+        .buttonStyle(.plain)
+        .background {
+            Color.clear
+                .glassEffect(.regular, in: Capsule())
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.horizontal, 24)
+        .padding(.top, 8).padding(.bottom, footerBottomInset)
+        .disabled(busy || !isActive)
+    }
+
+    private var list: some View {
+        let pinnedIDs = Set(model.pinnedConversations.map(\.id))
+        let recentConversations = model.summaries.filter { !pinnedIDs.contains($0.id) }
+        let showsViewAll = recentConversations.count > Self.recentConversationLimit || model.hasMoreHistory
+        return List {
+            shortcut("square.and.pencil", L10n.text("新对话"), id: "sidebar-new-chat", action: newChat)
+            shortcut("doc.on.doc", L10n.text("资料空间"), id: "sidebar-library") { presentSearch(.library) }
+            shortcut("circle.grid.2x2", L10n.text("智能体"), id: "sidebar-agents") { openPanel(.agents) }
+            if !model.pinnedConversations.isEmpty {
+                Text(L10n.text("置顶")).font(.callout.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                    .padding(.leading, 32).padding(.top, 16).sidebarListRow()
+                ForEach(model.pinnedConversations) { row in conversationRow(row, pinned: true) }
+            }
+            if !recentConversations.isEmpty || showsViewAll {
+                Rectangle()
+                    .fill(ToraColor.line)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 1)
+                    .padding(.horizontal, 32)
+                    .padding(.vertical, model.pinnedConversations.isEmpty ? 16 : 24)
+                    .accessibilityHidden(true)
+                    .sidebarListRow()
+                ForEach(recentConversations.prefix(Self.recentConversationLimit)) { row in
+                    conversationRow(row, pinned: false)
+                }
+            }
+            if showsViewAll {
                 Button {
-                    ToraHaptics.tap()
-                    query = ""
+                    presentSearch(.recent)
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
+                    Text(L10n.text("查看全部…"))
+                        .font(.body)
                         .foregroundStyle(ToraColor.stone)
-                        .frame(width: 44, height: 44)
+                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                        .padding(.horizontal, 32)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L10n.text("清除搜索"))
+                .accessibilityIdentifier("sidebar-view-all")
+                .disabled(busy || !isActive)
+                .sidebarListRow()
+            } else if model.isLoadingHistory && model.summaries.isEmpty && !busy {
+                ProgressView().frame(maxWidth: .infinity, minHeight: 44).sidebarListRow()
             }
         }
-        .font(.body)
-        .padding(.leading, 14)
-        .padding(.trailing, query.isEmpty ? 14 : 0)
-        .frame(minHeight: 44)
-        .glassEffect(.regular.interactive(), in: Capsule())
-        .disabled(navigationDisabled)
-        .environment(\.layoutDirection, model.language.isRTL ? .rightToLeft : .leftToRight)
-    }
-
-    @ViewBuilder
-    private var historyList: some View {
-        if model.summaries.isEmpty && !hasQuery && !model.isLoadingHistory && !isSearching {
-            emptyState.frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else { scrollingHistoryList }
-    }
-
-    private var scrollingHistoryList: some View {
-        List {
-            if isSearching || (model.isLoadingHistory && model.summaries.isEmpty) {
-                ProgressView(hasQuery ? L10n.text("正在搜索…") : L10n.text("正在读取记录…"))
-                    .foregroundStyle(ToraColor.stone)
-                    .frame(maxWidth: .infinity, minHeight: 100)
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(ToraColor.paper)
-            } else if model.summaries.isEmpty {
-                emptyState
-                    .listRowInsets(EdgeInsets(top: 24, leading: 16, bottom: 24, trailing: 16))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(ToraColor.paper)
-            } else {
-                ForEach(groups) { group in
-                    Section {
-                        ForEach(group.rows) { summary in
-                            historyRow(summary)
-                                .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
-                                .listRowSeparator(.hidden)
-                                .listRowBackground(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .fill(model.conversation?.id == summary.id ? ToraColor.card : ToraColor.paper)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 2)
-                                )
-                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                    Button(L10n.text("删除"), role: .destructive) { beginDelete(summary) }
-                                        .disabled(navigationDisabled)
-                                    Button(L10n.text("重命名")) { beginRename(summary) }
-                                        .tint(ToraColor.accent)
-                                        .disabled(navigationDisabled)
-                                }
-                        }
-                    } header: {
-                        Text(group.title)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(ToraColor.stone)
-                            .textCase(nil)
-                            .padding(.top, 16)
-                            .padding(.bottom, 4)
-                            .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
-                    }
-                    .listSectionSeparator(.hidden)
-                }
-                if model.hasMoreHistory {
-                    Button {
-                        guard !navigationDisabled, !isSearching else { return }
-                        ToraHaptics.tap()
-                        let owner = model.owner
-                        Task {
-                            guard owner == model.owner else { return }
-                            await model.loadHistory(reset: false)
-                        }
-                    } label: {
-                        HStack(spacing: 8) {
-                            if model.isLoadingHistory { ProgressView() }
-                            Text(model.isLoadingHistory ? L10n.text("正在读取…") : L10n.text("加载更多"))
-                        }
-                        .font(.subheadline)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                    }
-                    .disabled(model.isLoadingHistory || isSearching || navigationDisabled)
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(ToraColor.paper)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .listStyle(.plain)
-        .environment(\.defaultMinListRowHeight, 52)
+        .buttonStyle(.plain)
+        .listRowSpacing(0)
+        .environment(\.defaultMinListRowHeight, 0)
         .scrollContentBackground(.hidden)
         .contentMargins(.horizontal, 0, for: .scrollContent)
         .contentMargins(.top, 0, for: .scrollContent)
-        .scrollDismissesKeyboard(.interactively)
-        .refreshable {
-            guard !navigationDisabled, !isSearching else { return }
-            await model.loadHistory(reset: true)
-        }
+        .contentMargins(.bottom, 8, for: .scrollContent)
+        .refreshable { if !busy { await model.loadHistory(reset: true) } }
+        .accessibilityIdentifier("sidebar-list")
     }
 
-    private var emptyState: some View {
-        VStack(alignment: .center, spacing: 12) {
-            if hasQuery { Image(systemName: "magnifyingglass")
-                .font(.title2)
-                .foregroundStyle(ToraColor.stone)
-                .accessibilityHidden(true)
-            }
-            Text(hasQuery ? L10n.text("没有找到聊天记录") : L10n.text("暂无对话"))
-                .accessibilityIdentifier(hasQuery ? "history-search-empty-title" : "empty-history-title")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(ToraColor.ink)
-                .accessibilityAddTraits(.isHeader)
-            Text(hasQuery ? L10n.text("试试其他关键词，或清除搜索查看全部记录。") : L10n.text("你与Covey的对话将展示在这里"))
-                .font(.footnote)
-                .foregroundStyle(ToraColor.stone)
-                .fixedSize(horizontal: false, vertical: true)
-            if hasQuery {
-                Button(L10n.text("清除搜索")) { ToraHaptics.tap(); query = "" }
-                    .frame(minWidth: 44, minHeight: 44)
-                    .disabled(navigationDisabled)
-            } else {
-                Button(action: startNewConversation) {
-                    HStack(spacing: 8) {
-                        if isCreatingConversation { ProgressView().controlSize(.small) }
-                        Text(isCreatingConversation ? L10n.text("正在新建…") : L10n.text("开启新对话"))
-                    }
-                    .frame(minWidth: 44, minHeight: 44)
-                    .padding(.horizontal, 18)
-                    .glassEffect(.regular.interactive(), in: Capsule())
-                }
-                .accessibilityIdentifier("empty-history-start")
-                .disabled(navigationDisabled)
-            }
-        }
-        .font(.subheadline)
-        .multilineTextAlignment(.center)
-        .frame(maxWidth: .infinity, alignment: .center)
-    }
-
-    private func historyRow(_ summary: ConversationSummary) -> some View {
+    private func shortcut(_ icon: String, _ title: String, id: String,
+                          action: @escaping () -> Void) -> some View {
         Button {
-            openConversation(summary)
+            guard isActive, !busy else { return }
+            ToraHaptics.tap(); action()
         } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(summary.title)
-                        .font(.body)
-                        .foregroundStyle(ToraColor.ink)
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                    if hasQuery && !summary.preview.isEmpty {
-                        Text(summary.preview)
-                            .font(.footnote)
-                            .foregroundStyle(ToraColor.stone)
-                            .lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if openingID == summary.id {
-                    ProgressView()
-                        .accessibilityHidden(true)
-                } else if model.conversation?.id == summary.id {
-                    Circle()
-                        .fill(ToraColor.accentText)
-                        .frame(width: 5, height: 5)
-                        .accessibilityHidden(true)
-                }
+            HStack(spacing: 14) {
+                Image(systemName: icon).font(.system(size: 19, weight: .medium)).frame(width: 21)
+                    .accessibilityHidden(true)
+                Text(title).font(.body).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.vertical, 12)
-            .frame(minHeight: 52)
+            .padding(.leading, 33).padding(.trailing, 16).padding(.vertical, 6)
+            .frame(minHeight: 48)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .disabled(navigationDisabled)
-        .contextMenu {
-            Button(L10n.text("重命名"), systemImage: "pencil") { beginRename(summary) }
-                .disabled(navigationDisabled)
-            Button(L10n.text("删除"), systemImage: "trash", role: .destructive) { beginDelete(summary) }
-                .disabled(navigationDisabled)
+        .disabled(busy || !isActive)
+        .accessibilityIdentifier(id)
+        .sidebarListRow()
+    }
+
+    private func conversationRow(_ row: ConversationSummary, pinned: Bool) -> some View {
+        let selected = model.conversation?.id == row.id
+        return Button { open(row) } label: {
+            Text(row.title)
+                .font(.body).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 22).padding(.trailing, 16)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .background(selected ? Color.primary.opacity(0.045) : .clear, in: RoundedRectangle(cornerRadius: 14))
+                .contentShape(RoundedRectangle(cornerRadius: 14))
+                .padding(.horizontal, 10).padding(.vertical, 2)
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(model.conversation?.id == summary.id ? .isSelected : [])
-        .accessibilityHint(L10n.text("打开这段对话，也可长按管理"))
-        .accessibilityAction(named: Text(L10n.text("重命名"))) { beginRename(summary) }
-        .accessibilityAction(named: Text(L10n.text("删除"))) { beginDelete(summary) }
+        .disabled(busy)
+        .accessibilityLabel(row.title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .contextMenu { rowActions(row, pinned: pinned) }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) { rowActions(row, pinned: pinned) }
+        .sidebarListRow()
     }
 
-    private var accountFooter: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Button {
-                    guard !navigationDisabled else { return }
-                    ToraHaptics.tap()
-                    searchIsFocused = false
-                    model.sheet = model.account == nil ? .login : .settings
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "person.crop.circle.fill")
-                            .font(.title)
-                            .symbolRenderingMode(.hierarchical)
-                            .foregroundStyle(ToraColor.stone)
-                            .accessibilityHidden(true)
-                        Text(model.account?.displayName ?? L10n.text("未登录"))
-                            .font(.body.weight(.medium))
-                            .foregroundStyle(ToraColor.ink)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(navigationDisabled)
-                .accessibilityElement(children: .combine)
-                .accessibilityHint(model.account == nil ? L10n.text("打开登录") : L10n.text("打开账号设置"))
-
-                Menu {
-                    Button(L10n.text("设置"), systemImage: "gearshape") {
-                        guard !navigationDisabled else { return }
-                        ToraHaptics.tap()
-                        searchIsFocused = false
-                        model.sheet = .settings
-                    }
-                    .disabled(navigationDisabled)
-                    Button(L10n.text("新对话"), systemImage: "square.and.pencil", action: startNewConversation)
-                        .disabled(navigationDisabled)
-
-                } label: {
-                    Group {
-                        if isCreatingConversation {
-                            ProgressView()
-                        } else {
-                            Image(systemName: "ellipsis")
-                                .font(.title3.weight(.medium))
-                        }
-                    }
-                    .foregroundStyle(ToraColor.ink)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(navigationDisabled)
-                .accessibilityLabel(L10n.text("更多选项"))
-                .accessibilityHint(L10n.text("设置或开始新对话"))
-            }
-
+    @ViewBuilder
+    private func rowActions(_ row: ConversationSummary, pinned: Bool) -> some View {
+        Button(pinned ? L10n.text("取消置顶") : L10n.text("置顶"), systemImage: pinned ? "pin.slash" : "pin") {
+            let owner = model.owner
+            Task { if model.owner == owner { await model.setSidebarPin(!pinned, id: row.id) } }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 12)
-        .padding(.bottom, 10)
-        .background(ToraColor.paper)
+        Button(L10n.text("重命名"), systemImage: "pencil") { renameTitle = row.title; pendingRename = row }
+        Button(L10n.text("删除"), systemImage: "trash", role: .destructive) { pendingDelete = row }
     }
 
-    private var hasQuery: Bool {
-        !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    private func openPanel(_ destination: AppSheet) {
+        if let onOpenPanel { onOpenPanel(destination) }
+        else { model.sheet = destination }
     }
 
-    private var navigationDisabled: Bool {
-        openingID != nil || isCreatingConversation || model.isStopping || model.isSigningOut
+    private func presentSearch(_ origin: SidebarSearchOrigin) {
+        guard isActive, !busy, model.canUseAccount else { return }
+        if let onSearch { onSearch(origin) } else { localSearch = origin }
     }
 
-    private var renamePresented: Binding<Bool> {
-        Binding { pendingRename != nil } set: { if !$0 { pendingRename = nil } }
-    }
-
-    private var deletePresented: Binding<Bool> {
-        Binding { pendingDelete != nil } set: { if !$0 { pendingDelete = nil } }
-    }
-
-    private func beginRename(_ summary: ConversationSummary) {
-        guard !navigationDisabled, localOwner == model.owner else { return }
-        ToraHaptics.tap()
-        searchIsFocused = false
-        renameTitle = String(summary.title.prefix(80))
-        pendingRename = summary
-    }
-
-    private func beginDelete(_ summary: ConversationSummary) {
-        guard !navigationDisabled, localOwner == model.owner else { return }
-        ToraHaptics.tap()
-        searchIsFocused = false
-        pendingDelete = summary
-    }
-
-    private func openConversation(_ summary: ConversationSummary) {
-        guard !navigationDisabled, localOwner == model.owner else { return }
-        ToraHaptics.tap()
+    private func open(_ row: ConversationSummary) {
+        guard isActive, !busy else { return }
+        onChatNavigation()
         let owner = model.owner
-        openingID = summary.id
-        searchIsFocused = false
+        openingID = row.id
         Task {
             defer { openingID = nil }
-            guard owner == model.owner else { return }
-            await model.openConversation(summary.id)
+            if owner == model.owner { await model.openConversation(row.id) }
         }
     }
 
-    private func startNewConversation() {
-        guard !navigationDisabled else { return }
-        ToraHaptics.tap()
+    private func newChat() {
+        guard isActive, !busy else { return }
+        onChatNavigation()
         let owner = model.owner
-        isCreatingConversation = true
-        searchIsFocused = false
+        creating = true
         Task {
-            defer { isCreatingConversation = false }
-            guard owner == model.owner else { return }
-            await model.newConversation()
+            defer { creating = false }
+            if owner == model.owner { await model.newConversation() }
         }
-    }
-
-    private func resetLocalState(for owner: String) {
-        localOwner = owner
-        query = ""
-        isSearching = false
-        searchIsFocused = false
-        pendingRename = nil
-        renameTitle = ""
-        pendingDelete = nil
-    }
-
-    private func searchHistory(_ request: HistorySearchRequest) async {
-        guard request.owner == model.owner, localOwner == request.owner else { return }
-        isSearching = true
-        defer {
-            if !Task.isCancelled, request.owner == model.owner, request.query == query {
-                isSearching = false
-            }
-        }
-        do {
-            try await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled, request.owner == model.owner, request.query == query else { return }
-            await model.searchHistory(request.query)
-        } catch {
-            // A newer query or owner replaces the cancelled search.
-        }
-    }
-
-    private var groups: [HistoryGroup] {
-        if model.semanticHistory && hasQuery {
-            return [HistoryGroup(id: "semantic", title: L10n.text("智能检索结果"), rows: model.summaries)]
-        }
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: Date())
-        let weekAgo = calendar.date(byAdding: .day, value: -7, to: today) ?? today
-        let monthAgo = calendar.date(byAdding: .day, value: -30, to: today) ?? today
-        var result: [HistoryGroup] = []
-        for summary in model.summaries.sorted(by: { $0.updatedAt > $1.updatedAt }) {
-            let id: String
-            let title: String
-            if calendar.isDateInToday(summary.updatedAt) {
-                id = "today"
-                title = L10n.text("今天")
-            } else if calendar.isDateInYesterday(summary.updatedAt) {
-                id = "yesterday"
-                title = L10n.text("昨天")
-            } else if summary.updatedAt >= weekAgo {
-                id = "week"
-                title = L10n.text("过去 7 天")
-            } else if summary.updatedAt >= monthAgo {
-                id = "month"
-                title = L10n.text("过去 30 天")
-            } else {
-                let components = calendar.dateComponents([.year, .month], from: summary.updatedAt)
-                id = "archive-\(components.year ?? 0)-\(components.month ?? 0)"
-                title = summary.updatedAt.formatted(.dateTime.year().month(.wide).locale(L10n.locale))
-            }
-            if let index = result.firstIndex(where: { $0.id == id }) {
-                result[index].rows.append(summary)
-            } else {
-                result.append(HistoryGroup(id: id, title: title, rows: [summary]))
-            }
-        }
-        return result
     }
 }
 
-private struct HistorySearchRequest: Hashable {
-    let owner: String
-    let query: String
+private extension View {
+    func sidebarListRow() -> some View {
+        listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
+    }
 }
 
-private struct HistoryGroup: Identifiable {
-    var id: String
-    var title: String
-    var rows: [ConversationSummary]
+struct AccountAvatar: View {
+    let profile: AccountProfile?
+    var size: CGFloat = 32
+    @State private var picture: UIImage?
+
+    var body: some View {
+        ZStack {
+            Circle().fill(Color(red: 0.93, green: 0.87, blue: 0.94))
+            if let picture {
+                Image(uiImage: picture).resizable().scaledToFill()
+            } else {
+                Text(profile?.displayName.prefix(1).uppercased() ?? "T")
+                    .font(.system(size: size * (15 / 32), weight: .semibold))
+                    .foregroundStyle(Color(red: 0.36, green: 0.23, blue: 0.42))
+            }
+        }
+        .frame(width: size, height: size).clipShape(Circle()).accessibilityHidden(true)
+        .task(id: profile?.avatar) {
+            picture = nil
+            guard let value = profile?.avatar, value.utf8.count <= 300_000,
+                  let comma = value.firstIndex(of: ","),
+                  ["data:image/png;base64", "data:image/jpeg;base64", "data:image/webp;base64"].contains(String(value[..<comma])),
+                  let data = Data(base64Encoded: String(value[value.index(after: comma)...])),
+                  let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                      kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 96] as CFDictionary) else { return }
+            picture = UIImage(cgImage: thumb)
+        }
+    }
 }

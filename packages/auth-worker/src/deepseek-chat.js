@@ -1,5 +1,5 @@
 export function nativeDeepSeek(model, route) {
-  try { return model === 'deepseek-flash' && route.protocol !== 'responses' && new URL(route.url).origin === 'https://api.deepseek.com'; }
+  try { return ['deepseek-flash','deepseek-v4-pro'].includes(model) && route.protocol !== 'responses' && new URL(route.url).origin === 'https://api.deepseek.com'; }
   catch { return false; }
 }
 

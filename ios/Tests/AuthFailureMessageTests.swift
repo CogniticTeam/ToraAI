@@ -3,6 +3,28 @@ import XCTest
 @testable import ToraChatCore
 
 final class AuthFailureMessageTests: XCTestCase {
+    func testMissingGoogleRouteIsReportedAsGoogleUnavailable() async throws {
+        TestURLProtocol.install { request in
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertTrue(["/auth/google/challenge", "/auth/google/login"].contains(request.url?.path ?? ""))
+            return try .json(["detail": "Not found"], status: 404)
+        }
+        let service = AuthService(baseURL: URL(string: "https://auth.fixture.invalid")!, client: TestURLProtocol.client())
+
+        do {
+            _ = try await service.googleChallenge()
+            XCTFail("A missing route cannot start Google authorization")
+        } catch {
+            XCTAssertEqual(AuthService.errorMessage(for: error), L10n.text("Google 登录暂不可用，请稍后重试。"))
+        }
+        do {
+            _ = try await service.googleSignIn(identityToken: "fixture-proof", challengeID: "fixture-challenge")
+            XCTFail("A missing route cannot sign in a Google account")
+        } catch {
+            XCTAssertEqual(AuthService.errorMessage(for: error), L10n.text("Google 登录暂不可用，请稍后重试。"))
+        }
+    }
+
     func testLegacyCaptchaErrorExplainsTheServerMismatchNotAnAccountBan() {
         let failure = ChatError.http(403, nil, "人机验证失败，请重试")
         let message = AuthService.errorMessage(for: failure)

@@ -1,0 +1,16 @@
+{
+  "name": "tora-regional-service",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node serve.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "maxmind": "5.1.0",
+    "miniflare": "4.20260730.0",
+    "node-app-attest": "2.2.0"
+  }
+}

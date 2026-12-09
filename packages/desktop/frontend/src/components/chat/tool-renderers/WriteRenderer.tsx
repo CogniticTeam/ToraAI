@@ -2,10 +2,10 @@ import { defaultRenderBody } from './DefaultRenderer';
 import { DiffPreview } from './DiffPreview';
 import type { ToolRenderer } from './types';
 import {
-	countDiffStats,
 	DiffStats,
 	FramedFileBody,
 	getResultDiff,
+	getResultDiffStats,
 	toolArgClass,
 	toolLabelClass,
 	tryGetFileName,
@@ -27,8 +27,7 @@ export const WriteRenderer: ToolRenderer = {
 		// Pre-execution we only know the new ``content`` (not the previous file
 		// body), so any ``+N`` count would be misleading on overwrites. Show the
 		// real ``+N -M`` only once the backend post-execution diff has arrived.
-		const diff = pair.result ? getResultDiff(pair.result) : undefined;
-		const stats = diff ? countDiffStats(diff) : null;
+		const stats = getResultDiffStats(pair.result);
 		return (
 			<>
 				<span className={toolLabelClass}>{getToolDisplayName(pair.call.name, t)}</span>

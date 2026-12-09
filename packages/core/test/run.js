@@ -54,6 +54,60 @@ await test('Read 带行号读取', async () => {
   assert.match(r, /共 2 行/);
 });
 
+await test('Read 跨读取缓冲区分页，文件版本涵盖选区外修改', async () => {
+  const path = 'page-source.txt';
+  const prefix = 'a'.repeat(65535) + '😁';
+  const original = prefix + '\r\n\n目标行\n末行\n';
+  writeFileSync(join(tmp, path), original);
+  const context = { ...ctx, fileRevisions: new Map(), signal: null };
+  const page = await readTool.execute({ path, offset: 2, limit: 2 }, context);
+  assert.match(page, /共 4 行.*本次读取 2-3 行\n2\t\n3\t目标行$/);
+  const eof = await readTool.execute({ path, offset: 4294967297 }, context);
+  assert.match(eof, /共 4 行.*超出范围/);
+  const long = await readTool.execute({ path, offset: 1, limit: 1 }, context);
+  assert.match(long, /已截断.*[\s\S]*😁\r$/);
+  assert.ok(long.length < context.toolOutputLimit);
+  writeFileSync(join(tmp, path), original.replace('末行', '外部修改'));
+  const stale = await editTool.execute({ path, old_string: '目标行', new_string: '修改行' }, context);
+  assert.equal(stale.meta.failure.kind, 'file-changed');
+  await readTool.execute({ path, offset: 2, limit: 2 }, context);
+  const edited = await editTool.execute({ path, old_string: '目标行', new_string: '修改行' }, context);
+  assert.match(edited.text, /已修改/);
+});
+
+await test('Read 超长代码行可由 ToolOutput 取回中段', async () => {
+  const { resultPreview, createToolOutputReader } = await import(CORE + 'tools/output.js');
+  const { sessionToolOutputs } = await import(CORE + 'asapi/tool-outputs.js');
+  const archive = sessionToolOutputs('read-source-range');
+  const path = 'one-line.js';
+  const limit = 640;
+  writeFileSync(join(tmp, path), 'a'.repeat(4000) + '目标表达式' + 'b'.repeat(4000));
+  const result = await readTool.execute({ path }, { ...ctx, toolOutputLimit: limit, archiveToolOutput: true });
+  const preview = resultPreview({ ok: true, result }, limit, archive);
+  assert.ok(preview.result.length <= limit);
+  assert.doesNotMatch(preview.result, /目标表达式/);
+  assert.ok(preview.meta?.tool_output_id);
+  const page = createToolOutputReader(archive, limit).execute({ id: preview.meta.tool_output_id, offset: 3990, limit: 100 });
+  assert.match(page, /目标表达式/);
+});
+
+await test('文件在异步 Read 期间被替换时，须重新读取才能覆盖', async () => {
+  const { renameSync } = await import('node:fs');
+  const path = 'changing-page.js';
+  const abs = join(tmp, path);
+  writeFileSync(abs, 'old file');
+  writeFileSync(abs + '.next', 'new file');
+  const context = { ...ctx, fileRevisions: new Map() };
+  const pending = readTool.execute({ path }, context);
+  renameSync(abs + '.next', abs);
+  assert.equal((await pending).meta?.failure?.kind, 'file-changed');
+  const write = { path, content: 'updated' };
+  assert.equal((await writeTool.execute(write, context)).meta?.failure?.kind, 'file-changed');
+  assert.equal(readFileSync(abs, 'utf8'), 'new file');
+  assert.match(await readTool.execute({ path }, context), /new file/);
+  assert.match((await writeTool.execute(write, context)).text, /已写入/);
+});
+
 await test('Edit 精确替换（唯一匹配）', async () => {
   const r = await editTool.execute({ path: 'a/hello.txt', old_string: 'hello tora', new_string: 'hello world tora' }, ctx);
   assert.match(r.text, /已修改/);
@@ -104,6 +158,70 @@ await test('Grep 内容搜索', async () => {
   writeFileSync(join(tmp, 'needle.txt'), 'here is tora-needle-42\nsecond line');
   const r = await grepTool.execute({ pattern: 'tora-needle' }, ctx);
   assert.match(r, /needle\.txt:1:/);
+});
+
+await test('Glob 和 Grep 的递归模式覆盖根层与嵌套文件', async () => {
+  const dir = join(tmp, 'source-search');
+  mkdirSync(join(dir, 'src', 'nested'), { recursive: true });
+  for (const file of ['src/top.js', 'src/nested/deep.js', 'src/omit.ts', 'other.js']) {
+    writeFileSync(join(dir, file), 'chosen');
+  }
+  const ctx = { cwd: dir };
+  const found = await globTool.execute({ pattern: 'src/**/*.js' }, ctx);
+  assert.deepEqual(found.split('\n').map(p => p.replaceAll('\\', '/')).sort(), ['src/nested/deep.js', 'src/top.js']);
+  const hits = await grepTool.execute({ pattern: 'chosen', glob: 'src/**/*.js' }, ctx);
+  assert.deepEqual(hits.split('\n').map(line => line.replaceAll('\\', '/')).sort(), [
+    'src/nested/deep.js:1: chosen', 'src/top.js:1: chosen',
+  ]);
+  assert.equal((await grepTool.execute({ pattern: 'chosen', glob: '*.js' }, ctx)).split('\n').length, 3);
+});
+
+await test('Grep 的 200 行上限适用于整个目录树', async () => {
+  const dir = join(tmp, 'many-search-results');
+  for (const part of ['a', 'b', 'c']) {
+    mkdirSync(join(dir, part), { recursive: true });
+    writeFileSync(join(dir, part, 'results.txt'), 'hit\n'.repeat(195));
+  }
+  const result = await grepTool.execute({ pattern: '^hit$' }, { cwd: dir });
+  assert.equal(result.split('\n').filter(line => line.endsWith(': hit')).length, 200);
+});
+
+await test('Edit 要求唯一匹配时能识别重叠匹配', async () => {
+  const path = 'overlap.txt';
+  writeFileSync(join(tmp, path), 'aaa\n');
+  const result = await editTool.execute({ path, old_string: 'aa', new_string: 'b' }, ctx);
+  assert.match(result, /2 次/);
+  assert.equal(readFileSync(join(tmp, path), 'utf8'), 'aaa\n');
+  await editTool.execute({ path, old_string: 'aa', new_string: 'b', replace_all: true }, ctx);
+  assert.equal(readFileSync(join(tmp, path), 'utf8'), 'ba\n');
+});
+
+await test('Edit 同行和相邻替换的 diff 能由 Git 应用回原文件', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const path = 'several.txt';
+  const before = 'one x x\nkeep\nlast x\nwith no newline';
+  writeFileSync(join(tmp, path), before);
+  const result = await editTool.execute({ path, old_string: 'x', new_string: 'A\nB', replace_all: true }, ctx);
+  const expected = 'one A\nB A\nB\nkeep\nlast A\nB\nwith no newline';
+  assert.equal(readFileSync(join(tmp, path), 'utf8'), expected);
+  writeFileSync(join(tmp, path), before);
+  const applied = spawnSync('git', ['apply', '--whitespace=nowarn', '-'], { cwd: tmp, input: result.meta.diff + '\n', encoding: 'utf8' });
+  assert.equal(applied.status, 0, applied.stderr);
+  assert.equal(readFileSync(join(tmp, path), 'utf8'), expected);
+  assert.equal(result.meta.removed, 2);
+  assert.equal(result.meta.added, 5);
+  assert.match(result.text, /\+5\/-2/);
+  assert.equal(result.meta.diff.split('\n').filter(line => line.startsWith('@@')).length, 1);
+});
+
+await test('Write 的 diff 使用实际行数，区分文件尾换行', async () => {
+  const path = 'end-of-file.txt';
+  const created = await writeTool.execute({ path, content: 'first\nlast\n' }, ctx);
+  assert.equal(created.meta.added, 2);
+  const changed = await writeTool.execute({ path, content: 'first\nlast' }, ctx);
+  assert.equal(changed.meta.added, 1);
+  assert.equal(changed.meta.removed, 1);
+  assert.match(changed.meta.diff, /-last\n\+last\n\\ No newline at end of file/);
 });
 
 await test('Bash 执行与 exit_code', async () => {
@@ -903,11 +1021,15 @@ await test('子进程环境净化：密钥类变量被剥离，PATH/HOME 等保�
     PATH: '/usr/bin', HOME: '/tmp', LANG: 'zh_CN.UTF-8',
     [`${LEGACY_ENV_PREFIX}_API_KEY`]: 'sk-x', TORA_API_KEY: 'sk-y', MY_TOKEN: 't',
     AWS_SECRET_ACCESS_KEY: 's', DB_PASSWORD: 'p',
-    NODE_OPTIONS: '--require=./evil.js'
+    NODE_OPTIONS: '--require=./evil.js',
+    GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.extraHeader', GIT_CONFIG_VALUE_0: 'Authorization: fixture',
+    GIT_CONFIG_PARAMETERS: "'http.extraHeader'='fixture'", GIT_CONFIG_NOSYSTEM: '1'
   });
   assert.equal(env.PATH, '/usr/bin');
   assert.equal(env.HOME, '/tmp');
   assert.equal(env.LANG, 'zh_CN.UTF-8');
+  assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
+  assert.deepEqual(Object.keys(env).filter(k => k.startsWith('GIT_CONFIG_')), ['GIT_CONFIG_NOSYSTEM']);
   for (const k of [`${LEGACY_ENV_PREFIX}_API_KEY`, 'TORA_API_KEY', 'MY_TOKEN', 'AWS_SECRET_ACCESS_KEY', 'DB_PASSWORD', 'NODE_OPTIONS']) {
     assert.ok(!(k in env), `${k} 不该出现在子进程环境里`);
   }
@@ -1003,7 +1125,7 @@ await test('项目指令：TORA.md 注入 system prompt，默认角色 Covey 与
   const sys = captured.messages[0].content;
   assert.match(sys, /禁止使用 any 类型/, 'TORA.md 的内容应被注入 system prompt');
   assert.match(sys, /Your name is "Covey"/, '默认角色应自称 Covey');
-  assert.match(sys, /Tora is the application/, 'Tora 应作为应用品牌而非角色名称');
+  assert.match(sys, /Covey is both the name of this application and your name/, 'Covey 既是应用名也是助手名');
   assert.ok(!/Corey/.test(sys), '不应再自称 Corey');
   rmSync(dir, { recursive: true, force: true });
 });
@@ -1024,7 +1146,7 @@ await test('模型不支持 tool_calls → 自动降级为文本 ReAct 并继续
     sawToolsAfterFallback = 'tools' in JSON.parse(init.body);
     if (call === 2) {
       // 降级后模型改用文本协议：fenced JSON 动作
-      return sse([{ content: '我先列一下\n```json\n{"tool":"Glob","args":{"pattern":"a/*.txt"}}\n```' }]);
+      return sse([{ content: '``' }, { content: '`json\n{"tool":"Glob",' }, { content: '"args":{"pattern":"a/*.txt"}}\n```' }]);
     }
     return sse([{ content: '看完了' }]);
   };
@@ -1487,6 +1609,7 @@ await test('Agent 循环：UserPromptSubmit 钩子 deny → 整轮被拦下且�
     const done = events.find((e) => e.type === 'done');
     assert.equal(done.reason, 'blocked');
     assert.match(done.message, /今天不干活/);
+    assert.equal(done.error, done.message);
     assert.equal(calls, 0, '被拦下的轮次不该请求模型');
   } finally {
     globalThis.fetch = origFetch;
@@ -1603,6 +1726,40 @@ await test('readGitInfo 返回前端的 GitStatus 全部字段（少一个字段
 });
 
 // ─────────────────────────── 真 LSP（装了 language server 才跑） ───────────────────────────
+
+await test('Git 上下文识别仅落后上游、中文重命名和子目录下的脏文件', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { readGitInfo } = await import(CORE + 'tools/git.js');
+  const { renderProjectContext } = await import(CORE + 'prompt.js');
+  const dir = mkdtempSync(join(tmpdir(), 'tora-git-subfolder-'));
+  const git = (...args) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
+  try {
+    git('init', '-q', '-b', 'main'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@invalid');
+    mkdirSync(join(dir, 'src'));
+    writeFileSync(join(dir, 'src', 'old.js'), 'export const x = 1;\n');
+    writeFileSync(join(dir, 'outside.js'), 'before\n');
+    writeFileSync(join(dir, '.gitignore'), 'generated.js\n');
+    git('add', '.'); git('commit', '-qm', 'base'); git('checkout', '-qb', 'upstream');
+    writeFileSync(join(dir, 'remote.js'), 'ahead\n'); git('add', '.'); git('commit', '-qm', 'remote');
+    git('checkout', '-q', 'main'); git('branch', '--set-upstream-to=upstream', 'main');
+    git('mv', 'src/old.js', 'src/中文 新名.js');
+    writeFileSync(join(dir, 'outside.js'), 'after\n');
+    mkdirSync(join(dir, 'src', 'new')); writeFileSync(join(dir, 'src', 'new', 'deep.js'), 'new');
+    writeFileSync(join(dir, 'src', 'new', 'generated.js'), 'ignored');
+    const info = await readGitInfo(dir);
+    assert.equal(info.behind, 1); assert.equal(info.ahead, 0);
+    assert.ok(info.dirty_files.includes('src/中文 新名.js'));
+    assert.equal(info.staged, 1); assert.equal(info.unstaged, 1); assert.equal(info.untracked, 1);
+    assert.equal(info.insertions, 1); assert.equal(info.deletions, 1);
+    assert.match(info.head, /^[a-f0-9]+$/);
+    const ctx = await loadProjectContext(join(dir, 'src'), { repoMapInject: false });
+    assert.ok(ctx.changes.some(c => c.file === '中文 新名.js' && c.dirty));
+    assert.ok(ctx.changes.some(c => c.file === 'new/' && c.dirty));
+    assert.ok(ctx.changes.some(c => c.file === 'new/generated.js' && !c.dirty));
+    assert.match(renderProjectContext(ctx), /落后远端 1/);
+    assert.match(renderProjectContext(ctx), /另有 1 个脏文件未列出/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 console.log('--- 真 LSP（stdio JSON-RPC）---');
 
@@ -2172,9 +2329,9 @@ await test('Team：可写 worker 默认 worktree，只有显式 shared 才允许
 await test('chatCompletion：reasoning_content/reasoning 走 onThinking，不混进正文', async () => {
   const origFetch = globalThis.fetch;
   globalThis.fetch = async () => new Response(
-    'data: {"choices":[{"delta":{"reasoning_content":"先想一步。"}}]}\n'
-    + 'data: {"choices":[{"delta":{"reasoning":"再想一步。"}}]}\n'
-    + 'data: {"choices":[{"delta":{"content":"结论 A"}}]}\n'
+    'data: {"choices":[{"delta":{"reasoning_content":"先想一步。"}}]}\n\n'
+    + 'data: {"choices":[{"delta":{"reasoning":"再想一步。"}}]}\n\n'
+    + 'data: {"choices":[{"delta":{"content":"结论 A"}}]}\n\n'
     + 'data: [DONE]\n\n',
     { status: 200, headers: { 'content-type': 'text/event-stream' } },
   );
@@ -2455,21 +2612,44 @@ await test('终端未选工作区时从主目录启动，Ctrl+C 中断命令后�
   const waitFor = async (needle, ms = 4000) => {
     const deadline = Date.now() + ms;
     while (Date.now() < deadline) {
-      if (events.some((event) => event.type === 'data' && event.data.includes(needle))) return true;
+      if (events.some((event) => event.type === 'data' && event.stream === 'out' && event.data.includes(needle))) return true;
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
     return false;
   };
   try {
     assert.equal(info.cwd, homedir());
-    assert.ok(T.writeTerminal(info.id, 'echo INTERRUPT_READY; sleep 10\n'));
+    assert.ok(T.writeTerminal(info.id, "sh -c 'echo INTERRUPT_READY; exec sleep 10'\n"));
     assert.ok(await waitFor('INTERRUPT_READY'), '前台命令应已开始');
-    assert.ok(T.interruptTerminal(info.id), 'Ctrl+C 应发送到整个终端进程组');
+    assert.ok(T.interruptTerminal(info.id), 'Ctrl+C 应中断正在运行的命令');
     assert.ok(T.writeTerminal(info.id, 'echo AFTER_INTERRUPT\n'));
     assert.ok(await waitFor('AFTER_INTERRUPT'), '中断后同一个 shell 应继续接受命令');
   } finally {
     unsub();
     T.killTerminal(info.id);
+  }
+});
+
+await test('已关闭终端的回放不会占用活动终端名额', async () => {
+  const { existsSync } = await import('node:fs');
+  if (process.platform === 'win32' || !existsSync('/bin/sh')) return;
+  const T = await import(CORE + 'asapi/terminal.js');
+  for (let index = 0; index < 9; index++) {
+    const { id } = T.createTerminal({ shell: '/bin/sh' });
+    let timer, unsubscribe;
+    try {
+      const closed = new Promise((resolve, reject) => {
+        unsubscribe = T.subscribeTerminal(id, event => { if (event.type === 'exit') resolve(event); });
+        timer = setTimeout(() => reject(new Error('终端没有正常退出')), 3000);
+      });
+      assert.ok(T.writeTerminal(id, 'exit 0\n'));
+      assert.equal((await closed).code, 0, '已保留的历史终端不应导致新终端被回收');
+      assert.ok(T.replayTerminal(id)?.exited);
+    } finally {
+      clearTimeout(timer);
+      unsubscribe?.();
+      T.killTerminal(id);
+    }
   }
 });
 

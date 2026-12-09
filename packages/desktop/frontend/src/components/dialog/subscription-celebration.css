@@ -1,0 +1,110 @@
+.tora-subscription-celebration {
+  position: fixed;
+  z-index: 75;
+  inset: 0;
+  margin: auto;
+  isolation: isolate;
+  box-sizing: border-box;
+  width: min(864px, calc(100vw - 32px));
+  height: fit-content;
+  overflow: hidden;
+  border: 1px solid #55526e30;
+  border-radius: 26px;
+  background: #faf8f7;
+  color: #23222e;
+  box-shadow: 0 32px 100px #17152755, 0 6px 16px #17152721;
+}
+
+.tora-subscription-celebration__art {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  max-height: 64dvh;
+  display: block;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, #55516d29, #55516d00 28%, #55516d00 72%, #50496524),
+    radial-gradient(ellipse at 18% 43%, #e8e9f8 0%, #edf0f500 58%),
+    radial-gradient(ellipse at 83% 27%, #ffefd7 0%, #fff1dd00 65%),
+    linear-gradient(126deg, #ece8f1, #f8eee9 93%);
+}
+
+.tora-subscription-celebration__content {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  min-height: 104px;
+  padding: 12px clamp(16px, 3.3vw, 32px);
+  border-top: 1px solid #55526e15;
+}
+
+.tora-subscription-celebration__status {
+  color: #565468;
+  font-size: 0.86rem;
+  font-weight: 580;
+}
+
+.tora-subscription-celebration__plan {
+  margin: 1px 0 0;
+  font-size: clamp(1.9rem, 6vw, 2.4rem);
+  font-weight: 720;
+  line-height: 1.04;
+  letter-spacing: -0.055em;
+}
+
+.tora-subscription-celebration:not([data-motion='off'])
+  .tora-subscription-celebration__art:not([data-confirmed]) + .tora-subscription-celebration__content
+  .tora-subscription-celebration__plan {
+  opacity: 0;
+  transform: translateY(7px);
+}
+
+.tora-subscription-celebration:not([data-motion='off']) .tora-subscription-celebration__plan {
+  transition: opacity 330ms ease-out, transform 460ms cubic-bezier(.2, .7, .25, 1);
+}
+
+.tora-subscription-celebration__action,
+.tora-subscription-celebration__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tora-subscription-celebration__action {
+  flex-shrink: 0;
+  gap: 7px;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: #292637;
+  color: #fff;
+  font-size: 0.84rem;
+  font-weight: 550;
+}
+
+.tora-subscription-celebration__close {
+  position: absolute;
+  inset-inline-end: 14px;
+  inset-block-start: 14px;
+  width: 36px;
+  height: 36px;
+  border: 1px solid #51496323;
+  border-radius: 50%;
+  background: #ffffffa8;
+  color: #373146;
+}
+
+.tora-subscription-celebration__action:hover { background: #474158; }
+.tora-subscription-celebration__close:hover { background: #fff; }
+
+.tora-subscription-celebration__action:focus-visible,
+.tora-subscription-celebration__close:focus-visible {
+  outline: 2px solid #6348bf;
+  outline-offset: 3px;
+}
+
+@media (max-width: 500px) {
+  .tora-subscription-celebration { border-radius: 20px; }
+  .tora-subscription-celebration__close { inset: 9px 9px auto auto; }
+}

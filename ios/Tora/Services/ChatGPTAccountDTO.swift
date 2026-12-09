@@ -52,14 +52,14 @@ enum ChatGPTAccountError: LocalizedError, Equatable, Sendable {
 
     var errorDescription: String? {
         switch self {
-        case .requiresReauthentication: L10n.text("ChatGPT 连接已失效，请重新连接 ChatGPT 账户。")
+        case .requiresReauthentication: L10n.text("ChatGPT 授权已失效。")
         case .permissionDenied: L10n.text("ChatGPT 未授权，请检查订阅权限和设备码授权设置。")
         case .quota: L10n.text("ChatGPT 账户额度不足或请求过于频繁，请稍后重试。")
         case .expired: L10n.text("ChatGPT 设备授权已取消或过期，请重新开始。")
         case .network: L10n.text("无法连接 ChatGPT，请检查网络后重试；请求不会自动重发。")
         case .invalidResponse: L10n.text("ChatGPT 返回了无效响应，已停止接收。")
         case .storage: L10n.text("无法安全读取或保存 ChatGPT 凭据，请解锁设备后重试。")
-        case .invalidOwner: L10n.text("请先登录 Tora，再连接 ChatGPT 账户。")
+        case .invalidOwner: L10n.text("请先登录 Covey 并确认账号连接。")
         case .invalidSelection: L10n.text("此 ChatGPT 模型未启用或已不在账户目录中，请重新选择。")
         case .noModels: L10n.text("当前 ChatGPT 账户没有返回可用模型，请检查订阅权限。")
         case .unsupportedTools: L10n.text("ChatGPT 返回了此纯聊天客户端未启用的工具调用，已停止；不会执行任何工具。")
@@ -173,8 +173,6 @@ struct ChatGPTResponseUsage: Equatable, Sendable {
 // Dedicated to the fixed Codex Responses route, not ordinary Chat Completions.
 // Sniff bytes, not decoded chunks: a UTF-8 scalar can span arbitrary network reads.
 struct ChatGPTResponsesParser {
-    var allowsImageTools = false
-    private var refusalSeen = false
     private enum Format { case sse, json }
     private var format: Format?
     private var prefix = Data()
@@ -280,14 +278,13 @@ struct ChatGPTResponsesParser {
 
     private mutating func remember(_ item: [String: Any], index: Int?) throws {
         guard let type = item["type"] as? String else { throw ChatGPTAccountError.invalidResponse }
-        guard type == "message" || type == "reasoning" || (allowsImageTools && type == "function_call") else { throw ChatGPTAccountError.unsupportedTools }
+        guard type == "message" || type == "reasoning" else { throw ChatGPTAccountError.unsupportedTools }
         if item["function_call"] != nil || (item["tool_calls"] as? [Any])?.isEmpty == false { throw ChatGPTAccountError.unsupportedTools }
         let field = type == "message" ? "content" : "summary"
         if let raw = item[field] {
             guard let parts = raw as? [[String: Any]] else { throw ChatGPTAccountError.invalidResponse }
             for part in parts {
                 try checkPart(part, allowed: type == "message" ? ["output_text", "refusal"] : ["summary_text"])
-                if part["type"] as? String == "refusal" { refusalSeen = true }
             }
         }
         let key = (item["id"] as? String) ?? index.flatMap { indices[$0] } ?? "index:\(index ?? 0)"
@@ -304,11 +301,6 @@ struct ChatGPTResponsesParser {
 
     private mutating func process(_ event: [String: Any]) throws -> [ChatEvent] {
         guard let type = event["type"] as? String else { throw ChatGPTAccountError.invalidResponse }
-        if type.hasPrefix("response.function_call_arguments.") {
-            guard allowsImageTools else { throw ChatGPTAccountError.unsupportedTools }
-            if type.hasSuffix(".done"), let id = event["item_id"] as? String, let value = event["arguments"] as? String { items[id]?["arguments"] = value }
-            return []
-        }
         if type.contains("_call") || type.contains("tool") { throw ChatGPTAccountError.unsupportedTools }
         switch type {
         case "response.content_part.added", "response.content_part.done":
@@ -320,7 +312,6 @@ struct ChatGPTResponsesParser {
             try checkPart(part, allowed: ["summary_text"])
             return []
         case "response.output_text.delta", "response.refusal.delta":
-            if type == "response.refusal.delta" { refusalSeen = true }
             guard let delta = event["delta"] as? String else { throw ChatGPTAccountError.invalidResponse }
             text += delta
             return delta.isEmpty ? [] : [.text(delta)]
@@ -353,27 +344,16 @@ struct ChatGPTResponsesParser {
                     .map { $0["text"] as? String ?? "" }.joined()
                 if !reasoning.isEmpty { events.append(.reasoning(reasoning)) }
             }
-            let calls = itemOrder.compactMap { items[$0] }.filter { $0["type"] as? String == "function_call" }
-            guard calls.count <= 1 else { throw ChatGPTAccountError.unsupportedTools }
-            if allowsImageTools, !refusalSeen {
-                let contexts = itemOrder.compactMap { items[$0] }.filter { $0["type"] as? String == "reasoning" && $0["encrypted_content"] is String }
-                if !contexts.isEmpty {
-                    let data = try JSONSerialization.data(withJSONObject: contexts)
-                    guard data.count <= 2 * 1024 * 1024 else { throw ChatGPTAccountError.invalidResponse }
-                    events.append(.providerContext(try JSONDecoder().decode([JSONValue].self, from: data)))
-                }
-                for value in calls {
-                    guard let id = value["call_id"] as? String, let name = value["name"] as? String, let arguments = value["arguments"] as? String else { throw ChatGPTAccountError.invalidResponse }
-                    let call = ChatToolCall(id: id, name: name, arguments: arguments)
-                    _ = try ImageGenerationTool.arguments(for: call)
-                    events.append(.toolCall(call))
+            guard !text.isEmpty else { throw ChatGPTAccountError.invalidResponse }
+            if let raw = response["usage"] as? [String: Any] {
+                usage = ChatGPTResponseUsage(raw)
+                if let input = ChatGPTProtocol.integer(raw["input_tokens"], minimum: 0, maximum: 100_000_000),
+                   let output = ChatGPTProtocol.integer(raw["output_tokens"], minimum: 0, maximum: 100_000_000) {
+                    events.append(.usage(ChatTokenUsage(inputTokens: input, outputTokens: output)))
                 }
             }
-            if allowsImageTools && refusalSeen { events.append(.refused) }
-            guard !text.isEmpty || (allowsImageTools && !calls.isEmpty) else { throw ChatGPTAccountError.invalidResponse }
-            if let raw = response["usage"] as? [String: Any] { usage = ChatGPTResponseUsage(raw) }
             completed = true
-            events.append(.finished(allowsImageTools && refusalSeen ? "content_filter" : calls.isEmpty ? "stop" : "tool_calls"))
+            events.append(.finished("stop"))
             return events
         case "response.failed", "error": throw ChatGPTAccountError.responseFailed
         case "response.incomplete": throw ChatGPTAccountError.incomplete

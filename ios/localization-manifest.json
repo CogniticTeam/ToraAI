@@ -330,13 +330,13 @@
       "file": "Tora/Sheets.swift",
       "line": 118
     },
-    "请先登录 Tora 并确认账号连接，再使用官方、自定义或 ChatGPT 账户模型。": {
-      "source": "请先登录 Tora 并确认账号连接，再使用官方、自定义或 ChatGPT 账户模型。",
+    "请先登录 Covey 并确认账号连接，再使用官方、自定义或 ChatGPT 账户模型。": {
+      "source": "请先登录 Covey 并确认账号连接，再使用官方、自定义或 ChatGPT 账户模型。",
       "file": "Tora/SettingsView.swift",
       "line": 254
     },
-    "登录 Tora": {
-      "source": "登录 Tora",
+    "登录 Covey": {
+      "source": "登录 Covey",
       "file": "Tora/ChatView.swift",
       "line": 521
     },
@@ -505,13 +505,13 @@
       "file": "Tora/SettingsView.swift",
       "line": 561
     },
-    "请先登录 Tora 并确认账号连接，再管理模型。": {
-      "source": "请先登录 Tora 并确认账号连接，再管理模型。",
+    "请先登录 Covey 并确认账号连接，再管理模型。": {
+      "source": "请先登录 Covey 并确认账号连接，再管理模型。",
       "file": "Tora/SettingsView.swift",
       "line": 561
     },
-    "重新登录 Tora": {
-      "source": "重新登录 Tora",
+    "重新登录 Covey": {
+      "source": "重新登录 Covey",
       "file": "Tora/Sheets.swift",
       "line": 125
     },
@@ -555,8 +555,8 @@
       "file": "Tora/SettingsView.swift",
       "line": 641
     },
-    "先登录 Tora 并确认账号连接，再选择官方、自定义或 ChatGPT 账户模型。官方聊天仅提供账号目录中的 DeepSeek Flash，不会自动填入其他模型。": {
-      "source": "先登录 Tora 并确认账号连接，再选择官方、自定义或 ChatGPT 账户模型。官方聊天仅提供账号目录中的 DeepSeek Flash，不会自动填入其他模型。",
+    "先登录 Covey 并确认账号连接，再选择官方、自定义或 ChatGPT 账户模型。官方聊天仅提供账号目录中的 DeepSeek Flash，不会自动填入其他模型。": {
+      "source": "先登录 Covey 并确认账号连接，再选择官方、自定义或 ChatGPT 账户模型。官方聊天仅提供账号目录中的 DeepSeek Flash，不会自动填入其他模型。",
       "file": "Tora/SettingsView.swift",
       "line": 642
     },
@@ -930,8 +930,8 @@
       "file": "Tora/SettingsView.swift",
       "line": 1344
     },
-    "只移除此设备上当前 Tora 身份保存的 ChatGPT 授权，不会取消你的 ChatGPT 订阅。": {
-      "source": "只移除此设备上当前 Tora 身份保存的 ChatGPT 授权，不会取消你的 ChatGPT 订阅。",
+    "只移除此设备上当前 Covey 身份保存的 ChatGPT 授权，不会取消你的 ChatGPT 订阅。": {
+      "source": "只移除此设备上当前 Covey 身份保存的 ChatGPT 授权，不会取消你的 ChatGPT 订阅。",
       "file": "Tora/SettingsView.swift",
       "line": 1352
     },
@@ -1355,6 +1355,11 @@
       "file": "Tora/AppModel.swift",
       "line": 1106
     },
+    "未识别到文字，请重新录制": {
+      "source": "未识别到文字，请重新录制",
+      "file": "Tora/AppModel.swift",
+      "line": 2114
+    },
     "未识别到语音，请靠近麦克风后重试。": {
       "source": "未识别到语音，请靠近麦克风后重试。",
       "file": "Tora/AppModel.swift",
@@ -1550,8 +1555,8 @@
       "file": "Tora/MediaUploadViews.swift",
       "line": 130
     },
-    "请在系统设置中允许 Tora 使用相机后重试。": {
-      "source": "请在系统设置中允许 Tora 使用相机后重试。",
+    "请在系统设置中允许 Covey 使用相机后重试。": {
+      "source": "请在系统设置中允许 Covey 使用相机后重试。",
       "file": "Tora/MediaUploadViews.swift",
       "line": 138
     },
@@ -1590,8 +1595,8 @@
       "file": "Tora/AuthenticationView.swift",
       "line": 237
     },
-    "创建 Tora 账号": {
-      "source": "创建 Tora 账号",
+    "创建 Covey 账号": {
+      "source": "创建 Covey 账号",
       "file": "Tora/AuthenticationView.swift",
       "line": 48
     },
@@ -2005,8 +2010,8 @@
       "file": "Tora/ChatView.swift",
       "line": 517
     },
-    "使用官方模型需要登录 Tora。": {
-      "source": "使用官方模型需要登录 Tora。",
+    "使用官方模型需要登录 Covey。": {
+      "source": "使用官方模型需要登录 Covey。",
       "file": "Tora/ChatView.swift",
       "line": 521
     },
@@ -2115,8 +2120,8 @@
       "file": "Tora/ChatView.swift",
       "line": 734
     },
-    "Tora 的回答": {
-      "source": "Tora 的回答",
+    "Covey 的回答": {
+      "source": "Covey 的回答",
       "file": "Tora/ChatView.swift",
       "line": 746
     },
@@ -2175,8 +2180,8 @@
       "file": "Tora/ChatView.swift",
       "line": 918
     },
-    "请在系统设置中允许 Tora 使用麦克风后重试。": {
-      "source": "请在系统设置中允许 Tora 使用麦克风后重试。",
+    "请在系统设置中允许 Covey 使用麦克风后重试。": {
+      "source": "请在系统设置中允许 Covey 使用麦克风后重试。",
       "file": "Tora/MobileVoiceInput.swift",
       "line": 202
     },
@@ -2265,18 +2270,13 @@
       "file": "Tora/MobileVoiceInput.swift",
       "line": 422
     },
-    "实时语音波纹": {
-      "source": "实时语音波纹",
-      "file": "Tora/MobileVoiceInput.swift",
-      "line": 449
-    },
     "此设备当前无法使用 Apple 智能。": {
       "source": "此设备当前无法使用 Apple 智能。",
       "file": "Tora/AppleIntents.swift",
       "line": 36
     },
-    "请先在 Tora 中完成登录。": {
-      "source": "请先在 Tora 中完成登录。",
+    "请先在 Covey 中完成登录。": {
+      "source": "请先在 Covey 中完成登录。",
       "file": "Tora/AppleIntents.swift",
       "line": 37
     },
@@ -2285,13 +2285,13 @@
       "file": "Tora/AppleIntents.swift",
       "line": 38
     },
-    "新建 Tora 对话": {
-      "source": "新建 Tora 对话",
+    "新建 Covey 对话": {
+      "source": "新建 Covey 对话",
       "file": "Tora/AppleIntents.swift",
       "line": 0
     },
-    "将文字交给 Tora": {
-      "source": "将文字交给 Tora",
+    "将文字交给 Covey": {
+      "source": "将文字交给 Covey",
       "file": "Tora/AppleIntents.swift",
       "line": 0
     },
@@ -2300,13 +2300,13 @@
       "file": "Tora/AppleIntents.swift",
       "line": 0
     },
-    "Tora 对话": {
-      "source": "Tora 对话",
+    "Covey 对话": {
+      "source": "Covey 对话",
       "file": "Tora/AppleIntents.swift",
       "line": 0
     },
-    "打开 Tora 对话": {
-      "source": "打开 Tora 对话",
+    "打开 Covey 对话": {
+      "source": "打开 Covey 对话",
       "file": "Tora/AppleIntents.swift",
       "line": 0
     },
@@ -2325,8 +2325,8 @@
       "file": "Tora/AppleIntents.swift",
       "line": 125
     },
-    "交给 Tora": {
-      "source": "交给 Tora",
+    "交给 Covey": {
+      "source": "交给 Covey",
       "file": "Tora/AppleIntents.swift",
       "line": 0
     },
@@ -2385,8 +2385,8 @@
       "file": "Tora/Sheets.swift",
       "line": 163
     },
-    "请先登录 Tora 并确认账号连接。": {
-      "source": "请先登录 Tora 并确认账号连接。",
+    "请先登录 Covey 并确认账号连接。": {
+      "source": "请先登录 Covey 并确认账号连接。",
       "file": "Tora/Sheets.swift",
       "line": 164
     },
@@ -3000,8 +3000,8 @@
       "file": "Tora/Services/ChatGPTAccountDTO.swift",
       "line": 61
     },
-    "请先登录 Tora，再连接 ChatGPT 账户。": {
-      "source": "请先登录 Tora，再连接 ChatGPT 账户。",
+    "请先登录 Covey，再连接 ChatGPT 账户。": {
+      "source": "请先登录 Covey，再连接 ChatGPT 账户。",
       "file": "Tora/Services/ChatGPTAccountDTO.swift",
       "line": 62
     },
@@ -3627,6 +3627,1875 @@
     "编辑这张图片：": {
       "source": "编辑这张图片：",
       "file": "Tora/AppModel.swift",
+      "line": 1
+    },
+    "用户名": {
+      "source": "用户名",
+      "file": "Tora/AuthenticationView.swift",
+      "line": 458
+    },
+    "用户名需为 2–32 位字母、数字、下划线或连字符。": {
+      "source": "用户名需为 2–32 位字母、数字、下划线或连字符。",
+      "file": "Tora/AuthenticationView.swift",
+      "line": 471
+    },
+    "该用户名已被使用，请换一个。": {
+      "source": "该用户名已被使用，请换一个。",
+      "file": "Tora/Services/AuthService.swift",
+      "line": 178
+    },
+    "授权已过期，请重新授权后注册。": {
+      "source": "授权已过期，请重新授权后注册。",
+      "file": "Tora/Services/AuthService.swift",
+      "line": 179
+    },
+    "此账号已注册，请重新登录。": {
+      "source": "此账号已注册，请重新登录。",
+      "file": "Tora/Services/AuthService.swift",
+      "line": 180
+    },
+    "Google 授权未完成，请重试。": {
+      "source": "Google 授权未完成，请重试。",
+      "file": "Tora/Services/AuthService.swift",
+      "line": 181
+    },
+    "请使用已验证邮箱的 Google 账号。": {
+      "source": "请使用已验证邮箱的 Google 账号。",
+      "file": "Tora/Services/AuthService.swift",
+      "line": 182
+    },
+    "使用 GitHub 登录": {
+      "source": "使用 GitHub 登录",
+      "file": "Tora/GitHubAccountSignIn.swift",
+      "line": 79
+    },
+    "GitHub 授权未完成，请重试。": {
+      "source": "GitHub 授权未完成，请重试。",
+      "file": "Tora/Services/AuthService.swift",
+      "line": 194
+    },
+    "请先验证 GitHub 账号的邮箱。": {
+      "source": "请先验证 GitHub 账号的邮箱。",
+      "file": "Tora/Services/AuthService.swift",
+      "line": 195
+    },
+    "GitHub 登录暂未配置。": {
+      "source": "GitHub 登录暂未配置。",
+      "file": "Tora/Services/AuthService.swift",
+      "line": 196
+    },
+    "登录或注册": {
+      "source": "登录或注册",
+      "file": "Tora/AuthenticationView.swift",
+      "line": 265
+    },
+    "跳过": {
+      "source": "跳过",
+      "file": "Tora/AuthenticationView.swift",
+      "line": 272
+    },
+    "继续": {
+      "source": "继续",
+      "file": "Tora/AuthenticationView.swift",
+      "line": 342
+    },
+    "请阅读用户协议与隐私政策。": {
+      "source": "请阅读用户协议与隐私政策。",
+      "file": "Tora/AuthenticationView.swift",
+      "line": 134
+    },
+    "同意并继续": {
+      "source": "同意并继续",
+      "file": "Tora/AuthenticationView.swift",
+      "line": 137
+    },
+    "请输入有效的邮箱地址。": {
+      "source": "请输入有效的邮箱地址。",
+      "file": "Tora/AuthenticationView.swift",
+      "line": 699
+    },
+    "使用 Google 账号继续": {
+      "source": "使用 Google 账号继续",
+      "file": "Tora/GoogleAccountSignIn.swift",
+      "line": 47
+    },
+    "通过 GitHub 继续": {
+      "source": "通过 GitHub 继续",
+      "file": "Tora/GitHubAccountSignIn.swift",
+      "line": 78
+    },
+    "游客模式": {
+      "source": "游客模式",
+      "file": "Tora/GuestChatView.swift",
+      "line": 38
+    },
+    "输入消息": {
+      "source": "输入消息",
+      "file": "Tora/GuestChatView.swift",
+      "line": 103
+    },
+    "开始一段临时对话": {
+      "source": "开始一段临时对话",
+      "file": "Tora/GuestChatView.swift",
+      "line": 64
+    },
+    "未收到完整回复，请重试。": {
+      "source": "未收到完整回复，请重试。",
+      "file": "Tora/GuestChatView.swift",
+      "line": 86
+    },
+    "使用 DeepSeek 聊天": {
+      "source": "使用 DeepSeek 聊天",
+      "file": "Tora/GuestChatView.swift",
+      "line": 26
+    },
+    "同意并发送": {
+      "source": "同意并发送",
+      "file": "Tora/GuestChatView.swift",
+      "line": 28
+    },
+    "你的文字会发送给 DeepSeek 生成回复。Covey 不会保存游客聊天记录。": {
+      "source": "你的文字会发送给 DeepSeek 生成回复。Covey 不会保存游客聊天记录。",
+      "file": "Tora/GuestChatView.swift",
+      "line": 30
+    },
+    "发消息给 Covey": {
+      "source": "发消息给 Covey",
+      "file": "Tora/ChatView.swift",
+      "line": 603
+    },
+    "语音转文字": {
+      "source": "语音转文字",
+      "file": "Tora/ChatView.swift",
+      "line": 655
+    },
+    "完成听写": {
+      "source": "完成听写",
+      "file": "Tora/ChatView.swift",
+      "line": 681
+    },
+    "轻度": {
+      "source": "轻度",
+      "file": "Tora/ChatTypes.swift",
+      "line": 63
+    },
+    "极高": {
+      "source": "极高",
+      "file": "Tora/ChatTypes.swift",
+      "line": 75
+    },
+    "Covey 是 AI。使用 Covey 即表示你同意我们的%1$@和%2$@。": {
+      "source": "Covey 是 AI。使用 Covey 即表示你同意我们的%1$@和%2$@。",
+      "file": "Tora/AuthenticationView.swift",
+      "line": 318
+    },
+    "条款": {
+      "source": "条款",
+      "file": "Tora/AuthenticationView.swift",
+      "line": 316
+    },
+    "或": {
+      "source": "或",
+      "file": "Tora/AuthenticationView.swift",
+      "line": 331
+    },
+    "电子邮件": {
+      "source": "电子邮件",
+      "file": "Tora/AuthenticationView.swift",
+      "line": 605
+    },
+    "你将获得更加智能的回复并能上传文件、图片等内容。": {
+      "source": "你将获得更加智能的回复并能上传文件、图片等内容。",
+      "file": "Tora/AuthenticationView.swift",
+      "line": 392
+    },
+    "询问 Covey": {
+      "source": "询问 Covey",
+      "file": "Tora/ChatView.swift",
+      "line": 608
+    },
+    "与 Covey 协作": {
+      "source": "与 Covey 协作",
+      "file": "Tora/ChatView.swift",
+      "line": 608
+    },
+    "广告设置": {
+      "source": "广告设置",
+      "file": "Tora/GuestChatView.swift",
+      "line": 217
+    },
+    "应用语言": {
+      "source": "应用语言",
+      "file": "Tora/GuestChatView.swift",
+      "line": 227
+    },
+    "游客聊天记录只保留在本次会话中。": {
+      "source": "游客聊天记录只保留在本次会话中。",
+      "file": "Tora/GuestChatView.swift",
+      "line": 235
+    },
+    "游客模式无广告。": {
+      "source": "游客模式无广告。",
+      "file": "Tora/GuestChatView.swift",
+      "line": 233
+    },
+    "清除当前对话": {
+      "source": "清除当前对话",
+      "file": "Tora/GuestChatView.swift",
+      "line": 236
+    },
+    "当前模型仅支持文字输入。": {
+      "source": "当前模型仅支持文字输入。",
+      "file": "Tora/MediaUploadViews.swift",
+      "line": 75
+    },
+    "语音设置": {
+      "source": "语音设置",
+      "file": "Tora/VoiceSettingsView.swift",
+      "line": 61
+    },
+    "搜索": {
+      "source": "搜索",
+      "file": "Tora/SessionsView.swift",
+      "line": 45
+    },
+    "账号消息": {
+      "source": "账号消息",
+      "file": "Tora/SessionsView.swift",
+      "line": 48
+    },
+    "聊天记录": {
+      "source": "聊天记录",
+      "file": "Tora/SessionsView.swift",
+      "line": 125
+    },
+    "资料空间": {
+      "source": "资料空间",
+      "file": "Tora/SessionsView.swift",
+      "line": 126
+    },
+    "同步与草稿": {
+      "source": "同步与草稿",
+      "file": "Tora/SessionsView.swift",
+      "line": 128
+    },
+    "智能体": {
+      "source": "智能体",
+      "file": "Tora/SessionsView.swift",
+      "line": 129
+    },
+    "置顶": {
+      "source": "置顶",
+      "file": "Tora/SessionsView.swift",
+      "line": 133
+    },
+    "取消置顶": {
+      "source": "取消置顶",
+      "file": "Tora/SessionsView.swift",
+      "line": 199
+    },
+    "搜索聊天、文件和网页": {
+      "source": "搜索聊天、文件和网页",
+      "file": "Tora/SidebarSearchView.swift",
+      "line": 51
+    },
+    "排列顺序": {
+      "source": "排列顺序",
+      "file": "Tora/SidebarSearchView.swift",
+      "line": 100
+    },
+    "最近优先": {
+      "source": "最近优先",
+      "file": "Tora/SidebarSearchView.swift",
+      "line": 101
+    },
+    "最早优先": {
+      "source": "最早优先",
+      "file": "Tora/SidebarSearchView.swift",
+      "line": 102
+    },
+    "仅置顶": {
+      "source": "仅置顶",
+      "file": "Tora/SidebarSearchView.swift",
+      "line": 105
+    },
+    "智能检索": {
+      "source": "智能检索",
+      "file": "Tora/SidebarSearchView.swift",
+      "line": 107
+    },
+    "筛选": {
+      "source": "筛选",
+      "file": "Tora/SidebarSearchView.swift",
+      "line": 120
+    },
+    "重试": {
+      "source": "重试",
+      "file": "Tora/SidebarSearchView.swift",
+      "line": 155
+    },
+    "暂无内容": {
+      "source": "暂无内容",
+      "file": "Tora/SidebarSearchView.swift",
+      "line": 158
+    },
+    "没有找到匹配的内容": {
+      "source": "没有找到匹配的内容",
+      "file": "Tora/SidebarSearchView.swift",
+      "line": 158
+    },
+    "查看所在对话": {
+      "source": "查看所在对话",
+      "file": "Tora/SidebarSearchView.swift",
+      "line": 196
+    },
+    "关闭搜索": {
+      "source": "关闭搜索",
+      "file": "Tora/SidebarSearchView.swift",
+      "line": 250
+    },
+    "无法读取搜索结果。": {
+      "source": "无法读取搜索结果。",
+      "file": "Tora/SidebarSearchView.swift",
+      "line": 290
+    },
+    "全部": {
+      "source": "全部",
+      "file": "Tora/Services/SidebarSearch.swift",
+      "line": 8
+    },
+    "聊天": {
+      "source": "聊天",
+      "file": "Tora/Services/SidebarSearch.swift",
+      "line": 9
+    },
+    "页面": {
+      "source": "页面",
+      "file": "Tora/Services/SidebarSearch.swift",
+      "line": 10
+    },
+    "图像": {
+      "source": "图像",
+      "file": "Tora/Services/SidebarSearch.swift",
+      "line": 11
+    },
+    "文档": {
+      "source": "文档",
+      "file": "Tora/Services/SidebarSearch.swift",
+      "line": 12
+    },
+    "月付": {
+      "source": "月付",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 219
+    },
+    "年付": {
+      "source": "年付",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 220
+    },
+    "套餐权益": {
+      "source": "套餐权益",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 410
+    },
+    "使用官方工作模型": {
+      "source": "使用官方工作模型",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 414
+    },
+    "网页版和 Desktop 共用工作额度": {
+      "source": "网页版和 Desktop 共用工作额度",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 421
+    },
+    "订阅状态随 Covey 账号同步": {
+      "source": "订阅状态随 Covey 账号同步",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 423
+    },
+    "普通聊天不扣工作额度": {
+      "source": "普通聊天不扣工作额度",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 425
+    },
+    "按所选周期自动续订，可在 App Store 管理或取消。": {
+      "source": "按所选周期自动续订，可在 App Store 管理或取消。",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 562
+    },
+    "订阅 %1$@": {
+      "source": "订阅 %1$@",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 597
+    },
+    "查看额度": {
+      "source": "查看额度",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 543
+    },
+    "当前版本的 iCloud 同步不可用。": {
+      "source": "当前版本的 iCloud 同步不可用。",
+      "file": "Tora/CloudSyncSettingsView.swift",
+      "line": 26
+    },
+    "正在获取 App Store 价格…": {
+      "source": "正在获取 App Store 价格…",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 603
+    },
+    "暂未获取到此套餐的价格。轻点订阅重试。": {
+      "source": "暂未获取到此套餐的价格。轻点订阅重试。",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 604
+    },
+    "此设备已限制 App Store 购买。": {
+      "source": "此设备已限制 App Store 购买。",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 564
+    },
+    "暂时无法连接 Covey 订阅服务，请稍后重试。": {
+      "source": "暂时无法连接 Covey 订阅服务，请稍后重试。",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 624
+    },
+    "App Store 未能完成购买，请稍后重试。": {
+      "source": "App Store 未能完成购买，请稍后重试。",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 629
+    },
+    "查看全部…": {
+      "source": "查看全部…",
+      "file": "Tora/SessionsView.swift",
+      "line": 147
+    },
+    "飞书": {
+      "source": "飞书",
+      "file": "Tora/Services/OfficialPlugins.swift",
+      "line": 7
+    },
+    "搜索和阅读邮件，保存 Gmail 草稿。": {
+      "source": "搜索和阅读邮件，保存 Gmail 草稿。",
+      "file": "Tora/Services/OfficialPlugins.swift",
+      "line": 11
+    },
+    "搜索飞书云文档，读取新版文档正文。": {
+      "source": "搜索飞书云文档，读取新版文档正文。",
+      "file": "Tora/Services/OfficialPlugins.swift",
+      "line": 11
+    },
+    "帮我总结最近五封 Gmail 邮件。": {
+      "source": "帮我总结最近五封 Gmail 邮件。",
+      "file": "Tora/Services/OfficialPlugins.swift",
+      "line": 14
+    },
+    "在飞书中查找与项目进展有关的文档。": {
+      "source": "在飞书中查找与项目进展有关的文档。",
+      "file": "Tora/Services/OfficialPlugins.swift",
+      "line": 14
+    },
+    "插件授权未完成，请重新连接。": {
+      "source": "插件授权未完成，请重新连接。",
+      "file": "Tora/Services/OfficialPlugins.swift",
+      "line": 79
+    },
+    "模型返回了无效的插件调用。": {
+      "source": "模型返回了无效的插件调用。",
+      "file": "Tora/Services/OfficialPlugins.swift",
+      "line": 235
+    },
+    "草稿已保存到 Gmail。": {
+      "source": "草稿已保存到 Gmail。",
+      "file": "Tora/Services/OfficialPlugins.swift",
+      "line": 246
+    },
+    "这些插件由 Covey 接入。你可以按对话选择要使用的插件。": {
+      "source": "这些插件由 Covey 接入。你可以按对话选择要使用的插件。",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 73
+    },
+    "官方插件": {
+      "source": "官方插件",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 81
+    },
+    "在此对话中启用": {
+      "source": "在此对话中启用",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 122
+    },
+    "在聊天中使用": {
+      "source": "在聊天中使用",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 128
+    },
+    "重新授权": {
+      "source": "重新授权",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 130
+    },
+    "已从 Covey 断开。请在服务商账号中检查授权。": {
+      "source": "已从 Covey 断开。请在服务商账号中检查授权。",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 135
+    },
+    "连接账号": {
+      "source": "连接账号",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 139
+    },
+    "此插件尚未完成服务端配置。": {
+      "source": "此插件尚未完成服务端配置。",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 142
+    },
+    "启用后，插件结果会交给此对话选择的模型生成回答。": {
+      "source": "启用后，插件结果会交给此对话选择的模型生成回答。",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 148
+    },
+    "示例": {
+      "source": "示例",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 150
+    },
+    "搜索 Gmail 邮件": {
+      "source": "搜索 Gmail 邮件",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 200
+    },
+    "阅读 Gmail 邮件": {
+      "source": "阅读 Gmail 邮件",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 201
+    },
+    "保存 Gmail 草稿": {
+      "source": "保存 Gmail 草稿",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 202
+    },
+    "搜索飞书文档": {
+      "source": "搜索飞书文档",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 203
+    },
+    "阅读飞书文档": {
+      "source": "阅读飞书文档",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 204
+    },
+    "插件": {
+      "source": "插件",
+      "file": "Tora/SessionsView.swift",
+      "line": 124
+    },
+    "内容过长，请缩短后重试。": {
+      "source": "内容过长，请缩短后重试。",
+      "file": "Tora/Services/OfficialPlugins.swift",
+      "line": 224
+    },
+    "Google 日历": {
+      "source": "Google 日历",
+      "file": "Tora/Services/OfficialPlugins.swift",
+      "line": 14
+    },
+    "Google 云端硬盘": {
+      "source": "Google 云端硬盘",
+      "file": "Tora/Services/OfficialPlugins.swift",
+      "line": 15
+    },
+    "查看主日历的日程、时间和地点。": {
+      "source": "查看主日历的日程、时间和地点。",
+      "file": "Tora/Services/OfficialPlugins.swift",
+      "line": 32
+    },
+    "搜索云端硬盘，阅读 Google 文档和文本文件。": {
+      "source": "搜索云端硬盘，阅读 Google 文档和文本文件。",
+      "file": "Tora/Services/OfficialPlugins.swift",
+      "line": 33
+    },
+    "列出 Google 日历中接下来的五项日程。": {
+      "source": "列出 Google 日历中接下来的五项日程。",
+      "file": "Tora/Services/OfficialPlugins.swift",
+      "line": 40
+    },
+    "在 Google 云端硬盘中查找最近修改的文件。": {
+      "source": "在 Google 云端硬盘中查找最近修改的文件。",
+      "file": "Tora/Services/OfficialPlugins.swift",
+      "line": 41
+    },
+    "已断开此插件。其他已连接的 Google 插件仍在使用该账号的授权。": {
+      "source": "已断开此插件。其他已连接的 Google 插件仍在使用该账号的授权。",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 140
+    },
+    "查看 Google 日程": {
+      "source": "查看 Google 日程",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 211
+    },
+    "阅读日程详情": {
+      "source": "阅读日程详情",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 212
+    },
+    "搜索云端硬盘文件": {
+      "source": "搜索云端硬盘文件",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 213
+    },
+    "阅读云端硬盘文件": {
+      "source": "阅读云端硬盘文件",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 214
+    },
+    "通用": {
+      "source": "通用",
+      "file": "Tora/SettingsView.swift",
+      "line": 64
+    },
+    "数据与隐私": {
+      "source": "数据与隐私",
+      "file": "Tora/SettingsView.swift",
+      "line": 80
+    },
+    "对话与语音": {
+      "source": "对话与语音",
+      "file": "Tora/SettingsView.swift",
+      "line": 35
+    },
+    "其他设备": {
+      "source": "其他设备",
+      "file": "Tora/AccountDataViews.swift",
+      "line": 43
+    },
+    "没有其他登录设备": {
+      "source": "没有其他登录设备",
+      "file": "Tora/AccountDataViews.swift",
+      "line": 48
+    },
+    "设备": {
+      "source": "设备",
+      "file": "Tora/AccountDataViews.swift",
+      "line": 114
+    },
+    "此设备也将退出登录。": {
+      "source": "此设备也将退出登录。",
+      "file": "Tora/AccountDataViews.swift",
+      "line": 101
+    },
+    "不授权": {
+      "source": "不授权",
+      "file": "Tora/Theme.swift",
+      "line": 336
+    },
+    "未授权": {
+      "source": "未授权",
+      "file": "Tora/AppModel.swift",
+      "line": 1252
+    },
+    "部分授权": {
+      "source": "部分授权",
+      "file": "Tora/AppModel.swift",
+      "line": 1254
+    },
+    "已授权": {
+      "source": "已授权",
+      "file": "Tora/AppModel.swift",
+      "line": 1253
+    },
+    "选择“不授权”将撤回已有授权。": {
+      "source": "选择“不授权”将撤回已有授权。",
+      "file": "Tora/Theme.swift",
+      "line": 288
+    },
+    "全部插件": {
+      "source": "全部插件",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 181
+    },
+    "搜索插件": {
+      "source": "搜索插件",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 261
+    },
+    "信息": {
+      "source": "信息",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 467
+    },
+    "提供方": {
+      "source": "提供方",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 471
+    },
+    "官方网站": {
+      "source": "官方网站",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 474
+    },
+    "在聊天中试用": {
+      "source": "在聊天中试用",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 511
+    },
+    "暂不可用": {
+      "source": "暂不可用",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 304
+    },
+    "查找最近一周的未读邮件。": {
+      "source": "查找最近一周的未读邮件。",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 23
+    },
+    "查找最近的会议纪要并列出待办事项。": {
+      "source": "查找最近的会议纪要并列出待办事项。",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 24
+    },
+    "整理今天的日程，并标出每项安排的地点。": {
+      "source": "整理今天的日程，并标出每项安排的地点。",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 25
+    },
+    "找一份最近修改的 Google 文档，并概括要点。": {
+      "source": "找一份最近修改的 Google 文档，并概括要点。",
+      "file": "Tora/OfficialPluginsView.swift",
+      "line": 26
+    },
+    "联系邮箱（选填）": {
+      "source": "联系邮箱（选填）",
+      "file": "Tora/AuthenticationView.swift",
+      "line": 75
+    },
+    "未绑定邮箱": {
+      "source": "未绑定邮箱",
+      "file": "Tora/SettingsView.swift",
+      "line": 275
+    },
+    "通过 QQ 确认注销": {
+      "source": "通过 QQ 确认注销",
+      "file": "Tora/MobileFeatureViews.swift",
+      "line": 131
+    },
+    "QQ 互联 SDK 隐私保护声明": {
+      "source": "QQ 互联 SDK 隐私保护声明",
+      "file": "Tora/AuthenticationView.swift",
+      "line": 530
+    },
+    "注销账号": {
+      "source": "注销账号",
+      "file": "Tora/MobileFeatureViews.swift",
+      "line": 139
+    },
+    "请查收验证码": {
+      "source": "请查收验证码",
+      "file": "Tora/AuthenticationView.swift",
+      "line": 73
+    },
+    "验证码已发送至 %1$@。": {
+      "source": "验证码已发送至 %1$@。",
+      "file": "Tora/AuthenticationView.swift",
+      "line": 595
+    },
+    "如已收到验证码，可直接使用。": {
+      "source": "如已收到验证码，可直接使用。",
+      "file": "Tora/AuthenticationView.swift",
+      "line": 609
+    },
+    "我们遇到了一些错误，请稍后再试": {
+      "source": "我们遇到了一些错误，请稍后再试",
+      "file": "Tora/Theme.swift",
+      "line": 517
+    },
+    "%1$@ / 年": {
+      "source": "%1$@ / 年",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 223
+    },
+    "%1$@ / 月": {
+      "source": "%1$@ / 月",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 223
+    },
+    "%1$@ 人次参与": {
+      "source": "%1$@ 人次参与",
+      "file": "Tora/AccountDataViews.swift",
+      "line": 273
+    },
+    "%1$@ 到期": {
+      "source": "%1$@ 到期",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 145
+    },
+    "30 天滚动额度": {
+      "source": "30 天滚动额度",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 667
+    },
+    "5 小时滚动额度": {
+      "source": "5 小时滚动额度",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 665
+    },
+    "7 天滚动额度": {
+      "source": "7 天滚动额度",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 666
+    },
+    "API 密钥": {
+      "source": "API 密钥",
+      "file": "Tora/SettingsView.swift",
+      "line": 1071,
+      "context": "API credential form section heading"
+    },
+    "App Store 订阅服务暂未启用。": {
+      "source": "App Store 订阅服务暂未启用。",
+      "context": "Existing app message or label"
+    },
+    "App Store 订阅管理": {
+      "source": "App Store 订阅管理",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 557
+    },
+    "Apple 私有云计算会接收对话上下文和适用的附件，用于生成回答。": {
+      "source": "Apple 私有云计算会接收对话上下文和适用的附件，用于生成回答。",
+      "file": "Tora/Services/AIDataConsent.swift",
+      "line": 45
+    },
+    "Apple 账号注销服务尚未完成配置，请联系管理员。": {
+      "source": "Apple 账号注销服务尚未完成配置，请联系管理员。",
+      "file": "Tora/Services/AuthService.swift",
+      "line": 147
+    },
+    "ChatGPT 授权已失效。": {
+      "source": "ChatGPT 授权已失效。",
+      "file": "Tora/Services/ChatGPTAccountDTO.swift",
+      "line": 55
+    },
+    "DeepSeek 会接收对话上下文、适用的附件及搜索请求，用于回答和联网搜索。": {
+      "source": "DeepSeek 会接收对话上下文、适用的附件及搜索请求，用于回答和联网搜索。",
+      "file": "Tora/Services/AIDataConsent.swift",
+      "line": 37
+    },
+    "DeepSeek 会接收当前问题或智能体指令，用于内容安全审核。": {
+      "source": "DeepSeek 会接收当前问题或智能体指令，用于内容安全审核。",
+      "file": "Tora/Services/AIDataConsent.swift",
+      "line": 35
+    },
+    "DeepSeek 会接收搜索查询，用于返回网页结果。": {
+      "source": "DeepSeek 会接收搜索查询，用于返回网页结果。",
+      "file": "Tora/Services/AIDataConsent.swift",
+      "line": 39
+    },
+    "DeepSeek 会接收要朗读的回复文本，用于生成语音。": {
+      "source": "DeepSeek 会接收要朗读的回复文本，用于生成语音。",
+      "file": "Tora/Services/AIDataConsent.swift",
+      "line": 49
+    },
+    "DeepSeek 会接收通过语音输入录制的音频，用于转写文字。": {
+      "source": "DeepSeek 会接收通过语音输入录制的音频，用于转写文字。",
+      "file": "Tora/Services/AIDataConsent.swift",
+      "line": 47
+    },
+    "Google 登录暂不可用，请稍后重试。": {
+      "source": "Google 登录暂不可用，请稍后重试。",
+      "file": "Tora/Services/AuthService.swift",
+      "line": 244
+    },
+    "OpenAI 会接收对话上下文和适用的附件，用于通过你连接的 ChatGPT 账户回答。": {
+      "source": "OpenAI 会接收对话上下文和适用的附件，用于通过你连接的 ChatGPT 账户回答。",
+      "file": "Tora/Services/AIDataConsent.swift",
+      "line": 41
+    },
+    "OpenAI 会接收对话上下文和适用的附件，用于通过官方 API 生成回答。": {
+      "source": "OpenAI 会接收对话上下文和适用的附件，用于通过官方 API 生成回答。",
+      "file": "Tora/Services/AIDataConsent.swift",
+      "line": 43
+    },
+    "Pro 或更高档位可使用官方工作模型。": {
+      "source": "Pro 或更高档位可使用官方工作模型。",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 94
+    },
+    "QQ 授权未完成，请重试。": {
+      "source": "QQ 授权未完成，请重试。",
+      "file": "Tora/Services/AuthService.swift",
+      "line": 249
+    },
+    "QQ 登录暂不可用，请稍后重试。": {
+      "source": "QQ 登录暂不可用，请稍后重试。",
+      "file": "Tora/Services/AuthService.swift",
+      "line": 250
+    },
+    "Covey 中国大陆数据跨境传输协议": {
+      "source": "Covey 中国大陆数据跨境传输协议",
+      "file": "Tora/RootView.swift",
+      "line": 554
+    },
+    "Covey 全球用户数据跨境传输协议": {
+      "source": "Covey 全球用户数据跨境传输协议",
+      "file": "Tora/RootView.swift",
+      "line": 555
+    },
+    "Covey 正在使用Cloudflare服务": {
+      "source": "Covey 正在使用Cloudflare服务",
+      "file": "Tora/RootView.swift",
+      "line": 553
+    },
+    "Covey 正在回答": {
+      "source": "Covey 正在回答",
+      "file": "Tora/IOSGenerationLifecycle.swift",
+      "line": 43
+    },
+    "iCloud 私有同步": {
+      "source": "iCloud 私有同步",
+      "file": "Tora/CloudSyncSettingsView.swift",
+      "line": 10
+    },
+    "上下文摘要过长，请开始新对话。": {
+      "source": "上下文摘要过长，请开始新对话。",
+      "file": "Tora/AppModel.swift",
+      "line": 2637
+    },
+    "下一页并不再提醒": {
+      "source": "下一页并不再提醒",
+      "file": "Tora/RootView.swift",
+      "line": 604
+    },
+    "下一页并每次提醒": {
+      "source": "下一页并每次提醒",
+      "file": "Tora/RootView.swift",
+      "line": 600
+    },
+    "下次额度释放 %1$@": {
+      "source": "下次额度释放 %1$@",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 123
+    },
+    "不同意并退出": {
+      "source": "不同意并退出",
+      "file": "Tora/RootView.swift",
+      "line": 613
+    },
+    "不支持此备份格式。": {
+      "source": "不支持此备份格式。",
+      "file": "Tora/Services/ConversationTransfer.swift",
+      "line": 48
+    },
+    "举报内容": {
+      "source": "举报内容",
+      "file": "Tora/ReplyFeedbackView.swift",
+      "line": 55
+    },
+    "举报已提交": {
+      "source": "举报已提交",
+      "file": "Tora/ReplyFeedbackView.swift",
+      "line": 96
+    },
+    "会话和草稿仅同步到你的 iCloud 私有库，附件按需下载。": {
+      "source": "会话和草稿仅同步到你的 iCloud 私有库，附件按需下载。",
+      "file": "Tora/CloudSyncSettingsView.swift",
+      "line": 25
+    },
+    "会话过多，请分批导出。": {
+      "source": "会话过多，请分批导出。",
+      "file": "Tora/AppModel.swift",
+      "line": 2656
+    },
+    "你配置的模型服务（%1$@）会接收对话上下文和适用的附件，用于生成回答。": {
+      "source": "你配置的模型服务（%1$@）会接收对话上下文和适用的附件，用于生成回答。",
+      "file": "Tora/Services/AIDataConsent.swift",
+      "line": 54
+    },
+    "使用 QQ 账号继续": {
+      "source": "使用 QQ 账号继续",
+      "context": "Existing app message or label"
+    },
+    "使用下列功能时，相关数据会发送给对应服务。你可以随时在设置中管理或撤回授权。": {
+      "source": "使用下列功能时，相关数据会发送给对应服务。你可以随时在设置中管理或撤回授权。",
+      "context": "Existing app message or label"
+    },
+    "使用后将消耗一张重置卡，工作额度立即恢复。": {
+      "source": "使用后将消耗一张重置卡，工作额度立即恢复。",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 85
+    },
+    "使用重置卡": {
+      "source": "使用重置卡",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 77
+    },
+    "允许与第三方 AI 共享数据？": {
+      "source": "允许与第三方 AI 共享数据？",
+      "file": "Tora/Theme.swift",
+      "line": 352
+    },
+    "允许共享": {
+      "source": "允许共享",
+      "file": "Tora/Theme.swift",
+      "line": 332
+    },
+    "允许后可重新执行刚才的操作。你可以随时在设置中撤回授权。": {
+      "source": "允许后可重新执行刚才的操作。你可以随时在设置中撤回授权。",
+      "context": "Existing app message or label"
+    },
+    "其他地区的价格以 App Store 为准。": {
+      "source": "其他地区的价格以 App Store 为准。",
+      "context": "Existing app message or label"
+    },
+    "其他设备的草稿": {
+      "source": "其他设备的草稿",
+      "file": "Tora/CloudSyncSettingsView.swift",
+      "line": 29
+    },
+    "内置": {
+      "source": "内置",
+      "file": "Tora/MobileFeatureViews.swift",
+      "line": 10
+    },
+    "准备语音资源": {
+      "source": "准备语音资源",
+      "file": "Tora/VoiceSettingsView.swift",
+      "line": 29
+    },
+    "分享代码": {
+      "source": "分享代码",
+      "file": "Tora/ChatView.swift",
+      "line": 1590
+    },
+    "分享提示": {
+      "source": "分享提示",
+      "file": "Tora/ChatView.swift",
+      "line": 1044
+    },
+    "创建智能体": {
+      "source": "创建智能体",
+      "file": "Tora/MobileFeatureViews.swift",
+      "line": 27
+    },
+    "刷新账号目录，或在模型管理中添加自定义模型。": {
+      "source": "刷新账号目录，或在模型管理中添加自定义模型。",
+      "file": "Tora/Sheets.swift",
+      "line": 96
+    },
+    "单次导入最大 64 MB。": {
+      "source": "单次导入最大 64 MB。",
+      "file": "Tora/ConversationTransferViews.swift",
+      "line": 54
+    },
+    "发送验证码": {
+      "source": "发送验证码",
+      "file": "Tora/MobileFeatureViews.swift",
+      "line": 115
+    },
+    "可用 %1$@ / %2$@ Credits": {
+      "source": "可用 %1$@ / %2$@ Credits",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 119
+    },
+    "可离线识别": {
+      "source": "可离线识别",
+      "file": "Tora/VoiceSettingsView.swift",
+      "line": 30
+    },
+    "同步附件缺失，请在原设备重试。": {
+      "source": "同步附件缺失，请在原设备重试。",
+      "file": "Tora/CloudKitConversationSync.swift",
+      "line": 119
+    },
+    "名称": {
+      "source": "名称",
+      "file": "Tora/MobileFeatureViews.swift",
+      "line": 55
+    },
+    "回答已完成": {
+      "source": "回答已完成",
+      "file": "Tora/IOSGenerationLifecycle.swift",
+      "line": 92
+    },
+    "回答生成中，停止后可修改启用模型；你仍可断开连接。": {
+      "source": "回答生成中，停止后可修改启用模型；你仍可断开连接。",
+      "file": "Tora/SettingsView.swift",
+      "line": 1456
+    },
+    "套餐": {
+      "source": "套餐",
+      "context": "Existing app message or label"
+    },
+    "套餐暂不可用": {
+      "source": "套餐暂不可用",
+      "context": "Existing app message or label"
+    },
+    "如需使用此功能，请在设置中允许第三方 AI 数据共享。": {
+      "source": "如需使用此功能，请在设置中允许第三方 AI 数据共享。",
+      "context": "Existing app message or label"
+    },
+    "导入与导出": {
+      "source": "导入与导出",
+      "file": "Tora/ConversationTransferViews.swift",
+      "line": 42
+    },
+    "导入聊天记录": {
+      "source": "导入聊天记录",
+      "file": "Tora/ConversationTransferViews.swift",
+      "line": 38
+    },
+    "导出全部会话": {
+      "source": "导出全部会话",
+      "file": "Tora/ConversationTransferViews.swift",
+      "line": 17
+    },
+    "导出内容超过 64 MB，请减少会话数量。": {
+      "source": "导出内容超过 64 MB，请减少会话数量。",
+      "file": "Tora/AppModel.swift",
+      "line": 2675
+    },
+    "导出聊天记录": {
+      "source": "导出聊天记录",
+      "file": "Tora/ConversationTransferViews.swift",
+      "line": 34
+    },
+    "将移除此设备上当前身份的 ChatGPT 授权。若正在使用 ChatGPT 生成回答，该回答会停止，已收到的内容会保留。": {
+      "source": "将移除此设备上当前身份的 ChatGPT 授权。若正在使用 ChatGPT 生成回答，该回答会停止，已收到的内容会保留。",
+      "file": "Tora/SettingsView.swift",
+      "line": 1434
+    },
+    "尚未检测到海外网络。请在海外网络下重新登录。": {
+      "source": "尚未检测到海外网络。请在海外网络下重新登录。",
+      "context": "Existing app message or label"
+    },
+    "工作额度": {
+      "source": "工作额度",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 90
+    },
+    "已使用重置卡": {
+      "source": "已使用重置卡",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 159
+    },
+    "已切换到备用登录线路，请重新提交。": {
+      "source": "已切换到备用登录线路，请重新提交。",
+      "context": "Existing app message or label"
+    },
+    "已拒绝数据跨境传输": {
+      "source": "已拒绝数据跨境传输",
+      "file": "Tora/RootView.swift",
+      "line": 556
+    },
+    "已接收 %1$@ 个字符": {
+      "source": "已接收 %1$@ 个字符",
+      "file": "Tora/IOSGenerationLifecycle.swift",
+      "line": 43
+    },
+    "已撤回第三方 AI 授权": {
+      "source": "已撤回第三方 AI 授权",
+      "context": "Existing app message or label"
+    },
+    "当前套餐": {
+      "source": "当前套餐",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 27
+    },
+    "当前套餐暂无工作额度。": {
+      "source": "当前套餐暂无工作额度。",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 93
+    },
+    "当前对话已关闭，请开启新对话。": {
+      "source": "当前对话已关闭，请开启新对话。",
+      "file": "Tora/AppModel.swift",
+      "line": 2555
+    },
+    "当前模型": {
+      "source": "当前模型",
+      "file": "Tora/MobileFeatureViews.swift",
+      "line": 59
+    },
+    "当前消息超出上下文预算，请分段发送。": {
+      "source": "当前消息超出上下文预算，请分段发送。",
+      "file": "Tora/AppModel.swift",
+      "line": 2573
+    },
+    "恢复购买": {
+      "source": "恢复购买",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 552
+    },
+    "我们检测到您位于新加坡以外的地区进行访问 Covey，为了用户的数据安全，我们特此通知您，您的数据将会被 Cognitic 保存在位于新加坡的 Cognitic 服务器上，您需要同意才可以继续使用 Covey，否则您需要退出软件。": {
+      "source": "我们检测到您位于新加坡以外的地区进行访问 Covey，为了用户的数据安全，我们特此通知您，您的数据将会被 Cognitic 保存在位于新加坡的 Cognitic 服务器上，您需要同意才可以继续使用 Covey，否则您需要退出软件。",
+      "file": "Tora/RootView.swift",
+      "line": 564
+    },
+    "我们的系统检测到您当前地区位于中国大陆地区，当您位于中国大陆地区时，我们需要您同意我们将您的账号数据上传至 Cognitic 的海外数据库，请放心，您的信息将保密，不会用于其它途径。": {
+      "source": "我们的系统检测到您当前地区位于中国大陆地区，当您位于中国大陆地区时，我们需要您同意我们将您的账号数据上传至 Cognitic 的海外数据库，请放心，您的信息将保密，不会用于其它途径。",
+      "file": "Tora/RootView.swift",
+      "line": 563
+    },
+    "我确认永久注销此账号": {
+      "source": "我确认永久注销此账号",
+      "file": "Tora/MobileFeatureViews.swift",
+      "line": 119
+    },
+    "打开设置": {
+      "source": "打开设置",
+      "file": "Tora/SessionsView.swift",
+      "line": 110
+    },
+    "投票": {
+      "source": "投票",
+      "file": "Tora/SettingsView.swift",
+      "line": 294
+    },
+    "投票已提交": {
+      "source": "投票已提交",
+      "file": "Tora/AccountDataViews.swift",
+      "line": 267
+    },
+    "投票结果": {
+      "source": "投票结果",
+      "file": "Tora/AccountDataViews.swift",
+      "line": 271
+    },
+    "授权已失效": {
+      "source": "授权已失效",
+      "context": "Existing app message or label"
+    },
+    "提交投票": {
+      "source": "提交投票",
+      "file": "Tora/AccountDataViews.swift",
+      "line": 263
+    },
+    "撤回第三方 AI 授权": {
+      "source": "撤回第三方 AI 授权",
+      "context": "Existing app message or label"
+    },
+    "无法启动麦克风，请重试。": {
+      "source": "无法启动麦克风，请重试。",
+      "file": "Tora/NativeSpeechRecorder.swift",
+      "line": 68
+    },
+    "无法确认 App Store 购买结果。": {
+      "source": "无法确认 App Store 购买结果。",
+      "file": "Tora/AppStoreSubscriptions.swift",
+      "line": 133
+    },
+    "无法识别此聊天记录。": {
+      "source": "无法识别此聊天记录。",
+      "file": "Tora/Services/ConversationTransfer.swift",
+      "line": 65
+    },
+    "无法验证 App Store 购买。": {
+      "source": "无法验证 App Store 购买。",
+      "file": "Tora/AppStoreSubscriptions.swift",
+      "line": 203
+    },
+    "暂不共享": {
+      "source": "暂不共享",
+      "context": "Existing app message or label"
+    },
+    "暂无可用重置卡": {
+      "source": "暂无可用重置卡",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 136
+    },
+    "暂无投票": {
+      "source": "暂无投票",
+      "file": "Tora/AccountDataViews.swift",
+      "line": 189
+    },
+    "暂时无法确认网络地区": {
+      "source": "暂时无法确认网络地区",
+      "context": "Existing app message or label"
+    },
+    "暂时无法读取额度，请刷新重试。": {
+      "source": "暂时无法读取额度，请刷新重试。",
+      "context": "Existing app message or label"
+    },
+    "替换当前未发送的草稿？": {
+      "source": "替换当前未发送的草稿？",
+      "file": "Tora/CloudSyncSettingsView.swift",
+      "line": 49
+    },
+    "朗读": {
+      "source": "朗读",
+      "file": "Tora/VoiceSettingsView.swift",
+      "line": 33
+    },
+    "朗读服务": {
+      "source": "朗读服务",
+      "file": "Tora/VoiceSettingsView.swift",
+      "line": 34
+    },
+    "本人确认已满十八岁": {
+      "source": "本人确认已满十八岁",
+      "file": "Tora/MobileFeatureViews.swift",
+      "line": 62
+    },
+    "本地识别": {
+      "source": "本地识别",
+      "file": "Tora/VoiceSettingsView.swift",
+      "line": 60
+    },
+    "本地识别不支持此语言。": {
+      "source": "本地识别不支持此语言。",
+      "file": "Tora/NativeSpeechRecorder.swift",
+      "line": 18
+    },
+    "查看套餐": {
+      "source": "查看套餐",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 38
+    },
+    "根据你当前地区的相关法律法规，我们不得在您的地区提供服务。为保障您在当前地区的访问体验，我们将为您切换到 Cloudflare 节点，节点数据与我们的数据库互通，以获得更快的访问体验。请注意，切换到 Cloudflare 节点并不意味着 Covey 在你的地区是受支持的。": {
+      "source": "根据你当前地区的相关法律法规，我们不得在您的地区提供服务。为保障您在当前地区的访问体验，我们将为您切换到 Cloudflare 节点，节点数据与我们的数据库互通，以获得更快的访问体验。请注意，切换到 Cloudflare 节点并不意味着 Covey 在你的地区是受支持的。",
+      "file": "Tora/RootView.swift",
+      "line": 562
+    },
+    "格式": {
+      "source": "格式",
+      "file": "Tora/ConversationTransferViews.swift",
+      "line": 18
+    },
+    "正在准备": {
+      "source": "正在准备",
+      "file": "Tora/IOSGenerationLifecycle.swift",
+      "line": 47
+    },
+    "正在准备本地语音资源…": {
+      "source": "正在准备本地语音资源…",
+      "file": "Tora/VoiceSettingsView.swift",
+      "line": 27
+    },
+    "正在核验网络地区…": {
+      "source": "正在核验网络地区…",
+      "context": "Existing app message or label"
+    },
+    "此 Apple 账户没有可恢复的 Covey 订阅。": {
+      "source": "此 Apple 账户没有可恢复的 Covey 订阅。",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 652
+    },
+    "此设备": {
+      "source": "此设备",
+      "file": "Tora/AccountDataViews.swift",
+      "line": 37
+    },
+    "此设备暂不支持官方模型所需的 App 验证。": {
+      "source": "此设备暂不支持官方模型所需的 App 验证。",
+      "file": "Tora/Services/MobileOfficialModelAccess.swift",
+      "line": 59
+    },
+    "此请求不受支持，请调整内容后重试。": {
+      "source": "此请求不受支持，请调整内容后重试。",
+      "file": "Tora/AppModel.swift",
+      "line": 2555
+    },
+    "此账号的 iCloud 数据已注销。": {
+      "source": "此账号的 iCloud 数据已注销。",
+      "file": "Tora/CloudKitConversationSync.swift",
+      "line": 41
+    },
+    "此购买的 App Store 环境与 Covey 服务不匹配。": {
+      "source": "此购买的 App Store 环境与 Covey 服务不匹配。",
+      "context": "Existing app message or label"
+    },
+    "永久注销账号": {
+      "source": "永久注销账号",
+      "file": "Tora/MobileFeatureViews.swift",
+      "line": 131
+    },
+    "注销账号将删除账号、模型配置、绑定和服务器记录，此操作无法撤销。": {
+      "source": "注销账号将删除账号、模型配置、绑定和服务器记录，此操作无法撤销。",
+      "file": "Tora/MobileFeatureViews.swift",
+      "line": 103
+    },
+    "确认使用": {
+      "source": "确认使用",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 81
+    },
+    "立即同步": {
+      "source": "立即同步",
+      "file": "Tora/CloudSyncSettingsView.swift",
+      "line": 17
+    },
+    "第三方 AI 数据授权": {
+      "source": "第三方 AI 数据授权",
+      "file": "Tora/SettingsView.swift",
+      "line": 93
+    },
+    "简介": {
+      "source": "简介",
+      "file": "Tora/MobileFeatureViews.swift",
+      "line": 56
+    },
+    "管理员重置": {
+      "source": "管理员重置",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 159
+    },
+    "系统朗读": {
+      "source": "系统朗读",
+      "file": "Tora/Services/VoicePreferences.swift",
+      "line": 11
+    },
+    "绑定Apple账户": {
+      "source": "绑定Apple账户",
+      "file": "Tora/AppleAccountSignIn.swift",
+      "line": 163
+    },
+    "继续此草稿": {
+      "source": "继续此草稿",
+      "file": "Tora/CloudSyncSettingsView.swift",
+      "line": 50
+    },
+    "网页版和 Desktop 的官方工作共用账号额度。普通聊天不扣额度。": {
+      "source": "网页版和 Desktop 的官方工作共用账号额度。普通聊天不扣额度。",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 90
+    },
+    "美国区价格": {
+      "source": "美国区价格",
+      "context": "Existing app message or label"
+    },
+    "聊天记录已导入": {
+      "source": "聊天记录已导入",
+      "file": "Tora/AppModel.swift",
+      "line": 2715
+    },
+    "角色设定": {
+      "source": "角色设定",
+      "file": "Tora/MobileFeatureViews.swift",
+      "line": 57
+    },
+    "订阅 %1$@ %2$@": {
+      "source": "订阅 %1$@ %2$@",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 613
+    },
+    "订阅与额度": {
+      "source": "订阅与额度",
+      "file": "Tora/SettingsView.swift",
+      "line": 11
+    },
+    "订阅到期": {
+      "source": "订阅到期",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 33
+    },
+    "订阅已同步到 Covey 账号": {
+      "source": "订阅已同步到 Covey 账号",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 345
+    },
+    "订阅已生效": {
+      "source": "订阅已生效",
+      "file": "Tora/SubscriptionCelebrationView.swift",
+      "line": 25
+    },
+    "订阅暂未同步，请使用恢复购买重试。": {
+      "source": "订阅暂未同步，请使用恢复购买重试。",
+      "file": "Tora/Services/AccountDataService.swift",
+      "line": 90
+    },
+    "设备管理": {
+      "source": "设备管理",
+      "file": "Tora/SettingsView.swift",
+      "line": 30
+    },
+    "识别服务": {
+      "source": "识别服务",
+      "file": "Tora/VoiceSettingsView.swift",
+      "line": 18
+    },
+    "识别语言": {
+      "source": "识别语言",
+      "file": "Tora/VoiceSettingsView.swift",
+      "line": 21
+    },
+    "语音识别": {
+      "source": "语音识别",
+      "file": "Tora/VoiceSettingsView.swift",
+      "line": 13
+    },
+    "请从系统退出 Covey。重新打开后，您可以再次查看协议。": {
+      "source": "请从系统退出 Covey。重新打开后，您可以再次查看协议。",
+      "file": "Tora/RootView.swift",
+      "line": 565
+    },
+    "请使用已绑定的 Apple 账号重新确认注销。": {
+      "source": "请使用已绑定的 Apple 账号重新确认注销。",
+      "file": "Tora/Services/AuthService.swift",
+      "line": 148
+    },
+    "请使用购买时登录的 Covey 账号恢复订阅。": {
+      "source": "请使用购买时登录的 Covey 账号恢复订阅。",
+      "context": "Existing app message or label"
+    },
+    "请先停止当前回答，再添加、编辑或启用模型。": {
+      "source": "请先停止当前回答，再添加、编辑或启用模型。",
+      "file": "Tora/SettingsView.swift",
+      "line": 424
+    },
+    "请先在系统设置中登录 iCloud。": {
+      "source": "请先在系统设置中登录 iCloud。",
+      "file": "Tora/CloudKitConversationSync.swift",
+      "line": 39
+    },
+    "请先结束正在运行的官方模型任务。": {
+      "source": "请先结束正在运行的官方模型任务。",
+      "context": "Existing app message or label"
+    },
+    "请检查网络连接后重试。": {
+      "source": "请检查网络连接后重试。",
+      "context": "Existing app message or label"
+    },
+    "请检查网络连接，然后重新打开 Covey。": {
+      "source": "请检查网络连接，然后重新打开 Covey。",
+      "file": "Tora/RootView.swift",
+      "line": 532
+    },
+    "账号已被限制三天，可在帮助中申诉。": {
+      "source": "账号已被限制三天，可在帮助中申诉。",
+      "file": "Tora/AppModel.swift",
+      "line": 2552
+    },
+    "购买等待 Apple 确认": {
+      "source": "购买等待 Apple 确认",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 630
+    },
+    "退出所有设备": {
+      "source": "退出所有设备",
+      "file": "Tora/AccountDataViews.swift",
+      "line": 27
+    },
+    "退出所有设备？": {
+      "source": "退出所有设备？",
+      "file": "Tora/AccountDataViews.swift",
+      "line": 20
+    },
+    "退出此设备？": {
+      "source": "退出此设备？",
+      "file": "Tora/AccountDataViews.swift",
+      "line": 19
+    },
+    "通过 %1$@ 继续": {
+      "source": "通过 %1$@ 继续",
+      "file": "Tora/LoginProviderButton.swift",
+      "line": 42
+    },
+    "重新发送验证码": {
+      "source": "重新发送验证码",
+      "file": "Tora/MobileFeatureViews.swift",
+      "line": 115
+    },
+    "重置记录": {
+      "source": "重置记录",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 156
+    },
+    "附件草稿": {
+      "source": "附件草稿",
+      "file": "Tora/CloudSyncSettingsView.swift",
+      "line": 36
+    },
+    "额度已重置": {
+      "source": "额度已重置",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 198
+    },
+    "额度重置卡": {
+      "source": "额度重置卡",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 134
+    },
+    "额度重置失败，请重试。": {
+      "source": "额度重置失败，请重试。",
+      "file": "Tora/Services/AccountDataService.swift",
+      "line": 99
+    },
+    "验证码错误或已过期。": {
+      "source": "验证码错误或已过期。",
+      "file": "Tora/Services/AuthService.swift",
+      "line": 252
+    },
+    "默认模型": {
+      "source": "默认模型",
+      "file": "Tora/MobileFeatureViews.swift",
+      "line": 58
+    },
+    "默认音色": {
+      "source": "默认音色",
+      "file": "Tora/VoiceSettingsView.swift",
+      "line": 41
+    },
+    "扫码登录": {
+      "source": "扫码登录",
+      "file": "Tora/DesktopQRScannerView.swift",
+      "line": 52
+    },
+    "用相机扫描 Desktop 登录二维码": {
+      "source": "用相机扫描 Desktop 登录二维码",
+      "file": "Tora/DesktopQRScannerView.swift",
+      "line": 41
+    },
+    "核对 Desktop 上显示的验证码": {
+      "source": "核对 Desktop 上显示的验证码",
+      "file": "Tora/DesktopQRScannerView.swift",
+      "line": 19
+    },
+    "已允许 Desktop 登录": {
+      "source": "已允许 Desktop 登录",
+      "file": "Tora/DesktopQRScannerView.swift",
+      "line": 96
+    },
+    "沙盒套餐 %1$@ 已验证": {
+      "source": "沙盒套餐 %1$@ 已验证",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 639
+    },
+    "Apple 已确认购买，正在同步套餐": {
+      "source": "Apple 已确认购买，正在同步套餐",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 638
+    },
+    "请先用 %1$@ 登录 Covey": {
+      "source": "请先用 %1$@ 登录 Covey",
+      "file": "Tora/DesktopQRScannerView.swift",
+      "line": 24
+    },
+    "停止": {
+      "source": "停止",
+      "file": "Tora/ReplyLiveActivityController.swift",
+      "line": 29
+    },
+    "正在思考": {
+      "source": "正在思考",
+      "file": "Tora/ReplyLiveActivityController.swift",
+      "line": 30
+    },
+    "正在回答 · %1$@ 字": {
+      "source": "正在回答 · %1$@ 字",
+      "file": "Tora/ReplyLiveActivityController.swift",
+      "line": 49
+    },
+    "回答未完成": {
+      "source": "回答未完成",
+      "file": "Tora/ReplyLiveActivityController.swift",
+      "line": 63
+    },
+    "停止回答": {
+      "source": "停止回答",
+      "file": "Shared/ToraReplyActivity.swift",
+      "line": 31
+    },
+    "回答": {
+      "source": "回答",
+      "file": "Shared/ToraReplyActivity.swift",
+      "line": 31
+    },
+    "当前模型不支持附件，只带入了文字。换一个支持附件的模型后可重新分享。": {
+      "source": "当前模型不支持附件，只带入了文字。换一个支持附件的模型后可重新分享。",
+      "file": "Tora/SharedInboxReceiver.swift",
+      "line": 16
+    },
+    "灵动岛与系统搜索": {
+      "source": "灵动岛与系统搜索",
+      "file": "Tora/SystemIntegrationSettingsView.swift",
+      "line": 27
+    },
+    "在灵动岛显示回答进度": {
+      "source": "在灵动岛显示回答进度",
+      "file": "Tora/SystemIntegrationSettingsView.swift",
+      "line": 12
+    },
+    "离开 Covey 后，可以在灵动岛和锁定屏幕查看回答进度，并随时停止。": {
+      "source": "离开 Covey 后，可以在灵动岛和锁定屏幕查看回答进度，并随时停止。",
+      "file": "Tora/SystemIntegrationSettingsView.swift",
+      "line": 15
+    },
+    "在系统搜索中显示对话": {
+      "source": "在系统搜索中显示对话",
+      "file": "Tora/SystemIntegrationSettingsView.swift",
+      "line": 18
+    },
+    "在主屏幕下拉搜索时可以找到对话标题和开头内容。索引只保存在此设备上，关闭后立即删除。": {
+      "source": "在主屏幕下拉搜索时可以找到对话标题和开头内容。索引只保存在此设备上，关闭后立即删除。",
+      "file": "Tora/SystemIntegrationSettingsView.swift",
+      "line": 24
+    },
+    "免费使用至": {
+      "source": "免费使用至",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 42
+    },
+    "节日期间所有用户可免费使用 Pro 权益，结束后自动恢复原有套餐。": {
+      "source": "节日期间所有用户可免费使用 Pro 权益，结束后自动恢复原有套餐。",
+      "file": "Tora/SubscriptionQuotaView.swift",
+      "line": 47
+    },
+    "已添加到记忆": {
+      "source": "已添加到记忆",
+      "file": "Tora/AppModel.swift",
+      "line": 1
+    },
+    "记忆中已有这条内容": {
+      "source": "记忆中已有这条内容",
+      "file": "Tora/AppModel.swift",
+      "line": 1
+    },
+    "记忆已满，请先在设置中删除一些": {
+      "source": "记忆已满，请先在设置中删除一些",
+      "file": "Tora/AppModel.swift",
+      "line": 1
+    },
+    "回答时参考记忆": {
+      "source": "回答时参考记忆",
+      "file": "Tora/MemorySettingsView.swift",
+      "line": 1
+    },
+    "开启后，Covey 会在每次回答时参考下面的内容。内容只保存在这台设备的当前账号下，会随对话发给你选择的模型。": {
+      "source": "开启后，Covey 会在每次回答时参考下面的内容。内容只保存在这台设备的当前账号下，会随对话发给你选择的模型。",
+      "file": "Tora/MemorySettingsView.swift",
+      "line": 1
+    },
+    "例如：我是 iOS 开发者，常用 Swift，在上海工作。": {
+      "source": "例如：我是 iOS 开发者，常用 Swift，在上海工作。",
+      "file": "Tora/MemorySettingsView.swift",
+      "line": 1
+    },
+    "关于你": {
+      "source": "关于你",
+      "file": "Tora/MemorySettingsView.swift",
+      "line": 1
+    },
+    "例如：先给结论，再分点说明；代码示例用 Swift。": {
+      "source": "例如：先给结论，再分点说明；代码示例用 Swift。",
+      "file": "Tora/MemorySettingsView.swift",
+      "line": 1
+    },
+    "回答偏好": {
+      "source": "回答偏好",
+      "file": "Tora/MemorySettingsView.swift",
+      "line": 1
+    },
+    "添加一条要记住的事": {
+      "source": "添加一条要记住的事",
+      "file": "Tora/MemorySettingsView.swift",
+      "line": 1
+    },
+    "记住的事": {
+      "source": "记住的事",
+      "file": "Tora/MemorySettingsView.swift",
+      "line": 1
+    },
+    "在对话中长按你发出的消息，选择“添加到记忆”也能保存。最多 %1$@ 条。": {
+      "source": "在对话中长按你发出的消息，选择“添加到记忆”也能保存。最多 %1$@ 条。",
+      "file": "Tora/MemorySettingsView.swift",
+      "line": 1
+    },
+    "清除全部记忆": {
+      "source": "清除全部记忆",
+      "file": "Tora/MemorySettingsView.swift",
+      "line": 1
+    },
+    "记忆与偏好": {
+      "source": "记忆与偏好",
+      "file": "Tora/MemorySettingsView.swift",
+      "line": 1
+    },
+    "清除全部记忆？": {
+      "source": "清除全部记忆？",
+      "file": "Tora/MemorySettingsView.swift",
+      "line": 1
+    },
+    "将清除“关于你”“回答偏好”和所有记住的事，无法撤销。": {
+      "source": "将清除“关于你”“回答偏好”和所有记住的事，无法撤销。",
+      "file": "Tora/MemorySettingsView.swift",
+      "line": 1
+    },
+    "添加到记忆": {
+      "source": "添加到记忆",
+      "file": "Tora/ChatView.swift",
+      "line": 1
+    },
+    "通知": {
+      "source": "通知",
+      "file": "Tora/PushNotifications.swift",
+      "line": 1
+    },
+    "允许通知": {
+      "source": "允许通知",
+      "file": "Tora/PushNotifications.swift",
+      "line": 1
+    },
+    "前往系统设置": {
+      "source": "前往系统设置",
+      "file": "Tora/PushNotifications.swift",
+      "line": 1
+    },
+    "用于通知节日活动、订阅到期等重要消息，以及分享到 Covey 的内容已就绪。不会用于广告推送。": {
+      "source": "用于通知节日活动、订阅到期等重要消息，以及分享到 Covey 的内容已就绪。不会用于广告推送。",
+      "file": "Tora/PushNotifications.swift",
+      "line": 1
+    },
+    "未设置": {
+      "source": "未设置",
+      "file": "Tora/PushNotifications.swift",
+      "line": 1
+    },
+    "免费 %1$@ 将在 %2$@ 小时后结束": {
+      "source": "免费 %1$@ 将在 %2$@ 小时后结束",
+      "file": "Tora/Services/PromotionNotice.swift",
+      "line": 1
+    },
+    "免费 %1$@ 将在 %2$@ 天后结束": {
+      "source": "免费 %1$@ 将在 %2$@ 天后结束",
+      "file": "Tora/Services/PromotionNotice.swift",
+      "line": 1
+    },
+    "结束后恢复原有套餐，订阅可继续使用。": {
+      "source": "结束后恢复原有套餐，订阅可继续使用。",
+      "file": "Tora/ChatView.swift",
+      "line": 1
+    },
+    "订阅": {
+      "source": "订阅",
+      "file": "Tora/ChatView.swift",
+      "line": 1
+    },
+    "节日 Pro 已开启": {
+      "source": "节日 Pro 已开启",
+      "file": "auth-worker push",
+      "line": 1
+    },
+    "即日起至 1 月 1 日 0:00（纽约时间），所有用户都可以免费使用 Pro 权益。": {
+      "source": "即日起至 1 月 1 日 0:00（纽约时间），所有用户都可以免费使用 Pro 权益。",
+      "file": "auth-worker push",
+      "line": 1
+    },
+    "免费 Pro 将在 24 小时后结束": {
+      "source": "免费 Pro 将在 24 小时后结束",
+      "file": "auth-worker push",
+      "line": 1
+    },
+    "节日 Pro 权益将于 1 月 1 日 0:00（纽约时间）结束，订阅后可继续使用 Pro。": {
+      "source": "节日 Pro 权益将于 1 月 1 日 0:00（纽约时间）结束，订阅后可继续使用 Pro。",
+      "file": "auth-worker push",
+      "line": 1
+    },
+    "您的账户已被暂停": {
+      "source": "您的账户已被暂停",
+      "file": "Tora/Services/AppFeedbackNotice.swift",
+      "line": 1
+    },
+    "我们对您的账户进行了检测，结果表明您可能违反了《AI 模型使用准则》。因此，我们已撤销您对 Covey 的访问权限。\n\n如果您需对我们的决定提出申诉，请将您的申诉邮件发送至 %1$@，我们将对您的账户信息进行重新审核。\n\n（注意，这是您唯一的一次申诉机会，若您后续再次违反我们的使用准则，我们的团队将不再对您的账户进行恢复）": {
+      "source": "我们对您的账户进行了检测，结果表明您可能违反了《AI 模型使用准则》。因此，我们已撤销您对 Covey 的访问权限。\n\n如果您需对我们的决定提出申诉，请将您的申诉邮件发送至 %1$@，我们将对您的账户信息进行重新审核。\n\n（注意，这是您唯一的一次申诉机会，若您后续再次违反我们的使用准则，我们的团队将不再对您的账户进行恢复）",
+      "file": "Tora/Services/AppFeedbackNotice.swift",
       "line": 1
     }
   },

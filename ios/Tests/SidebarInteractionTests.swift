@@ -48,14 +48,15 @@ final class SidebarInteractionTests: XCTestCase {
     }
 
     func testWideProgressKeepsTheMainColumnInsideTheCanvas() {
-        let layout = AppWindowLayout(width: 853, compactHeight: true, expandedHandset: true)
+        let layout = AppWindowLayout(width: 951, compactHeight: true, expandedHandset: true)
         for progress in [0.0, 0.1, 0.5, 0.8, 1] {
             let width = layout.chatWidth(historyProgress: progress)
             let offset = layout.chatOffset(historyProgress: progress)
             XCTAssertGreaterThanOrEqual(width, 0)
             XCTAssertEqual(width + offset, layout.width, accuracy: 0.001)
         }
-        XCTAssertEqual(layout.dockedSidebarWidth, 260)
+        XCTAssertEqual(layout.dockedSidebarWidth, 320)
+        XCTAssertEqual(layout.chatWidth(historyProgress: 1), 630)
     }
 
     func testCompactProgressPushesRatherThanShrinksTheConversation() {
@@ -85,13 +86,36 @@ final class SidebarInteractionTests: XCTestCase {
         XCTAssertFalse(AppWindowLayout(width: 932, compactHeight: true, expandedHandset: geometry.isExpandedPhone).usesDockedSidebar)
     }
 
+    func testFoldMarkerIdentifiesTheDuoInnerScreenInPortrait() {
+        let geometry = AppWindowGeometry(width: 669, height: 951, hasDisplayFold: true)
+        XCTAssertTrue(geometry.isExpandedPhone)
+    }
+
+    func testDuoHorizontalClearanceAppliesOnlyToColumnsAtTheWindowEdges() {
+        let geometry = AppWindowGeometry(width: 951, height: 669, leadingInset: 28, trailingInset: 70,
+                                         statusBarFrame: CGRect(x: 0, y: 0, width: 54, height: 126),
+                                         hasDisplayFold: true)
+        XCTAssertEqual(geometry.horizontalClearance(columnStart: 0, columnWidth: 249),
+                       AppHeaderClearance(leading: 54))
+        XCTAssertEqual(geometry.horizontalClearance(columnStart: 250, columnWidth: 701),
+                       AppHeaderClearance(trailing: 70))
+    }
+
+    func testDuoHeaderKeepsSafeInsetsWhenOtherOcclusionsDoNotIntersectTheToolbar() {
+        let geometry = AppWindowGeometry(width: 951, height: 669, leadingInset: 24, trailingInset: 67,
+                                         occlusionFrames: [CGRect(x: 400, y: 120, width: 24, height: 60)],
+                                         hasDisplayFold: true)
+        XCTAssertEqual(geometry.headerClearance(columnStart: 0, columnWidth: geometry.width),
+                       AppHeaderClearance(leading: 24, trailing: 67))
+    }
+
     func testFullWidthTabletStatusBarDoesNotReserveARightRail() {
         let geometry = AppWindowGeometry(width: 1024, height: 768, topInset: 24, isPhone: false,
                                          statusBarFrame: CGRect(x: 0, y: 0, width: 1024, height: 24))
         XCTAssertFalse(geometry.hasTrailingStatusRegion)
         XCTAssertFalse(geometry.isExpandedPhone)
         XCTAssertEqual(geometry.headerTrailingInset, 0)
-        XCTAssertEqual(AppWindowLayout(width: 1024).dockedSidebarWidth, 287)
+        XCTAssertEqual(AppWindowLayout(width: 1024).dockedSidebarWidth, 345)
     }
 
     func testOnlyRealTrailingCornerStatusFramesAreReserved() {
@@ -111,7 +135,7 @@ final class SidebarInteractionTests: XCTestCase {
             XCTAssertTrue(SidebarDragPolicy.canBegin(startX: x, startY: 240, velocityX: 180, velocityY: 20, isOpen: false, layout: layout))
         }
         XCTAssertTrue(SidebarDragPolicy.canBegin(startX: 400, startY: 32, velocityX: 180, velocityY: 20, isOpen: false, layout: layout))
-        XCTAssertFalse(SidebarDragPolicy.canBegin(startX: 400, startY: 240, velocityX: 180, velocityY: 20, isOpen: false, layout: layout))
+        XCTAssertTrue(SidebarDragPolicy.canBegin(startX: 400, startY: 240, velocityX: 180, velocityY: 20, isOpen: false, layout: layout))
     }
 
     func testEntireExpandedHistoryCanCloseWithoutFindingTheDivider() {

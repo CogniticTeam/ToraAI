@@ -2,23 +2,23 @@
 
 <div align="center">
 
-<img src="logo.PNG" width="120" alt="Tora logo" />
+<img src="logo.PNG" width="120" alt="Covey logo" />
 
-# Tora — 全面 Agent 工具
+# Covey — 全面 Agent 工具
 
 **自接入模型 · 低 token 高效率 · CLI / Electron / iOS 三端**
 
 </div>
 
-一款自托管友好的编程 Agent 工具，提供 **CLI、Electron 桌面端与原生 iOS 客户端**。桌面端采用 [agentscope](https://github.com/agentscope-ai/agentscope) 风格 UI（侧栏会话列表 + 工具调用卡片 + 流式聊天 + 权限确认卡），核心引擎**零依赖**、协议自洽，可接入 OpenAI 兼容接口、原生 Anthropic Messages 与 ChatGPT/Codex 订阅。
+一款自托管友好的编程 Agent 工具，提供 **CLI、Electron 桌面端与原生 iOS 客户端**。桌面端采用 [agentscope](https://github.com/agentscope-ai/agentscope) 风格 UI（侧栏会话列表 + 工具调用卡片 + 流式聊天 + 权限确认卡），核心引擎**零依赖**、协议自洽，可接入 OpenAI Chat Completions / Responses、原生 Anthropic Messages、Gemini GenerateContent 与 ChatGPT/Codex 订阅。
 
 ## ✨ 特点
 
-开源范围为 Tora 应用代码及本仓库内的相关工具（CLI、Electron 桌面端、iOS 客户端与可选账号 Worker）。官网源码、官网素材和运营内容独立维护，不包含在此开源仓库中。
+开源范围为 Covey 应用代码及本仓库内的相关工具（CLI、Electron 桌面端、iOS 客户端与可选账号 Worker）。官网源码、官网素材和运营内容独立维护，不包含在此开源仓库中。
 
 2026-10-01 已清理公开分支与标签中的官网历史。使用此前克隆的开发者请重新克隆本仓库，不要合并或推送旧历史。发布前执行 `npm run verify:public-source` 和 `node scripts/test-public-source-boundary.mjs --history`。
 
-- **自接入模型**：任何 OpenAI 兼容接口（OpenAI / DeepSeek / 智谱 / Moonshot / Ollama / vLLM…），并支持原生 Anthropic Messages 与 ChatGPT/Codex 订阅（设备码授权、Responses 流式）；模型不支持 `tool_calls` 时自动降级为文本 ReAct，不会整个失效
+- **自接入模型**：OpenAI 兼容接口（OpenAI / DeepSeek / 智谱 / Moonshot / Ollama / vLLM…），并支持 OpenAI Responses、原生 Anthropic Messages、Gemini GenerateContent 与 ChatGPT/Codex 订阅；模型不支持 `tool_calls` 时自动降级为文本 ReAct，不会整个失效
 - **低 token 多干活**：repo map + 本地代码索引（符号 / 语义倒排）+ 上下文自动治理（驱逐旧工具输出 + 历史摘要压缩）+ 工具输出截断 + prompt cache + 变更感知上下文
 - **零依赖核心**：core 包不依赖任何 npm 模块，纯 Node.js（≥18）+ fetch
 - **35 个内置工具（不含 MCP 动态工具）**：
@@ -31,18 +31,18 @@
   - 电脑控制：`Computer`
 - **团队多智能体**：队长在会话内派 worker（`AgentCreate` / `AgentRun`），git worktree 隔离，权限只降不升
 - **长期记忆与技能**：`MemorySave` / `MemorySearch` / `MemoryList` / `MemoryForget` + 记忆蒸馏；技能包、Skill Hub、MCP Hub，自定义工具与斜杠命令
-- **ToCode / ToChat 双模式**：工作模式与普通聊天分离并共享工作记录；内置终端、变更预览、网页预览、检查点面板
+- **Covey Code / Covey Chat 双模式**：工作模式与普通聊天分离并共享工作记录；内置终端、变更预览、网页预览、检查点面板
 - **定时任务**：日程（列表 / 日历）与自动化任务由引擎统一调度
 - **多语言**：桌面端 20 个语言/变体，iOS 端 15 项语言/地区（跟随系统，也可手动切换）
 - **可选账号服务**：auth-worker 提供注册登录、邮箱验证码、通行密钥、模型配置同步、语音转写与配额
 - **MCP 服务器接入**：`config.json` 的 `mcpServers`（stdio 传输，与 Claude Desktop 同形），工具以 `mcp__服务器__工具` 进入会话；设置 → 高级 里可视化增删与探测
 - **内置浏览器**：右侧「浏览器」面板里是应用自带的真实浏览器（Electron `<webview>`）—— 你可以自己输网址、登录、查文档；Agent 也能用 `Browser` 工具在同一个视图里打开页面、读正文、点击、输入
-- **人类在环（HITL）**：5 档权限模式 + 询问确认卡 + 允许清单（"以后都这样"一键固化）
+- **人类在环（HITL）**：桌面提供三个审批模式，支持确认卡和持久化允许规则
 - **生命周期钩子**：`UserPromptSubmit` / `PreToolUse` / `PostToolUse` / `Stop` 四个挂点，可用任意命令做决策与注入
 - **可回滚**：每轮写入/执行前自动建检查点，CLI `/restore`、桌面端「检查点」面板一键回滚
 - **三端**：
   - **CLI** — 终端 REPL，ANSI 流式输出，交互式权限确认
-  - **Electron 桌面端** — agentscope 风格 Web UI，内置浏览器 / 终端 / 音乐播放器（Folia），支持 UI 热更新
+  - **Electron 桌面端** — agentscope 风格 Web UI，内置浏览器和终端，支持 UI 热更新
   - **iOS 原生端** — SwiftUI，iOS 26+，聊天 / 模型选择 / 语音 / 图片视频 / Apple 智能 / ChatGPT 订阅
 
 ## 📸 界面预览
@@ -52,7 +52,7 @@
 | | |
 |---|---|
 | ![聊天主页](docs/screenshots/2026-10-03-chat-home.jpg) | ![深色主题](docs/screenshots/2026-10-03-dark-chat.jpg) |
-| *聊天主页 · ToCode 与项目导航* | *深色主题 · 工具调用汇总与变更预览* |
+| *聊天主页 · Covey Code 与项目导航* | *深色主题 · 工具调用汇总与变更预览* |
 | ![设置窗口](docs/screenshots/2026-10-03-settings.jpg) | ![添加模型](docs/screenshots/2026-10-03-add-model.jpg) |
 | *设置 · 通用与提示音* | *添加模型 · API 密钥与高级配置* |
 
@@ -62,8 +62,10 @@
 packages/
 ├── core/                        # 引擎 + ASAPI 协议适配（零依赖）
 │   ├── src/
-│   │   ├── model.js             OpenAI 兼容流式 Chat Completions + SSE 解析 + 能力探测
+│   │   ├── model.js             协议路由 + OpenAI Chat Completions + 能力探测
+│   │   ├── openai-responses.js  OpenAI Responses 协议（流式 / 工具 / 多模态）
 │   │   ├── anthropic.js         原生 Anthropic Messages 协议
+│   │   ├── gemini.js            原生 Gemini GenerateContent 协议
 │   │   ├── codex.js / codex-auth.js   ChatGPT/Codex 订阅（设备码授权 + Responses 流式）
 │   │   ├── model-transport.js   HTTP 传输、系统代理与错误归一化
 │   │   ├── agent.js             Agent 循环（权限闸口 / 并行工具 / HITL / 反思返工 / 降级）
@@ -75,7 +77,6 @@ packages/
 │   │   ├── config.js            模型接入与低 token 配置（TORA_HOME 可重定向数据根）
 │   │   ├── discover.js          本地模型自动发现（Ollama / LM Studio / vLLM …）
 │   │   ├── commands.js          自定义斜杠命令（~/.tora/commands/*.md）
-│   │   ├── catgirl.js           可选猫娘人格（每轮重新注入）
 │   │   ├── tools/               35 个内置工具
 │   │   │   ├── builtin.js       Bash / Read / Write / Edit / Glob / Grep / AskUserQuestion
 │   │   │   ├── web.js           WebFetch / WebSearch
@@ -94,10 +95,9 @@ packages/
 │   │   └── index.js
 │   └── test/                    全链路集成测试（mock SSE）
 ├── cli/                         # 终端版（零依赖）
-│   └── src/{index,repl,render,config-wizard}.js
+│   └── src/{index,repl,render,config-wizard,sessions}.js
 ├── desktop/                     # Electron 桌面版
 │   ├── main.js / preload.cjs    主进程、窗口/更新/通知、渲染层桥
-│   ├── folia/                   内置音乐播放器（Folia，AGPL 上游）
 │   └── frontend/                React 19 + Vite + Tailwind 4（聊天/工作/日程/技能/MCP/知识库/设置）
 └── auth-worker/                 # 可选云服务：账号、验证码、通行密钥、模型同步、语音与配额（Cloudflare Worker + D1）
     ├── src/                     路由与业务模块
@@ -123,17 +123,29 @@ export TORA_API_KEY="sk-xxx"
 export TORA_MODEL="deepseek-flash"
 ```
 
-或运行交互向导（也能一键探测本机已启动的模型服务）：
+或运行交互向导（首次交互启动且尚未配置时会自动进入）：
 ```bash
 node packages/cli/src/index.js config
 node packages/cli/src/index.js models   # 扫 Ollama 11434 / LM Studio 1234 / vLLM 8000
 ```
+
+CLI 与 Desktop 共用 `packages/core/src/provider-presets.js` 中的服务商目录（OpenAI、DeepSeek、MiniMax、Kimi、阿里云、OpenRouter、Ollama 等），统一地址、Key 链接和默认模型；向导也可自动发现其他本地模型。API Key 隐藏输入，连接测试成功后才保存；测试失败时默认不覆盖已有配置。`node packages/cli/src/index.js config --list` 可查看脱敏后的当前配置。
 
 ### 1. CLI 版本
 
 ```bash
 # 一次性任务（默认 bypass 权限；用交互式 REPL 才会问你）
 node packages/cli/src/index.js "分析这个项目的代码结构"
+
+# 从管道或文件读取任务
+printf '分析这个项目的代码结构' | node packages/cli/src/index.js -
+
+# 查看并恢复历史会话（ID 可只填唯一前缀；不带任务则进入 REPL）
+node packages/cli/src/index.js sessions
+node packages/cli/src/index.js --session <id> "继续上一个任务"
+
+# 本次只读分析，不修改文件或执行命令
+node packages/cli/src/index.js --permission explore "分析这个项目的代码结构"
 
 # 交互式 REPL（默认 default 权限：读自动放行，写/执行先问你）
 node packages/cli/src/index.js
@@ -188,6 +200,7 @@ Electron 主进程会：
 原生 SwiftUI 客户端（iOS 26+，Xcode 26 工具链），支持 iPhone / iPad：
 
 ```bash
+bash ios/prepare-qq-sdk.sh     # 安装固定版本的腾讯 QQ 登录 SDK
 open ios/Tora.xcodeproj        # 在 Xcode 中选择模拟器或真机运行
 bash ios/test-core.sh          # Foundation 核心测试（无需模拟器）
 python3 ios/test-interactions.py   # 模拟器触控回归（需安装 iOS 运行时）
@@ -229,27 +242,32 @@ node packages/core/test/asapi.js
 | 智谱 GLM | `https://open.bigmodel.cn/api/paas/v4` |
 | Moonshot Kimi | `https://api.moonshot.cn/v1` |
 | Anthropic（原生 Messages） | `https://api.anthropic.com/v1` |
+| Google Gemini（原生 GenerateContent） | `https://generativelanguage.googleapis.com/v1beta` |
 | Ollama（本地）| `http://127.0.0.1:11434/v1` |
 | vLLM / SGLang | `http://your-host:8000/v1` |
 | ChatGPT / Codex 订阅 | 设备码授权，无需 API Key（Responses 流式） |
 
+### API 协议
+
+CLI 与 Desktop 共用 `packages/core/src/api-protocols.js` 中的协议目录：`openai_chat`（Chat Completions）、`openai_responses`、`anthropic_messages` 与 `gemini_generate`。服务商与协议独立配置，自定义模型可按需要选择；协议会随本地模型列表和账号同步一起保存。CLI 可用 `--protocol <name>` 或 `TORA_PROTOCOL` 覆盖本次配置。
+
 凭证管理（桌面 UI "凭证管理" 页面）：每个凭证类型为 `openai_compatible`，存储 `base_url` + `api_key`，可被多个会话按需复用。会话级配置（模型名 / 参数 / 工作目录）在侧栏右侧。
 
-除自带凭证外，桌面端还内置服务商预设（OpenAI / Anthropic / 智谱 / Moonshot / 枢流云 / 火山方舟等），并支持 ChatGPT/Codex 订阅登录；需要官方模型统一目录与计费时，可由可选 auth-worker 转发（密钥只放服务端，见 [docs/providers](docs/providers/)）。
+除自带凭证外，桌面端还内置服务商预设（OpenAI / Anthropic / 智谱 / Moonshot / xAI / Mistral / Groq / 阶跃星辰 / 百度千帆等），并支持 ChatGPT/Codex 订阅登录；需要官方模型统一目录与计费时，可由可选 auth-worker 转发（密钥只放服务端，见 [docs/providers](docs/providers/)）。
 
 **能力探测**：若端点拒绝 `tools` 参数，Agent 会记住这条能力、自动切换到文本 ReAct 协议并继续跑（不会整轮失败）；视觉能力按模型名识别，识别不到可手动配 `vision`。
 
 ## 🔐 权限与安全
 
-### 5 档权限模式
+### 桌面审批模式
 
-| 模式 | 只读 | 写入 | 执行 |
-|---|---|---|---|
-| `default` | allow | **ask** | ask（只读 shell 命令自动放行，如 `ls`/`git status`） |
-| `accept_edits` | allow | allow | ask |
-| `explore` | allow | deny | deny（只读契约，连允许清单也压不住） |
-| `bypass` | allow | allow | allow（deny 规则仍然生效） |
-| `dont_ask` | allow | deny | deny（不打扰用户 = 不问 = 拒绝，绝不静默放行） |
+| 模式 | 行为 |
+|---|---|
+| 请求批准（`default`） | 文件写入、风险命令和网页访问默认需要审批 |
+| 帮我批准（`accept_edits`） | 自动批准工作区编辑，Git 写操作、浏览器交互和检查点回滚仍需审批 |
+| 完全访问权限（`bypass`） | 终端可按系统权限访问本机文件和网络，用户已设置的禁用规则继续生效 |
+
+CLI 和已有后台任务继续支持只读探索（`explore`）和无人值守（`dont_ask`）。
 
 询问时给出 `suggested_rules`（Bash 取前几个词、路径取目录 glob、Git 取子命令、WebFetch 取 host），用户选"以后都允许"即持久化到 `permissionRules`，之后同类调用免确认。
 
@@ -270,7 +288,7 @@ node packages/core/test/asapi.js
 |---|---|
 | Repo map（主动） | 符号骨架代替"反复 glob + grep"；几百 token 换掉几十轮工具调用，超阈值才注入 |
 | 本地代码索引 | 符号索引（带行号）与语义倒排索引落盘 `~/.tora/index/`，按 mtime 增量重建；`Search` 按词匹配（`findUserById` 拆成 `find/user/by/id`），中文注释按二字切分，定义行加权 |
-| 变更感知上下文 | 把"最近改动的文件 + git 脏文件"注入系统提示词，模型才知道磁盘上的文件可能已经不是它记得的样子 |
+| 变更感知上下文 | 在模型请求中提供最近改动和 Git 脏文件，帮助 Agent 识别工作区变化 |
 | 项目指令按需注入 | `TORA.md` / `AGENTS.md` 等约定文件只在存在时注入，且有字符上限 |
 | 工具输出截断 | `cfg.toolOutputLimit`（默认 6000 字符）；大输出按 head+tail 保留 |
 | 上下文驱逐 | token 估算超预算 → 旧工具结果替换为占位（保留最近 4 条完整） |
@@ -376,9 +394,15 @@ REPL 里直接 `/review 最近的提交`；前端 `/` 菜单里也会出现。
 - 输出 `{"additionalContext":"…"}` 注入上下文，或直接输出纯文本（等同注入）
 - `exit 2` 阻断，stderr 作为原因
 
+给 `Stop` 命令加上 `"required": true`，可以把项目已有的测试或构建设为完成条件。例如 `{"Stop":[{"command":"npm test","timeout":90,"required":true}]}`。命令失败、超时或无法启动时，本轮显示为校验受阻。
+
+Covey Desktop 的工作会话还可设置 `"repair": true`。检查命令以状态码 1 退出时，Agent 会收到脱敏诊断。另一项检查失败，或实际编辑文件后同一检查报告了新的失败时，可以继续返工。本轮最多返工三次，并受剩余动作轮数限制。重复失败会停止返工。状态码 2 和显式拒绝会直接拦下完成。
+
 ⚠️ **项目级钩子默认不信任**：它来自仓库内容，clone 一个仓库就执行其中的命令等于任意代码执行。需要在设置里（或 `POST /hooks/trust`）显式信任该目录后才会执行；未信任时会在事件流与 UI 里提示"检测到但已跳过"。
 
 ### 自定义工具
+
+Covey Desktop 的 Covey Code 和 Covey Chat 工作模式默认提供基础工具。Agent 可以用 `ToolSearch` 查找 Browser、Git、任务等工具，或按需查找已经启用的 MCP 与自定义工具。[会话恢复与工具输出](docs/session-event-journal.md)
 
 `<项目>/.tora/tools/*.js` 或 `~/.tora/tools/*.js`，`export default` 一个工具对象或工具数组：
 
@@ -393,7 +417,7 @@ export default {
 
 ## 📋 协议说明
 
-agentscope 前端依赖 `@agentscope-ai/agentscope` npm SDK 的 `appendEvent` 进行事件归并（无需前端手动处理）。Tora 的 ASAPI 服务产出的 AgentEvent 与该 SDK 完全兼容——参考 `core/test/asapi.js` 中的 SSE 流验证。工具名统一使用 **PascalCase**（与 SDK 内建工具族、前端 `tool-renderers` 映射表一致）；旧会话里的 snake_case 名字通过归一化表继续可用。
+agentscope 前端依赖 `@agentscope-ai/agentscope` npm SDK 的 `appendEvent` 进行事件归并（无需前端手动处理）。Covey 的 ASAPI 服务产出的 AgentEvent 与该 SDK 完全兼容——参考 `core/test/asapi.js` 中的 SSE 流验证。工具名统一使用 **PascalCase**（与 SDK 内建工具族、前端 `tool-renderers` 映射表一致）；旧会话里的 snake_case 名字通过归一化表继续可用。
 
 ## 📝 许可
 

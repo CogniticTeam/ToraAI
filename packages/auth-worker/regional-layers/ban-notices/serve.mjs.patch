@@ -1,0 +1,28 @@
+--- serve.mjs
++++ serve.patched.mjs
+@@ -120,7 +120,8 @@
+   });
+ 
+   let schedule = null;
+-  const stop = async () => { clearInterval(schedule); apns?.close(); await worker.dispose(); };
++  let banSchedule = null;
++  const stop = async () => { clearInterval(schedule); clearInterval(banSchedule); apns?.close(); await worker.dispose(); };
+   process.once('SIGTERM', stop);
+   process.once('SIGINT', stop);
+   try {
+@@ -137,6 +138,15 @@
+       catch { console.warn('Scheduled run failed.'); }
+       finally { running = false; }
+     }, 5 * 60 * 1000);
++    // Ban / unban email notices compare the database every 10 seconds.
++    let banRunning = false;
++    banSchedule = setInterval(async () => {
++      if (banRunning) return;
++      banRunning = true;
++      try { await (await worker.getWorker()).scheduled({ scheduledTime: new Date(), cron: 'ban-notices' }); }
++      catch { console.warn('Ban notice run failed.'); }
++      finally { banRunning = false; }
++    }, 10 * 1000);
+   } catch (error) {
+     await stop();
+     throw error;

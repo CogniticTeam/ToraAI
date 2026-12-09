@@ -80,6 +80,7 @@ export const subagentTool = {
         cfg,
         cwd: ctx?.cwd ?? null,
         messages: [{ role: 'user', content: prompt }],
+        desktopMemory: ctx.desktopMemory ? { query: prompt } : null,
         signal: ctx?.signal ?? null,
         computerConsent: ctx?.computerConsent ?? null,
         permissionMode: childMode,

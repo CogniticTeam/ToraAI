@@ -1,4 +1,10 @@
+
 import Foundation
+
+// Retain the stored values for conversations saved by earlier app versions.
+enum ChatWorkspace: String, Codable, Sendable {
+    case chat, writing, images
+}
 import CoreGraphics
 
 enum AppAppearance: String, CaseIterable, Codable, Sendable {
@@ -31,10 +37,60 @@ enum ModelSource: String, Codable, Sendable {
 enum OfficialChatPolicy {
     static let modelID = "deepseek-flash"
     static let selectionID = "official-deepseek-flash"
-    static let doubaoID = "doubao-seed-2-1-lite-260915"
-    static let modelIDs: Set<String> = [modelID, doubaoID]
+    static let deepSeekProID = "deepseek-v4-pro"
+    static let modelIDs: Set<String> = [modelID, deepSeekProID]
+
+    static func allowedIDs(for edition: ToraServiceEdition?) -> Set<String> {
+        switch edition {
+        case .china: [modelID]
+        case .global: modelIDs
+        case nil: [modelID]
+        }
+    }
 }
 
+struct ComposerThinkingStep: Identifiable, Equatable {
+    let title: String
+    let effort: String?
+    let modelID: String?
+    var id: String { (modelID ?? "") + ":" + (effort ?? "none") }
+
+    static var deepSeek: [Self] {
+        [
+            .init(title: L10n.text("关闭"), effort: nil, modelID: OfficialChatPolicy.modelID),
+            .init(title: L10n.text("轻度"), effort: "low", modelID: OfficialChatPolicy.modelID),
+            .init(title: L10n.text("中"), effort: "high", modelID: OfficialChatPolicy.modelID),
+            .init(title: L10n.text("高"), effort: "max", modelID: OfficialChatPolicy.modelID),
+            .init(title: L10n.text("最高"), effort: "max", modelID: OfficialChatPolicy.deepSeekProID),
+        ]
+    }
+
+    static var reasoning: [Self] {
+        [
+            .init(title: L10n.text("轻度"), effort: "low", modelID: nil),
+            .init(title: L10n.text("中"), effort: "medium", modelID: nil),
+            .init(title: L10n.text("高"), effort: "high", modelID: nil),
+            .init(title: L10n.text("极高"), effort: "xhigh", modelID: nil),
+            .init(title: "Max", effort: "max", modelID: nil),
+        ]
+    }
+}
+
+enum ConversationSearchIntent {
+    case automatic, requested, disabled
+
+    init(_ prompt: String, privatePlugins: Bool = false) {
+        let text = prompt.lowercased()
+        if ["不要联网", "不用联网", "禁止联网", "不要搜索", "无需搜索", "do not browse", "don't browse", "without web search", "no web search"].contains(where: text.contains) {
+            self = .disabled
+        } else if ["联网", "上网查", "搜索网页", "search the web", "search online", "browse the web", "verify online"].contains(where: text.contains)
+                    || (!privatePlugins && ["帮我搜", "搜索一下", "请搜索", "查一下", "查证", "查最新", "look up"].contains(where: text.contains)) {
+            self = .requested
+        } else {
+            self = .automatic
+        }
+    }
+}
 
 struct ChatModel: Identifiable, Equatable, Sendable {
     let id: String
@@ -46,22 +102,29 @@ struct ChatModel: Identifiable, Equatable, Sendable {
     let allowed: Bool
     var providerID: String? = nil
     var inputTypes: [String]? = nil
+    var isRetiredDoubao: Bool { RetiredDoubao.matches(id) || RetiredDoubao.matches(model) || RetiredDoubao.matches(providerID ?? "") || RetiredDoubao.endpoint(baseURL) }
+    var isGPTModel: Bool { Self.isGPTModelID(model) || Self.isGPTModelID(id) }
+
+    static func isGPTModelID(_ identifier: String) -> Bool {
+        identifier.range(of: #"(^|[^a-z0-9])(?:chat)?gpt(?:$|[-_.0-9])"#,
+                         options: [.regularExpression, .caseInsensitive]) != nil
+    }
+    var contextInputLimit: Int { source == .appleLocal ? 2000 : source == .official ? 48000 : source == .chatGPT ? 32000 : 8000 }
     var media: MediaCapabilities {
         var result = MediaCapabilities.resolve(model: model, types: inputTypes)
-        if supportsDeepSeekFeatures && (source == .official || result.canUpload) {
+        if model == OfficialChatPolicy.modelID && supportsDeepSeekFeatures && (source == .official || result.canUpload) {
             result.files = true; result.documentParsing = true
         }
         return result
     }
     var supportsDeepSeekFeatures: Bool {
-        guard model == OfficialChatPolicy.modelID else { return false }
+        guard model == OfficialChatPolicy.modelID || (source == .official && model == OfficialChatPolicy.deepSeekProID) else { return false }
         if source == .official { return true }
         guard source == .custom, let baseURL, let url = URL(string: baseURL), url.scheme == "https", url.host == "api.deepseek.com" else { return false }
         return ["", "/", "/v1", "/v1/"].contains(url.path) && url.user == nil && url.password == nil
     }
 
-    var supportsDoubaoSearch: Bool { model.hasPrefix("doubao-") }
-    var supportsThinkingToggle: Bool { supportsDeepSeekFeatures || (source == .official && model == OfficialChatPolicy.doubaoID) }
+    var supportsThinkingToggle: Bool { supportsDeepSeekFeatures }
 
     var sourceLabel: String {
         switch source {
@@ -96,6 +159,7 @@ struct AccountProfile: Codable, Equatable, Sendable {
     let username: String?
     let banned: Bool?
     let banReason: String?
+    var avatar: String? = nil
 
     var displayName: String {
         if let username, !username.isEmpty { return username }
@@ -109,6 +173,16 @@ enum MessageRole: String, Codable, Sendable {
 
 enum MessageStatus: String, Codable, Sendable {
     case streaming, complete, stopped, failed
+}
+
+// Retained to decode and round-trip conversation history from older releases.
+struct LegacyPluginActivity: Codable, Equatable, Sendable {
+    enum Status: String, Codable, Sendable { case running, complete, failed }
+    let id: UUID
+    let plugin: String
+    let tool: String
+    let status: Status
+    let detail: String?
 }
 
 struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
@@ -133,6 +207,8 @@ struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
     var reasoningComplete: Bool?
     var searchProgress: SearchProgress?
     var activityTrace: ReplyActivityTrace?
+    var pluginActivities: [LegacyPluginActivity]?
+    var tokenUsage: ChatTokenUsage?
 }
 
 struct Conversation: Identifiable, Codable, Equatable, Sendable {
@@ -149,6 +225,16 @@ struct Conversation: Identifiable, Codable, Equatable, Sendable {
     var webSearchEnabled: Bool?
     var userRenamed: Bool?
     var titleGenerated: Bool?
+    var contextSummary: String?
+    var contextSummaryThrough: UUID?
+    var contextEstimatedTokens: Int?
+    var policyClosed: Bool?
+    var policyReason: String?
+    var agentID: String?
+    var agentName: String?
+    var agentPrompt: String?
+    // Older conversations can contain private plugin results in their history.
+    var officialPluginIDs: [String]?
     var workspace: ChatWorkspace?
     var inputMode: ChatWorkspace?
     var imageModelID: String?
@@ -174,16 +260,14 @@ struct ConversationSummary: Identifiable, Equatable, Sendable {
 
 struct WireMessage: Encodable, Equatable, Sendable {
     let role: MessageRole
+    var rolePrompt: String? = nil
+    var personalPrompt: String? = nil
     var content: String
     var attachments: [WireAttachment] = []
     var latestReminder: String? = nil
     var serverToolCalls: [JSONValue]? = nil
     var reasoning: String? = nil
     var hasWebContext = false
-    var writingFocus = false
-    var imageGenerationContext = false
-    var allowsImageTool = false
-    var imageFocus = false
     var toolCalls: [ChatToolCall]? = nil
     var toolCallID: String? = nil
     var providerContext: [JSONValue]? = nil
@@ -259,6 +343,7 @@ enum ChatEvent: Equatable, Sendable {
     case refused
     case toolCall(ChatToolCall)
     case providerContext([JSONValue])
+    case usage(ChatTokenUsage)
 }
 
 struct OfficialCatalog: Decodable, Sendable {
@@ -291,12 +376,12 @@ enum VerificationPurpose: String, Sendable {
 }
 
 enum AppSheet: String, Identifiable {
-    case history, models, settings, login, verification, appleResult
+    case history, models, settings, subscription, login, verification, appleResult, agents
     var id: String { rawValue }
     var isModalSheet: Bool { self != .history && self != .login }
 
     func showsRootClose(confirmationOwnsTrailing: Bool) -> Bool {
-        !confirmationOwnsTrailing && (self == .history || self == .models || self == .settings || self == .appleResult)
+        !confirmationOwnsTrailing && self != .login && self != .verification
     }
 }
 
@@ -312,35 +397,42 @@ struct AppWindowGeometry: Equatable, Sendable {
     var occlusionFrames: [CGRect] = []
     var hasDisplayFold = false
 
-    var hasTrailingStatusRegion: Bool {
+    private var hasVerticalStatusRegion: Bool {
         let frame = statusBarFrame
-        return frame.width > 0 && frame.width <= width * 0.25 && frame.height > 0 && frame.height <= height * 0.5
-            && frame.maxX >= width - 2 && frame.minY <= topInset + 2
+        return frame.width > 0 && frame.width <= width * 0.25 && frame.height > 0
+            && frame.height <= height * 0.5 && frame.minY <= topInset + 2
+    }
+
+    var hasTrailingStatusRegion: Bool {
+        hasVerticalStatusRegion && statusBarFrame.maxX >= width - 2
+    }
+
+    private var hasLeadingStatusRegion: Bool {
+        hasVerticalStatusRegion && statusBarFrame.minX <= 2
     }
 
     var isExpandedPhone: Bool {
+        if hasDisplayFold { return true }
         guard width >= 680, height >= 480 else { return false }
         let trailingRail = trailingInset >= 44 && trailingInset <= width * 0.25 && leadingInset < trailingInset * 0.5
-        return isPhone || hasDisplayFold || hasTrailingStatusRegion || trailingRail
+        return isPhone || hasTrailingStatusRegion || hasLeadingStatusRegion || trailingRail
     }
 
-    func canvasWidth(available: Double) -> Double {
-        let available = max(0, available)
-        guard isExpandedPhone else { return available }
-        let missingWidth = width - available
-        return missingWidth >= 0 && missingWidth <= leadingInset + trailingInset + 2 ? width : available
+    func horizontalClearance(columnStart: Double, columnWidth: Double) -> AppHeaderClearance {
+        guard isExpandedPhone, columnWidth > 0 else { return AppHeaderClearance() }
+        let statusWidth = Double(statusBarFrame.width)
+        let safeLeading = min(width * 0.25, max(0, leadingInset, hasLeadingStatusRegion ? statusWidth : 0))
+        let safeTrailing = min(width * 0.25, max(0, trailingInset, hasTrailingStatusRegion ? statusWidth : 0))
+        let leading = min(columnWidth, max(0, safeLeading - columnStart))
+        let trailing = min(columnWidth - leading, max(0, columnStart + columnWidth - (width - safeTrailing)))
+        return AppHeaderClearance(leading: leading, trailing: trailing)
     }
 
     /// Insets for this particular toolbar band, rather than a reserved strip down the entire screen.
     func headerClearance(columnStart: Double, columnWidth: Double) -> AppHeaderClearance {
         guard isExpandedPhone, columnWidth > 0 else { return AppHeaderClearance() }
         let band = CGRect(x: columnStart, y: topInset, width: columnWidth, height: 64)
-        var result = AppHeaderClearance()
-        if occlusionFrames.isEmpty {
-            if columnStart < 1 { result.leading = max(0, leadingInset) }
-            if columnStart + columnWidth >= width - 1 { result.trailing = headerTrailingInset }
-            return result
-        }
+        var result = horizontalClearance(columnStart: columnStart, columnWidth: columnWidth)
         for region in occlusionFrames {
             let intersection = band.intersection(region)
             guard !intersection.isNull, intersection.width > 0, intersection.height > 0 else { continue }
@@ -354,9 +446,7 @@ struct AppWindowGeometry: Equatable, Sendable {
     }
 
     var headerTrailingInset: Double {
-        guard isExpandedPhone else { return 0 }
-        let statusWidth = hasTrailingStatusRegion ? Double(statusBarFrame.width) : 0
-        return min(width * 0.25, max(0, trailingInset, statusWidth))
+        horizontalClearance(columnStart: 0, columnWidth: width).trailing
     }
 }
 
@@ -388,13 +478,14 @@ struct AppWindowLayout: Equatable, Sendable {
 
     var usesFormPresentation: Bool { (expandedHandset || !compactHeight) && width >= 600 }
     var dockedSidebarWidth: Double {
-        expandedHandset ? min(320, max(260, (width * 0.30).rounded())) : min(320, max(260, (width * 0.28).rounded()))
+        // The reference sidebar spans 960 pixels of the 2,853-pixel window.
+        (width * (960.0 / 2853.0)).rounded()
     }
     var openingGestureWidth: Double { min(width, expandedHandset ? 96 : 72) }
     var dividerGestureWidth: Double { 64 }
     var drawerWidth: Double { max(0, min(340, width * 0.78, width - 44)) }
     var historyWidth: Double { usesDockedSidebar ? dockedSidebarWidth : drawerWidth }
-    var authenticationWidth: Double { min(560, width) }
+    var authenticationWidth: Double { min(652, width) }
     var verificationInset: Double { min(24, max(0, (width - 300) / 2)) }
 
     func authenticationHeight(available: Double) -> Double {
@@ -458,7 +549,7 @@ enum SidebarDragPolicy {
         if isOpen {
             return velocityX < 0 && (!layout.usesDockedSidebar || startX <= layout.historyWidth + layout.dividerGestureWidth / 2)
         }
-        return velocityX > 0 && (startX <= layout.openingGestureWidth || (layout.expandedHandset && startY < 64))
+        return velocityX > 0
     }
 
     static func progress(initiallyOpen: Bool, translation: Double, width: Double) -> Double {

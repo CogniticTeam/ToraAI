@@ -31,7 +31,7 @@ struct ReplySourcesView: View {
                 }
                 .sharedBackgroundVisibility(.hidden)
             }
-        }.presentationDetents([.medium, .large])
+        }
     }
 }
 

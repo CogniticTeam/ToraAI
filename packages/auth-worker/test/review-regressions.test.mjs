@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { registerHooks } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { handleAdminPoll } from '../src/polls.js';
+import { digest } from '../src/auth-security.js';
 
 // Match Wrangler's text imports without starting a worker or accessing production.
 registerHooks({ load(url, context, next) {
@@ -31,6 +32,53 @@ function database() {
 }
 const request = (path, data) => new Request('https://fixture.invalid' + path, {
   method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data),
+});
+
+test('geo returns a fresh country independently of the account database', async () => {
+  const { default: worker } = await import('../src/index.js?geo-readiness');
+  const IP_COUNTRY = { async fetch(url) {
+    const address = new URL(url).searchParams.get('ip');
+    return Response.json({ country: { '114.114.114.114': 'CN', '203.186.0.1': 'HK' }[address] ?? null });
+  }};
+  for (const [address, country] of [['114.114.114.114', 'CN'], ['203.186.0.1', 'HK'], ['', null]]) {
+    const res = await worker.fetch(new Request('https://fixture.invalid/geo?country=CN', {
+      headers: { 'x-forwarded-for': '192.0.2.1,' + address, 'cf-ipcountry': 'CN' },
+    }), { IP_COUNTRY });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await res.json(), { country, regionalRouting: false });
+  }
+  const failed = await worker.fetch(new Request('https://fixture.invalid/geo'), {
+    IP_COUNTRY: { fetch() { throw new Error('lookup unavailable'); } },
+  });
+  assert.equal(failed.status, 503);
+  assert.equal((await failed.json()).country, null);
+});
+
+test('an old mobile plugin OAuth callback no longer redirects into Tora', async t => {
+  const { sqlite, DB } = database();
+  t.after(() => sqlite.close());
+  const { default: worker } = await import('../src/index.js?retired-mobile-plugins');
+  const callback = new URL('https://fixture.invalid/mobile/plugins/gmail/callback');
+  callback.search = new URLSearchParams({ state: 'a'.repeat(64), code: 'retired-plugin-fixture' });
+  const response = await worker.fetch(new Request(callback), { DB });
+  assert.equal(response.status, 401);
+  assert.equal(response.headers.get('location'), null);
+});
+
+test('the rotated admin digest accepts only the new passphrase and bounds the authentication budget', async t => {
+  const { sqlite, DB } = database();
+  t.after(() => sqlite.close());
+  const { default: worker } = await import('../src/index.js?admin-digest');
+  const key = 'Fixture987';
+  const env = { DB, ADMIN_TOKEN_SHA256: await digest(key), ADMIN_TOKEN: 'retired-admin-token' };
+  const invoke = candidate => worker.fetch(new Request('https://fixture.invalid/admin/users', {
+    headers: { authorization: 'Bearer ' + candidate, 'cf-connecting-ip': '192.0.2.51' },
+  }), env);
+  assert.equal((await invoke('retired-admin-token')).status, 401);
+  assert.equal((await invoke(key)).status, 200);
+  sqlite.prepare('UPDATE auth_flow_limits SET total=120 WHERE id=?').run(await digest('admin-auth:192.0.2.51'));
+  assert.equal((await invoke(key)).status, 429);
 });
 
 test('批量删除只删除所选且已过期的投票，单选、混合选择和归档顺序正确', async t => {
@@ -94,4 +142,30 @@ test('注册不再依赖 Turnstile，但无效输入不消费邮件码；邮箱�
   assert.equal((await login(email.toUpperCase())).status, 429);
   assert.equal((await login('Review@Example.Invalid')).status, 429);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM login_attempts').get().n, 1);
+});
+
+test('云端模型同步保留协议并允许同一模型使用不同 OpenAI 协议', async t => {
+  const { sqlite, DB } = database(); t.after(() => sqlite.close());
+  const { default: worker } = await import('../src/index.js?model-protocols');
+  const env = { DB };
+  await worker.fetch(new Request('https://fixture.invalid/health'), env);
+  sqlite.prepare('INSERT INTO users (id,email,salt,hash,created_at) VALUES (1,?,?,?,?)').run('models@example.invalid', 'salt', 'hash', new Date().toISOString());
+  sqlite.prepare('INSERT INTO sessions (token,user_id,expires_at) VALUES (?,?,?)').run('fixture-token', 1, Date.now() + 600000);
+  const headers = { authorization: 'Bearer fixture-token' };
+  const post = async body => {
+    const req = new Request('https://fixture.invalid/models', {
+      method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body)
+    });
+    const response = await worker.fetch(req, env);
+    assert.equal(response.status, 200, await response.text());
+  };
+  await post({ provider: 'openai', label: 'OpenAI', model: 'gpt-4o-mini', protocol: 'openai_chat', baseURL: 'https://api.openai.com/v1', apiKey: 'key' });
+  await post({ provider: 'openai', label: 'OpenAI', model: 'gpt-4o-mini', protocol: 'openai_responses', baseURL: 'https://api.openai.com/v1', apiKey: 'key' });
+  await post({ provider: 'google', label: 'Google', model: 'gemini-2.5-flash', protocol: 'gemini_generate', baseURL: 'https://generativelanguage.googleapis.com/v1beta', apiKey: 'key' });
+  const response = await worker.fetch(new Request('https://fixture.invalid/models', { headers }), env);
+  const { models } = await response.json();
+  assert.equal(models.length, 3);
+  assert.deepEqual(models.filter(model => model.model === 'gpt-4o-mini').map(model => model.protocol).sort(), ['openai_chat', 'openai_responses']);
+  assert.equal(models.find(model => model.provider === 'google').protocol, 'gemini_generate');
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM user_models').get().n, 3);
 });

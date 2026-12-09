@@ -84,9 +84,11 @@ export async function handleAdminReplyFeedback(request, env) {
   const params = new URL(request.url).searchParams;
   const raw = params.get('user_id');
   if (raw && !/^[1-9]\d{0,14}$/.test(raw)) return response({detail: '账号无效'}, 422);
+  const rating = params.get('rating');
+  if (rating && !['-1', '1'].includes(rating)) return response({detail: '评价类型无效'}, 422);
   const offset = Math.min(10000, Math.max(0, Number.parseInt(params.get('offset') || '0', 10) || 0));
-  const filter = raw ? ' AND f.user_id=?' : '';
-  const values = raw ? [Number(raw), offset] : [offset];
+  const filter = (raw ? ' AND f.user_id=?' : '') + (rating ? ' AND f.rating=?' : '');
+  const values = [...(raw ? [Number(raw)] : []), ...(rating ? [Number(rating)] : []), offset];
   const {results} = await env.DB.prepare(`SELECT f.*,u.email,u.username FROM reply_feedback f
     JOIN users u ON u.id=f.user_id WHERE f.rating<>0${filter}
     ORDER BY f.updated_at DESC,f.id DESC LIMIT 50 OFFSET ?`).bind(...values).all();

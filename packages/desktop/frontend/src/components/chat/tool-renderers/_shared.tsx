@@ -200,6 +200,17 @@ export function getResultDiff(result: { metadata?: Record<string, unknown> }): s
 	return typeof diff === 'string' && diff.length > 0 ? diff : undefined;
 }
 
+export function getResultDiffStats(result?: { metadata?: Record<string, unknown> }) {
+	if (!result) return undefined;
+	const { added, removed } = result.metadata ?? {};
+	if (typeof added === 'number' && Number.isSafeInteger(added) && added >= 0 &&
+		typeof removed === 'number' && Number.isSafeInteger(removed) && removed >= 0) {
+		return { insertions: added, deletions: removed };
+	}
+	const diff = getResultDiff(result);
+	return diff ? countDiffStats(diff) : undefined;
+}
+
 export interface ChangedFileEntry {
 	/** 去重键：工具输入里的完整路径 */
 	path: string;
@@ -246,15 +257,15 @@ export function collectChangedFiles(calls: ToolCallWithResult[]): ChangedFileEnt
 		if (!path) continue;
 		const { name, dir } = splitPath(path);
 		const diff = getResultDiff(result);
-		const stats = diff ? countDiffStats(diff) : { insertions: 0, deletions: 0 };
+		const stats = getResultDiffStats(result);
 		const prev = byPath.get(path);
 		byPath.set(path, {
 			path,
 			name,
 			dir,
-			added: (prev?.added ?? 0) + stats.insertions,
-			removed: (prev?.removed ?? 0) + stats.deletions,
-			diff: diff ?? prev?.diff ?? '',
+			added: (prev?.added ?? 0) + (stats?.insertions ?? 0),
+			removed: (prev?.removed ?? 0) + (stats?.deletions ?? 0),
+			diff: diff ?? '',
 		});
 	}
 	return Array.from(byPath.values());

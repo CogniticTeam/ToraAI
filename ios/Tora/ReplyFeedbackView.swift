@@ -4,14 +4,16 @@ struct ReplyFeedbackView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     let messageID: UUID
+    let reporting: Bool
     @State private var reasons: Set<ReplyFeedbackReason>
     @State private var comment: String
     @State private var submitting = false
     @State private var work: Task<Void, Never>?
 
-    init(messageID: UUID, initial: ReplyFeedback?) {
+    init(messageID: UUID, initial: ReplyFeedback?, reporting: Bool = false) {
+        self.reporting = reporting
         self.messageID = messageID
-        _reasons = State(initialValue: Set(initial?.reasons ?? []))
+        _reasons = State(initialValue: Set(reporting ? [.unsafe] : initial?.reasons ?? []))
         _comment = State(initialValue: initial?.comment ?? "")
     }
     var body: some View {
@@ -50,7 +52,7 @@ struct ReplyFeedbackView: View {
                 }.padding(20)
             }
             .background(ToraColor.paper)
-            .navigationTitle(L10n.text("反馈")).navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(reporting ? L10n.text("举报内容") : L10n.text("反馈")).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { ToraHaptics.tap(); dismiss() } label: { Image(systemName: "xmark") }
@@ -60,7 +62,6 @@ struct ReplyFeedbackView: View {
             }
             .toraFeedback()
         }
-        .presentationDetents([.height(520), .large]).presentationDragIndicator(.visible)
         .interactiveDismissDisabled(submitting)
         .onChange(of: comment) { _, value in
             if value.unicodeScalars.count > 2000 { comment = String(value.unicodeScalars.prefix(2000)) }
@@ -90,8 +91,9 @@ struct ReplyFeedbackView: View {
         work = Task { @MainActor in
             defer { submitting = false }
             do {
-                try await model.submitReplyFeedback(messageID: messageID, rating: -1, reasons: selected, comment: comment)
-                ToraHaptics.success(); dismiss(); model.banner = L10n.text("反馈已提交")
+                if reporting { try await model.submitContentReport(messageID: messageID, comment: comment) }
+                else { try await model.submitReplyFeedback(messageID: messageID, rating: -1, reasons: selected, comment: comment) }
+                ToraHaptics.success(); dismiss(); model.banner = reporting ? L10n.text("举报已提交") : L10n.text("反馈已提交")
             } catch {
                 if !(error is CancellationError), (error as? URLError)?.code != .cancelled { model.show(error) }
             }

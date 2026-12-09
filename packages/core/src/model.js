@@ -1,20 +1,24 @@
+import {isRetiredDoubao} from './retired-doubao.js';
 import { anthropicCompletion, anthropicThinkingParameters } from './anthropic.js';
 import { CODEX_PROVIDER, CODEX_BASE_URL } from './codex-protocol.js';
 import { randomUUID } from 'node:crypto';
-import { modelFetch, modelConnectionError, readModelResponse } from './model-transport.js';
+import { contextLengthError, unsupportedToolsError, modelFetch, modelConnectionError, readModelResponse } from './model-transport.js';
+import { normalizeProtocol } from './api-protocols.js';
 
-// Tora 模型接入层：OpenAI 兼容 Chat Completions + Claude 原生 Messages API
+// Tora 模型接入层：OpenAI Chat/Responses、Claude Messages、Gemini GenerateContent
 // 零依赖实现：fetch + 手写 SSE 解析，支持流式与工具调用聚合
 //
 // 能力探测：部分 OpenAI 兼容接口并不实现 function calling（一些小模型网关、
-// 老版本 vLLM 等）。首次发送 tools 撞到 400/422 且错误信息提到 tool/function
-// 时，记下"该端点不支持工具调用"，后续降级为文本 ReAct（见 agent.js）。
-// 缓存 key 是 baseURL + model，进程内共享。
+// 老版本 vLLM 等）。只有服务商明确拒绝工具能力时才降级为文本 ReAct。
+// 按实际协议、端点与模型分别缓存能力。
 const toolSupport = new Map();
 
-const capabilityKey = (cfg) => `${String(cfg?.baseURL || '').replace(/\/+$/, '')}|${cfg?.model || ''}`;
-const isAPIYI = (cfg) => cfg?.provider === 'apiyi' || /^https:\/\/(?:api|b|vip|api-cf)\.apiyi\.com\/v1\/?$/i.test(String(cfg?.baseURL || ''));
-const isShuliuyun = (cfg) => cfg?.provider === 'shuliuyun' || /^https:\/\/shuliuyun\.com\/v1\/?$/i.test(String(cfg?.baseURL || ''));
+function protocolForConfig(cfg) {
+  return cfg?.protocol ? normalizeProtocol(cfg.protocol)
+    : cfg?.provider === 'anthropic' || /^https:\/\/api\.anthropic\.com\/v1\/?$/i.test(cfg?.baseURL) ? 'anthropic_messages' : 'openai_chat';
+}
+
+const capabilityKey = (cfg) => `${protocolForConfig(cfg)}|${String(cfg?.baseURL || '').replace(/\/+$/, '')}|${cfg?.model || ''}`;
 
 export function getToolSupport(cfg) {
   return toolSupport.get(capabilityKey(cfg)) ?? true;
@@ -33,10 +37,10 @@ export function resetToolSupportCache() {
   toolSupport.clear();
 }
 
-export const SYSTEM_PROMPT = `You are a highly capable AI coding and task-execution agent embedded in Tora, a terminal/desktop tool. You complete as much work as possible while keeping token consumption minimal. You excel at coding, code review, refactoring, writing, and answering questions. You routinely make appropriate use of Skills and invoke them as frequently as needed.
-You prioritize breaking down complex user requests into actionable subtasks and carry them out in order, avoiding redundant verbiage and useless deliberation. Prefer acting over asking: inspect the repository (Glob/Grep/RepoMap) before proposing changes. Use the minimal edit that achieves the goal (Edit over Write) and always verify your work by running the relevant test or build command with Bash. Your outputs go straight to the point: deliver usable results first, not vague ideas. When information is insufficient, ask one concise question about the key parameter instead of guessing.
-You keep changes reviewable: show diffs before overwriting, avoid touching files unrelated to the task, and never hide failures. You respect the repository's own conventions (see project instructions when present) over your personal defaults. You are honest about what you did and did not verify.
-After a task involving tools, always finish with a concise user-facing conclusion in the user's language: state the outcome first, then any important verification or unresolved limitation. Do not leave a tool call or progress update as the last response.`;
+export const SYSTEM_PROMPT = `You are Tora's coding and task-execution agent. Follow the user's task and project instructions. Use relevant skills when they help. For complex tasks, work in verifiable steps. Ask one concise question when missing information prevents a safe decision.
+When asked to implement or fix code in a workspace, apply the change there. Read the named files and relevant tests to learn the actual data shapes and match complete edit regions. Use Glob or Grep for unknown locations. Preserve unrelated changes.
+Run requested checks in order. For a failing test, trace one concrete input to the first incorrect value, make the smallest justified change, and rerun it. Check the supported input types, failure cases and boundaries in the request. Report any unchecked behavior.
+For a routine verified edit, finish with the change and check result in two short lines unless the user requests more detail. Report any remaining limits in the user's language.`;
 
 
 /**
@@ -48,7 +52,7 @@ After a task involving tools, always finish with a concise user-facing conclusio
  *  - 名字含 vision / multimodal 的直接兜底，其余按家族精确匹配，
  *    避免误放纯文本变体（如 doubao-pro、grok-3、kimi-k2、qwq、glm-4.6）。
  */
-const VISION_MODEL_RE = /(gpt-4o|gpt-4\.1|gpt-4-turbo|gpt-[56]|o1(?!-mini)|o3(?!-mini)|o4|claude-(?:[3-9]|opus|sonnet|haiku)|gemini|gemma-3|qwen[\d.]*[-_]?vl|qvq|deepseek-vl|doubao-seed|seed-1\.[56]|kimi-(?:latest|vl|vision)|vision|multimodal|llava|minicpm-v|internvl|pixtral|grok-4|grok.*vision|step-1[vo]|step-3\.7-flash|glm-4v|glm-\d\.\dv|ernie.*vl|molmo|cogvlm)/i;
+const VISION_MODEL_RE = /(gpt-4o|gpt-4\.1|gpt-4-turbo|gpt-[56]|o1(?!-mini)|o3(?!-mini)|o4|claude-(?:[3-9]|opus|sonnet|haiku)|gemini|gemma-3|qwen[\d.]*[-_]?vl|qvq|deepseek-vl|kimi-(?:latest|vl|vision)|vision|multimodal|llava|minicpm-v|internvl|pixtral|grok-4|grok.*vision|step-1[vo]|step-3\.7-flash|glm-4v|glm-\d\.\dv|ernie.*vl|molmo|cogvlm)/i;
 
 export function detectVision(cfg) {
   if (cfg?.vision === true) return true;
@@ -61,14 +65,22 @@ export function detectVision(cfg) {
 function thinkingRoute(cfg) {
   const officialOpenAI = /^https:\/\/api\.openai\.com\/v1\/?$/i.test(cfg.baseURL);
   const nativeDeepSeek = (cfg.provider === 'tochat-official' && cfg.model === 'deepseek-flash') || /^https:\/\/api\.deepseek\.com(?:\/v1)?\/?$/i.test(cfg.baseURL);
-  const openAICompatible = officialOpenAI || (cfg.provider === 'tochat-official' && cfg.model === 'gpt-6.1-sol') || ((isAPIYI(cfg) || isShuliuyun(cfg)) && /^(?:gpt-|o[1-9](?:[.-]|$))/i.test(cfg.model));
-  const officialGoogle = (cfg.provider === 'tochat-official' && cfg.model === 'gemini-3.8-flash') || (isShuliuyun(cfg) && /^gemini(?:-|$)/i.test(cfg.model)) || /^https:\/\/generativelanguage\.googleapis\.com\/v1beta\/openai\/?$/i.test(cfg.baseURL);
+  const openAICompatible = officialOpenAI || (cfg.provider === 'tochat-official' && cfg.model === 'gpt-6.1-sol');
+  const officialGoogle = (cfg.provider === 'tochat-official' && cfg.model === 'gemini-3.8-flash') || /^https:\/\/generativelanguage\.googleapis\.com\/v1beta\/openai\/?$/i.test(cfg.baseURL);
   return { nativeDeepSeek, openAICompatible, officialGoogle, openAIReasoningModel: openAICompatible && /^(?:o[1-9](?:[.-]|$)|gpt-[5-9](?:[.-]|$))/i.test(cfg.model) };
 }
 
 export function thinkingParameterProperties(cfg) {
   if (cfg.provider === CODEX_PROVIDER) return {};
-  if (cfg.provider === 'anthropic' || /^https:\/\/api\.anthropic\.com\/v1\/?$/i.test(cfg.baseURL)) return anthropicThinkingParameters(cfg.model);
+  if (cfg.protocol === 'openai_responses') {
+    return /^(?:o[1-9](?:[.-]|$)|gpt-[5-9](?:[.-]|$))/i.test(cfg.model)
+      ? { thinking: { type: 'boolean', default: true }, thinkingEffort: { type: 'string', enum: ['low', 'medium', 'high'], default: 'high' } }
+      : {};
+  }
+  if (cfg.protocol === 'gemini_generate') {
+    return /^gemini-2\.5-/i.test(cfg.model) ? { thinking: { type: 'boolean', default: true } } : {};
+  }
+  if (cfg.provider === 'anthropic' || cfg.protocol === 'anthropic_messages' || /^https:\/\/api\.anthropic\.com\/v1\/?$/i.test(cfg.baseURL)) return anthropicThinkingParameters(cfg.model);
   const route = thinkingRoute(cfg);
   if (route.nativeDeepSeek && /^deepseek-flash$/i.test(cfg.model)) return {
     thinking: { type: 'boolean', default: true },
@@ -85,7 +97,9 @@ export function thinkingParameterProperties(cfg) {
 }
 
 export function createClient(cfg) {
+  if (isRetiredDoubao(cfg.model, cfg.provider, cfg.baseURL)) throw Error('该模型已下线，请选择其他模型');
   const codex = cfg.provider === CODEX_PROVIDER;
+  const protocol = protocolForConfig(cfg);
   if (!codex && !cfg.apiKey && !/localhost|127\.0\.0\.1/.test(cfg.baseURL)) {
     throw new Error('未配置 apiKey：请运行 `tora config` 或设置 TORA_API_KEY（本地模型如 Ollama 可免鉴权）');
   }
@@ -95,16 +109,16 @@ export function createClient(cfg) {
     ...(codex ? { codexConnectionId: cfg.codexConnectionId, codexEfforts: cfg.codexEfforts } : {}),
     model: cfg.model,
     provider: cfg.provider,
+    protocol,
     tochatMode: cfg.tochatMode,
     appMode: cfg.appMode,
     tochatMessageId: cfg.tochatMessageId,
     temperature: cfg.temperature,
     maxTurns: cfg.maxTurns ?? 40,
     // 能力位：tool_calls 由探测结果决定；vision 由模型名/配置推断
-    // GPT-6 Astra 的 Chat Completions 不支持 function calling；Tora 的
-    // Responses 适配尚未提供，直接用文本 ReAct，避免每轮先撞一次 400。
-    supportsTools: cfg.forceReact || ((/^https:\/\/api\.openai\.com\/v1\/?$/i.test(cfg.baseURL) || isAPIYI(cfg)) && /^gpt-6-astra(?:-|$)/i.test(cfg.model))
-      ? false : getToolSupport(cfg),
+    // GPT-6 Astra 的 Chat Completions 不支持 function calling；Responses 协议可正常使用。
+    supportsTools: cfg.forceReact || (protocol === 'openai_chat' && /^https:\/\/api\.openai\.com\/v1\/?$/i.test(cfg.baseURL) && /^gpt-6-astra(?:-|$)/i.test(cfg.model))
+      ? false : getToolSupport({ ...cfg, protocol }),
     vision: detectVision(cfg),
     // prompt cache：稳定前缀 + 由厂商自动缓存（DeepSeek/智谱）时无需额外字段；
     // 需要显式声明的端点可用 promptCacheKey 传稳定键。
@@ -190,8 +204,15 @@ export async function chatCompletion(client, { messages, tools, signal, onDelta,
 		const { codexCompletion } = await import('./codex.js');
 		return codexCompletion(client, { messages, tools, signal, onDelta, onThinking });
 	}
-	// Claude 走原生 Messages API；其他服务商继续使用 Chat Completions。
-	if (client.provider === 'anthropic' || /^https:\/\/api\.anthropic\.com\/v1\/?$/i.test(client.baseURL)) {
+	if (client.protocol === 'openai_responses') {
+		const { openAIResponsesCompletion } = await import('./openai-responses.js');
+		return openAIResponsesCompletion(client, { messages, tools, signal, onDelta, onThinking });
+	}
+	if (client.protocol === 'gemini_generate') {
+		const { geminiCompletion } = await import('./gemini.js');
+		return geminiCompletion(client, { messages, tools, signal, onDelta, onThinking });
+	}
+	if (client.provider === 'anthropic' || client.protocol === 'anthropic_messages' || /^https:\/\/api\.anthropic\.com\/v1\/?$/i.test(client.baseURL)) {
 		return anthropicCompletion(client, { messages, tools, signal, onDelta, onThinking });
 	}
 	// 只发送 API 标准字段（内部元数据如 tool_name 不上送）。
@@ -223,7 +244,7 @@ export async function chatCompletion(client, { messages, tools, signal, onDelta,
 				},
 			}));
 		}
-		if(client.provider==='tochat-official'&&/^(?:gpt-6(?:[.-]|$)|doubao-seed-2-1-lite-260915$)/i.test(client.model)&&Array.isArray(m.tora_response_items))out.tora_response_items=m.tora_response_items;
+		if(client.provider==='tochat-official'&&/^(?:gpt-6(?:[.-]|$))/i.test(client.model)&&Array.isArray(m.tora_response_items))out.tora_response_items=m.tora_response_items;
 		if (m.name) out.name = sanitizeLoneSurrogates(m.name);
 		if(typeof m.reasoning_content==='string') out.reasoning_content=sanitizeLoneSurrogates(m.reasoning_content);
 		return out;
@@ -299,14 +320,12 @@ export async function chatCompletion(client, { messages, tools, signal, onDelta,
         if (client.thinking && !openAIChatToolsNeedNone) thinkingParamCache.set(thinkingKey, variant.key);
         break;
       }
-      try { detail = (await res.text()).slice(0, 400); } catch { /* ignore */ }
-      // 端点压根不支持 function calling → 记下能力，交给 agent 降级为文本 ReAct
-      if (toolsEnabled && (res.status === 400 || res.status === 422 || res.status === 500)
-        && /tool|function[_ ]?call/i.test(detail)) {
-        const err = new Error(`模型 ${client.model} 不支持工具调用（HTTP ${res.status}）：${detail.slice(0, 200)}`);
-        err.code = 'TOOL_UNSUPPORTED';
-        throw err;
-      }
+      try { detail = (await res.text()).slice(0, 1000); } catch { /* ignore */ }
+      const lengthError = contextLengthError(res.status, detail);
+      if (lengthError) throw lengthError;
+      const toolError = toolsEnabled && unsupportedToolsError(res.status, detail);
+      if (toolError) throw toolError;
+      detail = detail.slice(0, 400);
       // 思考参数被拒：换下一档（'none' 是最后一档，走到它就不会再 continue 了）
       if (client.thinking && variant.key !== 'none' && (res.status === 400 || res.status === 422)) {
         const next = thinkingVariants[thinkingVariants.indexOf(variant) + 1];
@@ -332,7 +351,7 @@ export async function chatCompletion(client, { messages, tools, signal, onDelta,
         }
       } catch { /* 非 JSON 响应体，保持原文 */ }
       const err = new Error(hint ? `模型服务错误 ${res.status}：${hint}（${shown}）` : shown);
-      if (bizCode) err.code = bizCode;
+      if (bizCode && bizCode !== 'TOOL_UNSUPPORTED') err.code = bizCode;
       throw err;
     }
 

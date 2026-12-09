@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
 const evaluator = fileURLToPath(new URL('../eval-work-execution.mjs', import.meta.url));
@@ -28,19 +30,26 @@ function sessionFile(session, filename = 'fixture-session.json') {
   }\n`;
 }
 
-function evaluate(t, code, { runnerKind = 'tora', task = 'strict-port', missingRunner = false } = {}) {
+function evaluate(t, code, { runnerKind = 'tora', task = 'strict-port', missingRunner = false, prependPath, modelConfig, desktopReview = false } = {}) {
   const temp = mkdtempSync(join(tmpdir(), 'tora-eval-test-'));
   t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const env = { ...process.env };
+  if (prependPath) env.PATH = prependPath + delimiter + env.PATH;
+  if (modelConfig) {
+    for (const key of ['TORA_BASE_URL', 'TORA_API_KEY', 'TORA_MODEL', 'TORA_PROTOCOL']) delete env[key];
+    env.TORA_HOME = temp;
+    writeFileSync(join(temp, 'config.json'), JSON.stringify(modelConfig));
+  }
   const agent = join(temp, 'fixture-agent.mjs');
   writeFileSync(agent, `import { existsSync, mkdirSync, writeFileSync } from 'node:fs';\nimport { join } from 'node:path';\n${code}`);
   const runner = missingRunner ? [join(temp, 'missing-runner')] : [process.execPath, agent, '{prompt}'];
   const child = spawnSync(process.execPath, [
     evaluator, '--runner-kind', runnerKind, '--runner', JSON.stringify(runner), ...(task ? ['--task', task] : []),
+    ...(modelConfig ? ['--model-from-config'] : []), ...(desktopReview ? ['--desktop-review'] : []),
     '--name', 'fixture', '--output-dir', temp, '--timeout-ms', '1000',
   ], {
     encoding: 'utf8', timeout: 15_000,
-    // npm's shebang and fixture tests must use the same working Node as this test.
-    env: { ...process.env, PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH || ''}` },
+    env,
   });
   assert.ifError(child.error);
   const runDir = readdirSync(temp).find((entry) => entry.endsWith('-fixture'));
@@ -73,6 +82,32 @@ test('没有结构化记录的通用 runner 交付正确产物仍可通过', t =
   assert.equal(run.result.finishReason, null);
   assert.equal(run.result.metrics, null);
   assert.equal(run.result.totalUsage, null);
+});
+
+test('Codex 的用量和工具计数只来自结构化终止和工具事件', t => {
+  const events = [
+    { type: 'item.completed', item: { type: 'command_execution', status: 'failed' } },
+    { type: 'item.completed', item: { type: 'agent_message' } },
+    { type: 'turn.completed', usage: { input_tokens: 50, output_tokens: 9, cached_input_tokens: 10 } },
+  ];
+  const run = evaluate(t, repairPort + `console.log(${JSON.stringify(events.map(event => JSON.stringify(event)).join('\n'))});`, {
+    runnerKind: 'codex',
+  });
+  expectOutcome(run, 'passed', 100);
+  assert.equal(run.result.finishReason, 'completed');
+  assert.deepEqual(run.result.metrics, { toolCalls: 1, failedToolCalls: 1 });
+  assert.deepEqual(run.result.totalUsage, { prompt_tokens: 50, completion_tokens: 9, cached_tokens: 10 });
+});
+
+test('Claude Code 计入缓存输入并去重流式重复工具块', t => {
+  const tool = { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tool-1' }] } };
+  const final = { type: 'result', subtype: 'success', num_turns: 2, permission_denials: [],
+    usage: { input_tokens: 50, output_tokens: 9, cache_creation_input_tokens: 4, cache_read_input_tokens: 10 } };
+  const output = [tool, tool, final].map(event => JSON.stringify(event)).join('\n');
+  const run = evaluate(t, repairPort + `console.log(${JSON.stringify(output)});`, { runnerKind: 'claude-code' });
+  expectOutcome(run, 'passed', 100);
+  assert.deepEqual(run.result.metrics, { actionTurns: 2, toolCalls: 1, deniedToolCalls: 0 });
+  assert.deepEqual(run.result.totalUsage, { prompt_tokens: 64, completion_tokens: 9, cached_tokens: 10 });
 });
 
 test('正确产物通过验收，只收集结构化摘要白名单字段', t => {
@@ -257,8 +292,206 @@ for (const [reason, status, score] of [
   });
 }
 
-test('red-to-green 的 npm 验收使用临时 PATH 中的有效 Node', t => {
+test('red-to-green 的原始项目测试在 npm shim 不可用时仍能独立验收', t => {
+  const brokenShim = mkdtempSync(join(tmpdir(), 'tora-eval-shim-'));
+  t.after(() => rmSync(brokenShim, { recursive: true, force: true }));
+  writeFileSync(join(brokenShim, 'npm'), '#!/bin/sh\nexit 91\n', { mode: 0o755 });
   const displayName = `export function formatDisplayName(value) { return value == null || !String(value).trim() ? '访客' : String(value).trim().replace(/\\s+/g, ' '); }`;
-  const run = evaluate(t, `writeFileSync('src/display-name.mjs', ${JSON.stringify(displayName)});\n` + sessionFile({ lastRun: { reason: 'completed' } }), { task: 'red-to-green' });
+  const run = evaluate(t, `writeFileSync('src/display-name.mjs', ${JSON.stringify(displayName)});\n` + sessionFile({ lastRun: { reason: 'completed' } }), { task: 'red-to-green', prependPath: brokenShim });
   expectOutcome(run, 'passed', 100);
+});
+
+test('桌面评测记录首个模型事件、峰值上下文与恢复次数，保留旧快照的未知值', t => {
+  const harness = { reason: 'completed', metrics: {
+    firstModelEventMs: 142, peakRequestTokens: 3200, toolProtocolRepairs: 1,
+    contextRetries: 0, archivedOutputs: -1, internalDebug: 'fixture',
+  } };
+  const code = `
+    const dir = join(process.env.TORA_HOME, 'asapi', 'sessions');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'session.json'), JSON.stringify({ display: [{ metadata: { harness: ${JSON.stringify(harness)} } }] }));
+  `;
+  const run = evaluate(t, repairPort + code, { runnerKind: 'tora-desktop' });
+  expectOutcome(run, 'passed', 100);
+  const metrics = run.result.metrics;
+  assert.equal(metrics.firstModelEventMs, 142);
+  assert.equal(metrics.peakRequestTokens, 3200);
+  assert.equal(metrics.toolProtocolRepairs, 1);
+  assert.equal(metrics.contextRetries, 0);
+  assert.equal(metrics.archivedOutputs, null);
+  assert.equal(metrics.toolBatchMs, null);
+  assert.equal(metrics.internalDebug, undefined);
+});
+
+test('桌面隔离评测保留自接入模型选定的协议', t => {
+  const run = evaluate(t, `if (process.env.TORA_PROTOCOL !== 'gemini_generate' || process.env.TORA_EVAL_PROVIDER !== 'google') throw Error('wrong protocol');\n` + repairPort,
+    { runnerKind: 'tora-desktop', modelConfig: { protocol: 'gemini_generate', provider: 'google', model: 'fixture',
+      baseURL: 'https://fixture.invalid/v1beta', apiKey: 'synthetic-eval-credential' } });
+  expectOutcome(run, 'passed', 100);
+  assert.ok(!JSON.stringify(run.report).includes('synthetic-eval-credential'));
+});
+
+test('显式桌面复核配置随评测请求和结果报告一起记录', t => {
+  for (const enabled of [false, true]) {
+    const run = evaluate(t, `if (process.env.TORA_EVAL_DESKTOP_REVIEW !== ${JSON.stringify(enabled ? '1' : '')}) throw Error('wrong review setting');\n` + repairPort,
+      { runnerKind: 'tora-desktop', desktopReview: enabled });
+    expectOutcome(run, 'passed', 100);
+    assert.equal(run.report.desktopReview === true, enabled);
+  }
+});
+
+test('桌面评测开启复核后，真实工作入口在写入临时文件后请求审查', async t => {
+  const temp = mkdtempSync(join(tmpdir(), 'tora-eval-review-'));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const workspace = join(temp, 'project');
+  mkdirSync(workspace);
+  let requests = 0, reviews = 0;
+  const model = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    requests++;
+    const isReview = body.messages.some(message => typeof message.content === 'string' && message.content.includes('审查者'));
+    if (isReview) reviews++;
+    const message = isReview ? { content: '{"passed":true,"issues":[],"reason":"fixture"}' }
+      : requests === 1 ? { content: '', tool_calls: [{ type: 'function', id: 'write-1', function: { name: 'Write', arguments: '{"path":"note.txt","content":"checked"}' } }] }
+      : { content: '已写入' };
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', ...message } }] }));
+  });
+  await new Promise(resolve => model.listen(0, '127.0.0.1', resolve));
+  t.after(() => { model.closeAllConnections(); return new Promise(resolve => model.close(resolve)); });
+  await promisify(execFile)(process.execPath, [fileURLToPath(new URL('./tora-desktop.mjs', import.meta.url)), '写入指定文件'], {
+    cwd: workspace, timeout: 15_000, env: { ...process.env, TORA_HOME: join(temp, 'state'),
+      TORA_BASE_URL: 'http://127.0.0.1:' + model.address().port + '/v1', TORA_MODEL: 'fixture', TORA_API_KEY: 'synthetic',
+      TORA_PROTOCOL: 'openai_chat', TORA_EVAL_PROVIDER: '', TORA_EVAL_RUN: '1', TORA_EVAL_DESKTOP_REVIEW: '1' },
+  });
+  assert.equal(readFileSync(join(workspace, 'note.txt'), 'utf8'), 'checked');
+  assert.equal(reviews, 1);
+  assert.equal(requests, 3);
+});
+
+test('工作区项目检查在独立子进程执行真实 Node 用例，并区分无用例和断言失败', { skip: process.platform !== 'darwin' }, t => {
+  const workspace = mkdtempSync(join(tmpdir(), 'tora-project-check-'));
+  t.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const checker = fileURLToPath(new URL('./project-check.mjs', import.meta.url));
+  const run = () => spawnSync(process.execPath, [checker, 'node --test'], { cwd: workspace, encoding: 'utf8', timeout: 12_000,
+    env: { ...process.env, NODE_TEST_CONTEXT: 'child-v8', PATH: [dirname(process.execPath), process.env.PATH].join(delimiter) } });
+  const testFile = join(workspace, 'behavior.test.mjs');
+  writeFileSync(testFile, "import test from 'node:test'; import {writeFileSync} from 'node:fs'; test('real assertion',()=>writeFileSync('ran','yes'))");
+  const good = run();
+  assert.equal(good.status, 0, good.stdout + good.stderr);
+  assert.equal(readFileSync(join(workspace, 'ran'), 'utf8'), 'yes');
+  writeFileSync(testFile, "import test from 'node:test'; test.skip('skipped assertion',()=>{})");
+  const empty = run();
+  assert.equal(empty.status, 1);
+  assert.match(empty.stdout, /没有执行用例/);
+  writeFileSync(testFile, "import test from 'node:test'; import assert from 'node:assert/strict'; test('contract-failure',()=>assert.equal(1,2))");
+  const failed = run();
+  assert.equal(failed.status, 1);
+  assert.match(failed.stdout, /contract-failure/);
+});
+
+test('独立模块允许定向运行工作区测试文件，并保留命令边界', t => {
+  const root = mkdtempSync(join(tmpdir(), 'tora-eval-test-path-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const guard = fileURLToPath(new URL('./command-guard.mjs', import.meta.url));
+  writeFileSync(join(root, '验证 module.test.mjs'), '');
+  const check = command => {
+    const run = spawnSync(process.execPath, [guard, 'node --test'], { cwd: root, encoding: 'utf8',
+      input: JSON.stringify({ tool_input: { command } }) });
+    assert.equal(run.status, 0, run.stderr);
+    return run.stdout ? JSON.parse(run.stdout).decision : 'allow';
+  };
+  assert.equal(check('node --test'), 'allow');
+  assert.equal(check('node --test "验证 module.test.mjs"'), 'allow');
+  for (const command of ['node --test ../missing', 'node --test --help', 'node --test missing.test.mjs',
+    'node --test "验证 module.test.mjs"; echo unrelated']) assert.equal(check(command), 'deny');
+});
+
+test('受检桌面 runner 将公开项目断言返回给模型，不使用隐藏评分函数返工', { skip: process.platform !== 'darwin' }, async t => {
+  const temp = mkdtempSync(join(tmpdir(), 'tora-eval-project-check-'));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const workspace = join(temp, 'workspace');
+  mkdirSync(workspace);
+  writeFileSync(join(workspace, 'value.mjs'), 'export const value=0;');
+  writeFileSync(join(workspace, 'value.test.mjs'), `
+    import test from 'node:test';
+    import assert from 'node:assert/strict';
+    import { value } from './value.mjs';
+    test('public-case-advance', () => assert.equal(value, 1));
+  `);
+  const seen = [];
+  const server = createServer(async (req, res) => {
+    const parts = [];
+    for await (const part of req) parts.push(part);
+    const request = JSON.parse(Buffer.concat(parts).toString('utf8'));
+    seen.push(request.messages);
+    const write = {
+      id: 'fix', type: 'function', function: {
+        name: 'Write', arguments: JSON.stringify({ path: 'value.mjs', content: 'export const value=1;' }),
+      },
+    };
+    const message = seen.length === 2 ? { content: '', tool_calls: [write] } : { content: '提交验收' };
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', ...message } }] }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise(resolve => server.close(resolve));
+  });
+  const runner = fileURLToPath(new URL('./tora-desktop.mjs', import.meta.url));
+  const checker = fileURLToPath(new URL('./project-check.mjs', import.meta.url));
+  const result = await promisify(execFile)(process.execPath, [runner, '修复 value 并通过项目的验证'], {
+    cwd: workspace, timeout: 15_000, env: {
+      ...process.env, TORA_HOME: join(temp, 'state'), TORA_PROTOCOL: 'openai_chat',
+      TORA_MODEL: 'fixture', TORA_API_KEY: 'synthetic', TORA_BASE_URL: 'http://127.0.0.1:' + server.address().port + '/v1',
+      TORA_EVAL_RUN: '1', TORA_EVAL_PROVIDER: '', TORA_EVAL_DESKTOP_REVIEW: '',
+      TORA_EVAL_TEST_COMMAND: 'node --test', TORA_EVAL_PROJECT_CHECK: checker,
+    },
+  });
+  assert.match(result.stdout, /"finished_reason":"completed"/);
+  assert.equal(seen.length, 3);
+  assert.match(seen[1].at(-1).content, /public-case-advance/);
+  assert.equal(readFileSync(join(workspace, 'value.mjs'), 'utf8'), 'export const value=1;');
+});
+
+test('可见测试输入和评分器带有可比较的指纹，独立任务验收命令可复用', t => {
+  const first = evaluate(t, repairPort, { runnerKind: 'tora-desktop' });
+  const second = evaluate(t, repairPort, { runnerKind: 'tora-desktop' });
+  assert.match(first.result.fixtureSha256, /^[0-9a-f]{64}$/);
+  assert.equal(first.result.fixtureSha256, second.result.fixtureSha256);
+  assert.equal(first.result.projectTest, 'node --test');
+  assert.equal(first.report.evaluator.node, process.version);
+  assert.match(first.report.evaluator.graderSha256, /^[0-9a-f]{64}$/);
+});
+
+test('取消公开验收时，沙箱内的测试子进程随同 Stop 钩子停止', { skip: process.platform !== 'darwin' }, async t => {
+  const { once } = await import('node:events');
+  const { setTimeout: delay } = await import('node:timers/promises');
+  const { spawnOwnedProcess, signalOwnedProcessTree } = await import('../../packages/core/src/process-tree.js');
+  const workspace = mkdtempSync(join(tmpdir(), 'tora-stop-public-check-'));
+  t.after(() => rmSync(workspace, { recursive: true, force: true }));
+  writeFileSync(join(workspace, 'slow.test.mjs'), `
+    import fs from 'node:fs';
+    import test from 'node:test';
+    import { setTimeout as delay } from 'node:timers/promises';
+    test('work', async () => {
+      fs.writeFileSync('started', 'yes');
+      await delay(400);
+      fs.writeFileSync('late', 'yes');
+    });
+  `);
+  const checker = fileURLToPath(new URL('./project-check.mjs', import.meta.url));
+  const hook = spawnOwnedProcess(process.execPath, [checker, 'node --test'], { cwd: workspace, stdio: 'ignore' });
+  const stopped = once(hook, 'close');
+  t.after(() => signalOwnedProcessTree(hook, 'SIGKILL'));
+  const end = Date.now() + 5000;
+  while (!existsSync(join(workspace, 'started')) && Date.now() < end) await delay(10);
+  assert.equal(existsSync(join(workspace, 'started')), true, 'workspace check did not start');
+  signalOwnedProcessTree(hook, 'SIGKILL');
+  await stopped;
+  await delay(500);
+  assert.equal(existsSync(join(workspace, 'late')), false);
 });

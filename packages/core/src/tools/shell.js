@@ -10,16 +10,15 @@
 //
 // 失败兜底：shell 起不来 / 超时 / 进程死掉 → 自动回退一次性 spawn，
 // 保证 Bash 工具在任何环境下都可用。
-import { spawn } from 'node:child_process';
+import { spawnOwnedProcess, signalOwnedProcessTree } from '../process-tree.js';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { win32 } from 'node:path';
 import { buildChildEnv } from '../security.js';
+import { CommandOutput } from './output.js';
 import { prepareShellSandbox, shellSandboxKey } from './shell-sandbox.js';
 
 const DEFAULT_TIMEOUT = 120000;
-const MAX_BUFFER = 200000; // 单次命令的缓冲上限（与旧实现保持一致）
-
 /** 常驻 shell 实例（按 cwd 维度复用） */
 const shells = new Map();
 
@@ -85,7 +84,7 @@ class PersistentShell {
   constructor(cwd, sandbox = {}) {
     this.cwd = cwd;
     this.buf = '';
-    this.pending = null; // { marker, resolve, timer, chunks, truncated }
+    this.pending = null;
     this.dead = false;
     this.cold = true;    // 首条命令用短超时探测：起不来就立刻回退一次性执行
     this.queue = Promise.resolve();
@@ -94,7 +93,7 @@ class PersistentShell {
     try {
       const executable = shellPath();
       this.cwdExpression = shellCwdExpression(process.platform, executable);
-      this.proc = spawn(
+      this.proc = spawnOwnedProcess(
         launch.executable || executable,
         launch.executable ? [...launch.args, executable, '-i'] : ['-i'],
         spawnOptions(cwd, launch.env)
@@ -106,7 +105,7 @@ class PersistentShell {
     this.proc.stderr.on('data', (d) => this._onData(d));
     this.proc.stdin.on('error', () => this._die());
     this.proc.on('error', () => this._die());
-    this.proc.on('exit', () => this._die());
+    this.proc.on('exit', code => this._die(code));
     // 静音 rc 输出（含主题的 precmd 钩子）+ 固定提示符；同时把 cwd 拉到期望值
     this._write(QUIET_PREAMBLE);
     this._write(`cd ${JSON.stringify(cwd)} 2>/dev/null || true\n`);
@@ -116,16 +115,25 @@ class PersistentShell {
     try { this.proc.stdin.write(s); } catch { this._die(); }
   }
 
-  _die() {
+  _die(code) {
     this.dead = true;
     this.cleanupSandbox?.();
     if (this.pending) {
       clearTimeout(this.pending.timer);
       this.pending.cleanup?.();
+      const dispatched = !this.cold;
+      const knownExit = Number.isInteger(code);
+      const notice = !dispatched ? '[shell 未就绪，将改用一次性执行]'
+        : knownExit ? '[持久 shell 已退出，下次调用会启动新会话]'
+        : '[shell 在运行期间断开，命令可能已执行。请先检查实际状态。]';
+      const captured = this.pending.capture.finish(this.buf);
       this.pending.resolve({
-        exitCode: -1,
-        output: cleanShellOutput(this.buf) + '\n[shell 会话已断开，已回退到一次性执行模式]',
-        broken: true
+        exitCode: knownExit ? code : -1,
+        output: cleanShellOutput(captured.output) + '\n' + notice,
+        truncated: captured.truncated,
+        broken: true,
+        dispatched,
+        executionUnknown: dispatched && !knownExit,
       });
       this.pending = null;
     }
@@ -143,6 +151,8 @@ class PersistentShell {
       return Promise.resolve({ exitCode: -1, output: '[命令已被用户中止]', aborted: true });
     }
     const marker = `__TORA_DONE_${randomBytes(8).toString('hex')}__`;
+    const capture = new CommandOutput();
+    const completionPattern = new RegExp(marker + '(-?\\d+)\\|([^\\n]*)\\n');
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         if (this.pending?.marker !== marker) return;
@@ -150,10 +160,12 @@ class PersistentShell {
         this.dead = true;
         cleanup();
         // 命令可能挂住了（等 stdin / 死循环）：杀掉整条 shell，下次重建。
-        try { this.proc.kill('SIGKILL'); } catch { /* ignore */ }
+        signalOwnedProcessTree(this.proc, 'SIGKILL');
+        const captured = capture.finish(this.buf);
         resolve({
           exitCode: -1,
-          output: cleanShellOutput(this.buf) + `\n[命令超时 ${timeoutMs}ms，已终止 shell 会话]`,
+          output: cleanShellOutput(captured.output) + `\n[命令超时 ${timeoutMs}ms，已终止 shell 会话]`,
+          truncated: captured.truncated,
           timedOut: true,
           // 只有冷启动握手超时才让上层"改用一次性执行"；正常命令超时
           // 不该被重跑一遍（那会把一条慢命令执行两次）。
@@ -168,15 +180,17 @@ class PersistentShell {
         this.pending = null;
         this.dead = true;
         cleanup();
-        try { this.proc.kill('SIGKILL'); } catch { /* ignore */ }
+        signalOwnedProcessTree(this.proc, 'SIGKILL');
+        const captured = capture.finish(this.buf);
         resolve({
           exitCode: -1,
-          output: cleanShellOutput(this.buf) + '\n[命令已被用户中止]',
+          output: cleanShellOutput(captured.output) + '\n[命令已被用户中止]',
+          truncated: captured.truncated,
           aborted: true
         });
       };
       const cleanup = () => signal?.removeEventListener('abort', onAbort);
-      this.pending = { marker, resolve, timer, cleanup };
+      this.pending = { marker, completionPattern, capture, resolve, timer, cleanup };
       if (signal?.aborted) { onAbort(); return; }
       signal?.addEventListener('abort', onAbort, { once: true });
       this._write(`${command}\nprintf '${marker}%s|%s\\n' "$?" "${this.cwdExpression}"\n`);
@@ -209,10 +223,6 @@ class PersistentShell {
 
   _onData(chunk) {
     this.buf += chunk;
-    if (this.buf.length > MAX_BUFFER * 2) {
-      this.buf = this.buf.slice(-MAX_BUFFER);
-      if (this.pending) this.pending.truncated = true;
-    }
     if (!this.pending) {
       // 没有等待中的命令时，缓冲只留最后一小段，避免无限增长
       if (this.buf.length > 8192) this.buf = this.buf.slice(-4096);
@@ -220,14 +230,23 @@ class PersistentShell {
     }
     // 交互式 Bash 可能在 stderr 回显 printf 命令本身。只有实际输出的
     // 数字退出码 + 分隔符 + 完整行才是结束标记，不能解析 "%s|%s"。
-    const completion = new RegExp(this.pending.marker + '(-?\\d+)\\|([^\\n]*)\\n').exec(this.buf);
-    if (!completion) return;
+    const completion = this.pending.completionPattern.exec(this.buf);
+    if (!completion) {
+      // Preserve enough contiguous input for a marker split across chunks,
+      // including its following cwd. Previously this discarded the stdout prefix.
+      const protocolWindow = 64 * 1024;
+      if (this.buf.length > protocolWindow * 2) {
+        this.pending.capture.append(this.buf.slice(0, -protocolWindow));
+        this.buf = this.buf.slice(-protocolWindow);
+      }
+      return;
+    }
     const idx = completion.index;
     const meta = completion[1] + '|' + completion[2];
-    const output = cleanShellOutput(this.buf.slice(0, idx));
+    const captured = this.pending.capture.finish(this.buf.slice(0, idx));
     this.buf = this.buf.slice(idx + completion[0].length);
 
-    const { resolve, timer, marker, truncated, cleanup } = this.pending;
+    const { resolve, timer, cleanup } = this.pending;
     this.pending = null;
     clearTimeout(timer);
     cleanup?.();
@@ -239,9 +258,9 @@ class PersistentShell {
     this.cold = false; // 握手成功：后续命令用完整超时
     resolve({
       exitCode: Number.isFinite(exitCode) ? exitCode : -1,
-      output,
+      output: cleanShellOutput(captured.output),
       cwd: pwd || this.cwd,
-      truncated
+      truncated: captured.truncated
     });
   }
 
@@ -272,39 +291,47 @@ export function acquireShell(cwd, sandbox = {}, owner = '') {
 
 /** 用后即弃的 shell（持久模式不可用时回退） */
 export function runOnce(command, cwd, timeoutMs, signal, sandbox = {}) {
+  if (signal?.aborted) return Promise.resolve({ exitCode: -1, output: '[命令已被用户中止]', aborted: true, timedOut: false });
   const launch = prepareShellSandbox(cwd, sandbox);
   return new Promise((resolve) => {
-    const proc = spawn(launch.executable || shellPath(), launch.executable
-      ? [...launch.args, shellPath(), '-c', command] : ['-c', command], {
-      cwd,
-      env: buildChildEnv(process.env, launch.env),
-      timeout: timeoutMs
-    });
-    let out = '';
-    let truncated = false;
-    let aborted = false;
-    const onData = (d) => {
-      out += d;
-      if (out.length > MAX_BUFFER) { truncated = true; proc.kill(); }
+    let proc;
+    try {
+      const shell = shellPath();
+      proc = spawnOwnedProcess(launch.executable || shell,
+        launch.executable ? [...launch.args, shell, '-c', command] : ['-c', command], {
+          cwd, env: buildChildEnv(process.env, launch.env),
+        });
+    } catch (error) { launch.cleanup(); throw error; }
+    const capture = new CommandOutput();
+    let stopReason = null;
+    const stop = reason => {
+      if (stopReason) return;
+      stopReason = reason;
+      signalOwnedProcessTree(proc, 'SIGKILL');
+      // An independently detached background service can inherit the pipes.
+      // After cancellation its output no longer belongs to this command.
+      proc.stdout.destroy();
+      proc.stderr.destroy();
     };
-    const onAbort = () => { aborted = true; try { proc.kill('SIGKILL'); } catch { /* ignore */ } };
-    if (signal) {
-      if (signal.aborted) onAbort(); else signal.addEventListener('abort', onAbort, { once: true });
-    }
-    proc.stdout.on('data', onData);
-    proc.stderr.on('data', onData);
-    proc.on('error', (e) => { launch.cleanup(); resolve({ exitCode: -1, output: `执行失败: ${e.message}` }); });
-    proc.on('close', (code, csig) => {
+    const onAbort = () => stop('aborted');
+    const timer = timeoutMs > 0 ? setTimeout(() => stop('timeout'), timeoutMs) : null;
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const onData = chunk => capture.append(chunk);
+    proc.stdout.setEncoding('utf8').on('data', onData);
+    proc.stderr.setEncoding('utf8').on('data', onData);
+    let launchError;
+    proc.on('error', error => { launchError = error; });
+    proc.on('close', code => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
       launch.cleanup();
-      // spawn 的 timeout 选项到点会 SIGTERM，退出码是 null —— 说清楚原因，
-      // 否则模型看到 `exit_code: null` 会以为命令"成功但没有输出"。
-      const timedOut = !aborted && code === null && (csig === 'SIGTERM' || csig === 'SIGKILL');
+      if (launchError) { resolve({ exitCode: -1, output: `执行失败: ${launchError.message}` }); return; }
+      const { output: out, truncated } = capture.finish();
+      const aborted = stopReason === 'aborted', timedOut = stopReason === 'timeout';
       resolve({
         exitCode: code,
         output: aborted ? `[命令已被用户中止]\n${out}` : timedOut ? `[命令超时 ${timeoutMs}ms，已终止]\n${out}` : out,
-        truncated,
-        timedOut,
-        aborted
+        truncated, timedOut, aborted,
       });
     });
   });

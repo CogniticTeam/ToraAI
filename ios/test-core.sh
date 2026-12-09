@@ -20,7 +20,7 @@ export SWIFT_MODULECACHE_PATH="$workspace/swift-cache"
   -emit-module-path "$workspace/ToraChatCore.swiftmodule" \
   -o "$workspace/libToraChatCore.dylib" \
   "$project/Tora/ChatTypes.swift" "$project/Tora/AppModel.swift" \
-  "$project/Tora/Services/"*.swift -lsqlite3
+  "$project/Tora/Services/"*.swift "$project/Shared/SharedInbox.swift" -lsqlite3
 
 plutil -create xml1 "$bundle/Contents/Info.plist"
 plutil -insert CFBundleExecutable -string ToraChatCoreTests "$bundle/Contents/Info.plist"

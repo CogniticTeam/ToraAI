@@ -74,13 +74,13 @@ const canceled = () => new DOMException('Canceled', 'AbortError');
 /** One fenced profile commit, never a chain of independent email/username/token writes. */
 export async function commitAuthProfile(profile: AuthProfileRecord, operation: AuthCommitOperation): Promise<AuthCommitReceipt> {
 	const record = { token: profile.token, email: profile.email, username: profile.username ?? '' };
-	if (typeof record.token !== 'string' || !record.token || record.token.length > 4096 || typeof record.email !== 'string' || record.email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(record.email) || typeof record.username !== 'string' || record.username.length > 128) throw new Error('AUTH_PROFILE_INVALID');
+	if (typeof record.token !== 'string' || !record.token || record.token.length > 4096 || typeof record.email !== 'string' || record.email.length > 254 || typeof record.username !== 'string' || record.username.length > 128 || (record.email ? !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(record.email) : !record.username.trim())) throw new Error('AUTH_PROFILE_INVALID');
 	if (operation.signal.aborted || getToken() !== operation.initialToken) throw canceled();
 	invalidateProfileCommit();
 	const commit = { id: operation.id, fence: null as number | null };
 	activeProfileCommit = commit;
 	const abort = () => { cancelNativeCommit(commit); if (activeProfileCommit === commit) activeProfileCommit = null; };
-	const isCurrent = () => !operation.signal.aborted && activeProfileCommit === commit && getToken() === record.token && getEmail() === record.email && (getUsername() ?? '') === record.username;
+	const isCurrent = () => !operation.signal.aborted && activeProfileCommit === commit && getToken() === record.token && (getEmail() ?? '') === record.email && (getUsername() ?? '') === record.username;
 	operation.signal.addEventListener('abort', abort, { once: true });
 	try {
 		if (bridge) {
@@ -143,7 +143,6 @@ export async function delToken(): Promise<void> {
 	invalidateProfileCommit();
 	if (bridge) await bridge.delToken(); else writeLocalValue('token', null);
 	emitAuthChanged();
-	try { const { syncBuiltinModelAuth } = await import('./modelSync'); await syncBuiltinModelAuth(); } catch { /* Local backend may already be stopped. */ }
 }
 export async function delEmail(): Promise<void> {
 	invalidateProfileCommit();

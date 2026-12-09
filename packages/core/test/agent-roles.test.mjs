@@ -13,7 +13,7 @@ const { startASAPIServer } = await import('../src/asapi/server.js');
 const { resolveRunCfg } = await import('../src/asapi/bridge.js');
 const { runAgent } = await import('../src/agent.js');
 const { setModelFetcher } = await import('../src/model-transport.js');
-const { builtinAuth, setBuiltinAuth, setBuiltinCatalog } = await import('../src/builtin-models.js');
+const { builtinAuth, setBuiltinAuth } = await import('../src/builtin-models.js');
 const { setAccessBlock } = await import('../src/asapi/access.js');
 const { renderAgentRole } = await import('../src/prompt.js');
 const reviewResponse = (verdict = { blocked_categories: [], companion: false }, extra = {}) => Response.json({ choices: [{ message: { role: 'assistant', content: JSON.stringify(verdict), ...extra } }] });
@@ -134,7 +134,7 @@ test('role API validates input, retains fields after restart and inherits the mo
     assert.equal((await request(`/agent/${seed.id}`, undefined, 'DELETE')).status, 403);
     assert.deepEqual(store.getAgent(seed.id), builtin);
     const alias = await request('/agent/', { name: 'Legacy model role', chat_model_config: { type: 'tora_official', credential_id: 'tora-tochat-official', model: 'deepseek-flash', parameters: {} } });
-    assert.equal(alias.status, 200);
+    assert.equal(alias.status, 503);
     for (const invalid of [
       { name: 42 }, { name: ' ' }, { name: 'x'.repeat(101) },
       { name: 'Invalid', personality: false }, { name: 'Invalid', system_prompt: null },
@@ -159,18 +159,18 @@ test('role API validates input, retains fields after restart and inherits the mo
     assert.equal((await request('/agent/', { name: 'Mirror', chat_model_config: mirrorModel })).status, 200);
     assert.equal((await request('/agent/', { name: 'Missing mirror', chat_model_config: { ...mirrorModel, model: 'missing-model' } })).status, 422);
     saveConfig({ modelList: [] });
-    const created = await request('/agent/', { name: '  Lin  ', avatar, personality: '耐心', system_prompt: '先举例再解释', chat_model_config: model('role-default') });
+    const created = await request('/agent/', { name: '  Lin  ', avatar, personality: '耐心', system_prompt: '先举例再解释', chat_model_config: model('deepseek-role-default') });
     assert.equal(created.status, 200);
     const { agent_id: id } = await created.json();
     const role = await (await fetch(`${base}/agent/${id}`)).json();
     assert.equal(role.data.name, 'Lin');
     assert.equal(role.data.avatar, avatar);
     assert.equal(role.data.personality, '耐心');
-    assert.deepEqual(role.data.chat_model_config, model('role-default'));
+    assert.deepEqual(role.data.chat_model_config, model('deepseek-role-default'));
     assert.ok(!JSON.stringify(role).includes('fixture-private-key'));
     const session = await (await request('/sessions/', { agent_id: id, application_mode: 'tochat', task_mode: 'chat' })).json();
     const saved = store.loadSessionRecord(session.session_id);
-    assert.deepEqual(saved.config.chat_model_config, model('role-default'));
+    assert.deepEqual(saved.config.chat_model_config, model('deepseek-role-default'));
     assert.equal(saved.config.model_source, 'custom');
     assert.equal(resolveRunCfg(saved, role).provider, loadConfig().provider);
     assert.equal((await request(`/agent/${id}`, { name: '' }, 'PATCH')).status, 422);
@@ -185,7 +185,7 @@ test('role API validates input, retains fields after restart and inherits the mo
     assert.equal(restarted.data.personality, '直接坦率');
     assert.equal(restarted.data.avatar, null);
     assert.equal(restarted.data.chat_model_config, null);
-    assert.equal(store.loadSessionRecord(session.session_id).config.chat_model_config.model, 'role-default');
+    assert.equal(store.loadSessionRecord(session.session_id).config.chat_model_config.model, 'deepseek-role-default');
   } finally {
     setModelFetcher(null);
     setBuiltinAuth(previousAuth);
@@ -200,7 +200,7 @@ test('all conversation modes send the selected role, preserve tool isolation and
     requests.push(JSON.parse(init.body));
     return Response.json({ choices: [{ message: { role: 'assistant', content: '角色测试回复' } }], usage: { prompt_tokens: 10, completion_tokens: 5 } });
   });
-  const role = store.createAgent({ name: 'Ada', avatar, personality: '冷静且耐心', system_prompt: '作为编程导师，优先给出清晰示例', chat_model_config: model('role-model') });
+  const role = store.createAgent({ name: 'Ada', avatar, personality: '冷静且耐心', system_prompt: '作为编程导师，优先给出清晰示例', chat_model_config: model('deepseek-role-model') });
   try {
     for (const [application_mode, task_mode] of [['tocode', 'work'], ['tochat', 'work'], ['tochat', 'chat']]) {
       const session = store.createSessionRecord({ agent_id: role.id, toraCfg: loadConfig() });
@@ -211,13 +211,13 @@ test('all conversation modes send the selected role, preserve tool isolation and
       for await (const event of runAgent({ cfg, messages })) assert.notEqual(event.type, 'error', event.error);
       assert.equal(requests.length, count + 1, 'roles must not add model calls');
       const request = requests.at(-1), system = request.messages[0].content;
-      assert.equal(request.model, 'role-model');
+      assert.equal(request.model, 'deepseek-role-model');
       assert.match(system, /Your name is "Ada"/);
       assert.match(system, /冷静且耐心/);
       assert.match(system, /作为编程导师，优先给出清晰示例/);
       assert.equal(system.split('# Agent Role').length - 1, 1);
       assert.ok(!system.includes('Your name is Tora'));
-      assert.ok(!system.includes('You are ToChat'));
+      assert.ok(!system.includes('You are Covey Chat'));
       assert.ok(!system.includes(avatar));
       const tools = request.tools.map(tool => tool.function.name);
       if (application_mode === 'tochat' && task_mode === 'chat') {
@@ -482,36 +482,13 @@ test('AI role moderation gates HTTP writes without storing reviews or age declar
       assert.equal(calls[0].init.headers.authorization, undefined);
     });
 
-    await t.test('builtin reviewers use account routing, not the global custom provider key', async () => {
-      const prior = builtinAuth(loadConfig());
-      setBuiltinAuth({ baseURL: 'https://builtin-review.fixture.invalid', authToken: 'fixture-review-account' });
-      try {
-        const result = await send({ name: 'Builtin reviewed role', chat_model_config: { type: 'tora_official', credential_id: 'tora-tochat-official', model: 'deepseek-flash', parameters: {} } });
-        assert.equal(result.status, 200);
-        assert.equal(calls[0].url, 'https://builtin-review.fixture.invalid/tochat/v1/chat/completions');
-        assert.equal(calls[0].init.headers.authorization, 'Bearer fixture-review-account');
-        setBuiltinAuth({ baseURL: 'https://builtin-review.fixture.invalid', authToken: '' });
-        await rejected({ name: 'Unauthenticated builtin', chat_model_config: { type: 'tora_official', credential_id: 'tora-official', model: 'deepseek-flash', parameters: {} } }, 'ROLE_MODERATION_UNAVAILABLE', 503);
-        assert.equal(calls.length, 1);
-      } finally { setBuiltinAuth(prior); }
-    });
-
-    await t.test('reviewers respect work-only and ToCode-only official model eligibility and supported effort', async () => {
-      const prior = builtinAuth(loadConfig());
-      setBuiltinAuth({ baseURL: 'https://builtin-review.fixture.invalid', authToken: 'fixture-review-account' });
-      try {
-        for (const mode of ['chat', 'work', 'tocode']) {
-          setBuiltinCatalog([{ id: 'mode-reviewer', name: 'Mode reviewer', context: 65536, modes: [mode], input_modalities: ['text'], efforts: ['high'] }]);
-          const result = await send({ name: 'Mode-specific role', chat_model_config: { type: 'tora_official', credential_id: 'tora-official', model: 'mode-reviewer', parameters: {} } });
-          assert.equal(result.status, 200, JSON.stringify(result.data));
-          assert.equal(calls.at(-1).init.headers['x-tochat-mode'], mode === 'chat' ? 'chat' : 'work');
-          assert.equal(calls.at(-1).init.headers['x-tora-feature'], mode === 'tocode' ? 'tocode' : 'work');
-          assert.equal(calls.at(-1).body.reasoning_effort, 'high');
-        }
-        setBuiltinCatalog([{ id: 'low-reviewer', name: 'Low reviewer', context: 65536, modes: ['chat'], input_modalities: ['text'], efforts: ['high', 'low'] }]);
-        assert.equal((await send({ name: 'Efficient review', chat_model_config: { type: 'tora_official', credential_id: 'tora-official', model: 'low-reviewer', parameters: {} } })).status, 200);
-        assert.equal(calls.at(-1).body.reasoning_effort, 'low');
-      } finally { setBuiltinAuth(prior); }
+    await t.test('retired official reviewers never fall back to a custom provider', async () => {
+      for (const id of ['tora-official', 'tora-tochat-official']) {
+        await rejected({ name: 'Retired reviewer', chat_model_config: {
+          type: 'tora_official', credential_id: id, model: 'deepseek-flash', parameters: {},
+        } }, 'ROLE_MODERATION_UNAVAILABLE', 503);
+      }
+      assert.equal(calls.length, 0);
     });
 
     await t.test('Codex reviewers retain their connection and never use a custom API key', async () => {

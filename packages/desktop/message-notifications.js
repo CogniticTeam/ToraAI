@@ -4,8 +4,8 @@ import { nativeText, normalizeNativeLanguage } from './native-i18n.js';
 export function createAccountMessageNotification({ Notification, window, language = 'zh' }) {
   if (!window || window.isDestroyed() || !Notification.isSupported()) return null;
   const notice = new Notification({
-    title: 'Tora',
-    body: normalizeNativeLanguage(language) === 'zh' ? '收到一条 Tora 消息'
+    title: 'Covey',
+    body: normalizeNativeLanguage(language) === 'zh' ? '收到一条 Covey 消息'
 	  : nativeText(language, 'You have a new message'),
   });
   notice.on('click', () => {

@@ -15,24 +15,21 @@ export function toResponsesBody(body, effort, maxOutput, adapter = 'openai') {
     }
     const content=typeof message.content==='string' ? [{type:message.role==='assistant'?'output_text':'input_text',text:message.content}] : (message.content||[]).map(part=>{
       if(part.type==='image_url')return {type:'input_image',image_url:part.image_url.url};
-      if(part.type==='input_audio'||part.type==='input_video'){
-        if(adapter!=='ark')throw Error('此模型不支持音频或视频附件');
-        return part.type==='input_audio'?{type:'input_audio',audio_url:part.audio_url}:{type:'input_video',video_url:part.video_url,fps:1};
-      }
+      if (part.type === 'input_audio' || part.type === 'input_video') throw Error('此模型不支持音频或视频附件');
       return {type:message.role==='assistant'?'output_text':'input_text',text:part.text||''};
     });
-    if(content.some(part=>['input_image','input_audio','input_video'].includes(part.type)||part.text))input.push({...(adapter==='ark'?{type:'message'}:{}),role:message.role,content});
+    if(content.some(part=>part.type==='input_image'||part.text))input.push({role:message.role,content});
     for(const call of message.tool_calls||[])input.push({type:'function_call',call_id:call.id,name:call.function.name,arguments:call.function.arguments||'{}'});
   }
   // xAI consumes system messages in input; its gateway may ignore OpenAI instructions.
   if(adapter==='xai'&&instructions.length)input.unshift({role:'system',content:instructions.join('\n\n')});
-  const tools=(body.tools||[]).map(tool=>({type:'function',name:tool.function.name,description:tool.function.description,parameters:tool.function.parameters,strict:false}));
-  if(adapter==='ark'&&body.web_search_options&&typeof body.web_search_options==='object'&&!Array.isArray(body.web_search_options))tools.push({type:'web_search'});
-  return {model:body.model,instructions:adapter==='xai'?undefined:instructions.join('\n\n'),input,tools:tools.length?tools:undefined,tool_choice:tools.length?(body.tool_choice==='none'?'none':'auto'):undefined,...(adapter==='ark'&&body.thinking?{thinking:{type:body.thinking.type}}:{}),reasoning:adapter==='ark'&&body.thinking?.type==='disabled'?undefined:['ark','xai'].includes(adapter)?{effort}:{effort,summary:'auto'},max_output_tokens:maxOutput,stream:true,store:false,include:['reasoning.encrypted_content']};
+  const tools=(body.tools||[]).map(tool=>tool.type==='web_search' && adapter==='openai' ? {type:'web_search'}
+    : {type:'function',name:tool.function.name,description:tool.function.description,parameters:tool.function.parameters,strict:false});
+  return {model:body.model,instructions:adapter==='xai'?undefined:instructions.join('\n\n'),input,tools:tools.length?tools:undefined,tool_choice:tools.length?(body.tool_choice==='none'?'none':'auto'):undefined,reasoning:adapter==='xai'?{effort}:{effort,summary:'auto'},max_output_tokens:maxOutput,stream:true,store:false,include:['reasoning.encrypted_content']};
 }
 
 /** Convert semantic Responses SSE into the existing Chat stream, preserving opaque reasoning. */
-export function responsesChatStream(response, model, adapter=model.startsWith('doubao-')?'ark':model.startsWith('grok-')?'xai':'openai',reportErrors=false) {
+export function responsesChatStream(response, model, adapter=model.startsWith('grok-')?'xai':'openai') {
   if(!response.headers.get('content-type')?.includes('text/event-stream'))throw Error('模型未返回有效的流式响应');
   const reader=response.body.getReader(),decoder=new TextDecoder(),encoder=new TextEncoder();
   let buffer='',ended=false,textSeen=false,reasoningSeen=false;
@@ -71,10 +68,8 @@ export function responsesChatStream(response, model, adapter=model.startsWith('d
       try {
         for(;;){const {done,value}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});const lines=buffer.split('\n');buffer=lines.pop();for(const value of lines)line(value.replace(/\r$/,''));if(buffer.length>2*1024*1024)throw Error('模型响应过大');}
         buffer+=decoder.decode();if(buffer.trim())line(buffer.trim());if(!ended)throw Error('模型流式响应中断');controller.close();
-      } catch(error) {if(reportErrors){const code=String(error?.providerCode||'stream_interrupted').replace(/[^A-Za-z0-9_.-]/g,'').slice(0,120);emit({error:{code,message:'豆包联网搜索暂不可用，请稍后重试'}});controller.close();}else controller.error(Error('模型流式响应中断'));}finally{await reader.cancel().catch(()=>{});}
+      } catch { controller.error(Error('模型流式响应中断')); } finally{await reader.cancel().catch(()=>{});}
     },
     cancel(){return reader.cancel().catch(()=>{});},
   }),{headers:{'content-type':'text/event-stream'}});
 }
-
-export function nativeArkSearchStream(response,model,adapter='ark'){return responsesChatStream(response,model,adapter,true);}

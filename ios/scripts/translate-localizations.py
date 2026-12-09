@@ -10,18 +10,14 @@ ROOT=Path(__file__).resolve().parents[2]
 MANIFEST=json.loads((ROOT/'ios/localization-manifest.json').read_text())['strings']
 CACHE=ROOT/'output/ios-localization/translations';CACHE.mkdir(parents=True,exist_ok=True)
 RESOURCES=ROOT/'ios/Tora/Resources'
-LOCALES={'en-US':'en','en-GB':'en-GB','zh':'zh-Hans','zh-HK':'zh-HK','zh-TW':'zh-Hant','ja':'ja','ko':'ko','fr':'fr','de':'de','it':'it','ar':'ar','es':'es','pt':'pt','ru':'ru','hi':'hi'}
-TARGETS={'en-US':'US English','en-GB':'British English','zh-HK':'Traditional Chinese for Hong Kong','zh-TW':'Traditional Chinese for Taiwan','ja':'Japanese','ko':'Korean','fr':'French','de':'German','it':'Italian','ar':'Modern Standard Arabic','es':'Spanish','pt':'Portuguese','ru':'Russian','hi':'Hindi'}
+LOCALES={'en-US':'en','en-GB':'en-GB','zh':'zh-Hans','zh-HK':'zh-HK','zh-TW':'zh-Hant'}
+TARGETS={'en-US':'US English','en-GB':'British English','zh-HK':'Traditional Chinese for Hong Kong','zh-TW':'Traditional Chinese for Taiwan'}
 PERMISSIONS={'NSPhotoLibraryAddUsageDescription':'用于将你选择的图片保存到相册。','NSCameraUsageDescription':'用于拍照并将照片作为聊天附件发送给你选择的模型。','NSMicrophoneUsageDescription':'用于按住说话，录音会直接发送到 DeepSeek 转写；松手后发送，上滑取消。'}
 OVERRIDES={
  'en-US':{'输入文字或按住说话':'Type a message or hold to talk','按住说话':'Hold to talk','语音输入':'Voice input','切换键盘输入':'Switch to keyboard','新对话':'New chat','打开聊天历史':'Open chat history','聊天历史':'Chat history','全部模型':'All models','思考模式':'Thinking mode','思考强度':'Thinking effort','联网搜索':'Web search','语言':'Language','设置':'Settings','跟随系统':'System default','关闭':'Close','取消':'Cancel','自定义':'Custom','官方':'Official','消息':'Message','thinking.off':'Off','相逢于此，畅叙所思':'Here we meet. Share what’s on your mind.'},
  'en-GB':{'输入文字或按住说话':'Type a message or hold to talk','按住说话':'Hold to talk','新对话':'New chat','打开聊天历史':'Open chat history','全部模型':'All models','语言':'Language','设置':'Settings','跟随系统':'System default','thinking.off':'Off'},
- 'ar':{'输入文字或按住说话':'اكتب رسالة أو اضغط مطولاً للتحدث','按住说话':'اضغط مطولاً للتحدث','新对话':'محادثة جديدة','打开聊天历史':'فتح سجل المحادثات','全部模型':'جميع النماذج','思考模式':'وضع التفكير','思考强度':'مستوى التفكير','语言':'اللغة','设置':'الإعدادات','自定义':'مخصص','官方':'رسمي'},
- 'de':{'输入文字或按住说话':'Text eingeben oder zum Sprechen halten'},
- 'fr':{'输入文字或按住说话':'Écrire ou maintenir pour parler'},
- 'ko':{'输入文字或按住说话':'입력하거나 길게 눌러 말하기'},
 }
-OFF={'en-US':'Off','en-GB':'Off','zh':'关闭','zh-HK':'關閉','zh-TW':'關閉','ja':'オフ','ko':'끄기','fr':'Désactivé','de':'Aus','it':'Disattivato','ar':'إيقاف','es':'Desactivado','pt':'Desativado','ru':'Выключено','hi':'बंद'}
+OFF={'en-US':'Off','en-GB':'Off','zh':'关闭','zh-HK':'關閉','zh-TW':'關閉'}
 for code,word in OFF.items():OVERRIDES.setdefault(code,{})['thinking.off']=word
 
 def flatten(x,p=''):
@@ -97,8 +93,8 @@ def work(locale):
  return (locale,len(values),reused)
 def main():
  global KEY
- parser=argparse.ArgumentParser();parser.add_argument('--locale',action='append');parser.add_argument('--workers',type=int,default=6);args=parser.parse_args()
- locales=args.locale or ['zh','en-US','ar','de','ja','zh-HK','zh-TW','en-GB','ko','fr','it','es','pt','ru','hi']
+ parser=argparse.ArgumentParser();parser.add_argument('--locale',action='append',choices=LOCALES);parser.add_argument('--workers',type=int,default=6);args=parser.parse_args()
+ locales=args.locale or list(LOCALES)
  KEY=credential()
  with ThreadPoolExecutor(max_workers=args.workers) as pool:
   jobs={pool.submit(work,locale):locale for locale in locales}

@@ -77,21 +77,12 @@ const routes = [
   route('existing official DeepSeek route', { provider: 'tochat-official', model: 'deepseek-flash' }, 'deepseek'),
   ...['gpt-5', 'gpt-6-astra', 'o1', 'o3-mini', 'o4-mini'].map(model =>
     route(`OpenAI API ${model}`, { baseURL: openaiURL, model }, 'effort')),
-  route('APIYI provider route', { provider: 'apiyi', model: 'gpt-5' }, 'effort'),
-  ...['api', 'b', 'vip', 'api-cf'].map(host =>
-    route(`APIYI ${host} endpoint route`, { baseURL: `https://${host}.apiyi.com/v1`, model: 'o3' }, 'effort')),
-  route('Shuliuyun provider route', { provider: 'shuliuyun', model: 'gpt-5' }, 'effort'),
-  route('Shuliuyun endpoint route', { baseURL: 'https://shuliuyun.com/v1/', model: 'o3' }, 'effort'),
   route('existing official GPT route', { provider: 'tochat-official', model: 'gpt-6.1-sol' }, 'effort'),
   ...[
     { baseURL: openaiURL, model: 'gpt-6-sol' },
-    { provider: 'apiyi', model: 'gpt-6-luna' },
-    { provider: 'shuliuyun', model: 'gpt-6-sol-20261001' },
   ].map(cfg => route(`tool-restricted ${cfg.model} via ${cfg.provider || 'OpenAI'}`, cfg, 'tool-none')),
   ...['gemini-2.5-pro', 'gemini-3.8-flash'].map(model =>
     route(`Google API ${model}`, { baseURL: googleURL, model }, 'effort')),
-  route('Shuliuyun Gemini route', { provider: 'shuliuyun', model: 'gemini-3.8-flash' }, 'effort'),
-  route('Shuliuyun Gemini endpoint route', { baseURL: 'https://shuliuyun.com/v1', model: 'gemini-2.5-flash' }, 'effort'),
   route('existing official Gemini route', { provider: 'tochat-official', model: 'gemini-3.8-flash' }, 'effort'),
 ];
 
@@ -158,6 +149,12 @@ const unsupported = [
   ...['gpt-4o', 'gpt-4.1', 'unknown-native'].map(model => ({ baseURL: openaiURL, model })),
   ...['gemini-2.0-flash', 'gemini-2.4-pro', 'unknown-native'].map(model => ({ baseURL: googleURL, model })),
   { provider: 'apiyi', model: 'gemini-3.8-flash' },
+  // 枢流云 / APIYI 预设已移除：旧配置按普通 OpenAI 兼容端点处理，不再有专属思考路由。
+  { provider: 'apiyi', model: 'gpt-5' },
+  { provider: 'shuliuyun', model: 'gpt-5' },
+  { provider: 'shuliuyun', model: 'gemini-3.8-flash' },
+  { baseURL: 'https://api.apiyi.com/v1', model: 'o3' },
+  { baseURL: 'https://shuliuyun.com/v1', model: 'gemini-2.5-flash' },
   { provider: 'tochat-official', model: 'deepseek-future' },
   { provider: 'tochat-official', model: 'gemini-2.5-pro' },
   { baseURL: 'https://api.openai.com.evil.invalid/v1', model: 'gpt-5' },
@@ -223,7 +220,7 @@ test('cocode-models cards use each enabled model provider and endpoint, not the 
     { model: 'claude-sonnet-4-6', provider: 'anthropic', baseURL: genericURL, kind: 'adaptive' },
     { model: 'claude-opus-5-5', provider: 'custom', baseURL: anthropicURL, kind: 'always' },
     { model: 'deepseek-flash', provider: 'custom', baseURL: deepseekURL, kind: 'deepseek' },
-    { model: 'gemini-3.8-flash', provider: 'shuliuyun', baseURL: genericURL, kind: 'effort' },
+    { model: 'gemini-3.8-flash', provider: 'google', baseURL: googleURL, kind: 'effort' },
     { model: 'gpt-6-sol', provider: 'custom', baseURL: genericURL },
   ];
   const modelList = selected.map(({ kind, ...cfg }, index) => ({ ...cfg, enabled: true, apiKey: `synthetic-list-secret-${index}` }));

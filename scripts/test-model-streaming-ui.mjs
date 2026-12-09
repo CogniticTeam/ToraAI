@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -28,6 +28,7 @@ const waitForSignal = async promise => {
 };
 let pending = null, started = deferred(), cancelled = deferred(), jsonRequests = 0, catalogRequests = 0;
 const openAIRequests = [];
+const conversationRequests = [];
 const models = [
   { id: 'fixture-json', provider: 'custom', label: 'JSON fixture', model: 'fixture-json', baseURL: 'https://model.fixture.invalid/v1', apiKey: 'fixture-key', enabled: true },
   ...[
@@ -66,6 +67,11 @@ setModelFetcher(async (url, init) => {
   if (url === 'https://api.openai.com/v1/chat/completions') {
     openAIRequests.push(JSON.parse(init.body));
     return Response.json({ choices: [{ message: { role: 'assistant', content: 'Low reasoning fixture' } }] });
+  }
+  if (url === 'https://api.deepseek.com/v1/chat/completions') {
+    const body = JSON.parse(init.body);
+    if (body.tools?.length) conversationRequests.push(body);
+    return Response.json({ choices: [{ message: { role: 'assistant', content: '已记录本轮要求-' + conversationRequests.length } }] });
   }
   assert.equal(url, auth.CODEX_BASE_URL + '/responses');
   const body = JSON.parse(init.body);
@@ -108,7 +114,6 @@ try {
   }, { base, cloudBase });
   await page.goto(base + '/chat?new=1', { waitUntil: 'domcontentloaded' });
   const input = page.locator('#tour-chat-textarea');
-  const range = page.getByTestId('reasoning-effort-slider');
   const picker = page.getByTestId('model-picker');
   let modelWrites = 0, failNextWrite = false, holdNextWrite = null, failSessionReads = false;
   let failedRead = deferred();
@@ -142,85 +147,60 @@ try {
     if (await trigger().getAttribute('aria-expanded') !== 'true') await trigger().click();
     await picker.waitFor();
   };
+  const openEffort = async () => {
+    await openPicker();
+    if (!await page.getByTestId('reasoning-effort').count()) await picker.getByRole('button', { name: new RegExp('^' + locale['llm-select'].thinking) }).click();
+    await page.getByTestId('reasoning-effort').waitFor();
+  };
   const selectModel = async name => {
     await openPicker();
-    await picker.getByRole('button', { name, exact: true }).click();
+    const row = picker.getByRole('button', { name, exact: true });
+    if (!await row.count()) await picker.getByRole('button', { name: locale['llm-select'].moreModels, exact: true }).click();
+    await row.click();
     await page.waitForFunction(name => {
       const button = document.querySelector('#tour-llm-select, #tour-model-selector');
       return button?.textContent.includes(name) && !button.disabled;
     }, name);
-    await openPicker();
+    await openEffort();
   };
-  const waitLevel = async level => page.waitForFunction(level => {
-    const tick = document.querySelector(`[data-testid="reasoning-effort-tick"][data-effort="${level}"]`);
-    return tick?.getAttribute('aria-pressed') === 'true' && !document.querySelector('[data-testid="reasoning-effort-slider"]')?.disabled;
-  }, level);
+  const ticks = () => page.getByTestId('reasoning-effort-tick').evaluateAll(buttons => buttons.map(button => button.dataset.effort));
+  const waitLevel = async level => {
+    await openEffort();
+    await page.waitForFunction(level => document.querySelector(`[data-testid="reasoning-effort-tick"][data-effort="${level}"]`)?.getAttribute('aria-pressed') === 'true', level);
+  };
   const chooseLevel = async level => {
+    await openEffort();
     await page.locator(`[data-testid="reasoning-effort-tick"][data-effort="${level}"]`).click();
+    await picker.waitFor({ state: 'hidden' });
     await waitLevel(level);
   };
-  const settledSlider = async () => page.waitForFunction(() => {
-    const input = document.querySelector('[data-testid="reasoning-effort-slider"]');
-    const track = document.querySelector('.reasoning-effort-track');
-    const thumb = document.querySelector('.reasoning-effort-thumb');
-    if (!input || !track || !thumb) return false;
-    const target = 14 + (track.clientWidth - 28) * Number(input.value) / Math.max(1, Number(input.max));
-    if (Math.abs(parseFloat(getComputedStyle(thumb).left) - target) > 0.25) return false;
-    for (let element = track; element; element = element.parentElement) if (Number(getComputedStyle(element).opacity) < 0.999) return false;
-    return true;
+  const settledMenu = async () => page.waitForFunction(() => {
+    const menu = document.querySelector('[data-testid="reasoning-effort"]');
+    for (let element = menu; element; element = element.parentElement) if (Number(getComputedStyle(element).opacity) < 0.999) return false;
+    return !!menu;
   });
-  const dragTo = async (fraction, release = true) => {
-    const box = await range.boundingBox();
-    assert.ok(box);
-    const current = Number(await range.inputValue()) / Math.max(1, Number(await range.getAttribute('max')));
-    await page.mouse.move(box.x + 14 + (box.width - 28) * current, box.y + box.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(box.x + 14 + (box.width - 28) * fraction, box.y + box.height / 2, { steps: 18 });
-    if (release) await page.mouse.up();
-  };
   await selectModel('fixture-codex-stream');
   await input.waitFor();
   const capacity = locale['llm-select'].contextBadge.replace('{{size}}', '1.05M');
-  await page.getByText(capacity, { exact: true }).waitFor();
-  await page.waitForFunction(text => {
-    const badge = [...document.querySelectorAll('span')].find(element => element.textContent === text);
-    if (!badge) return false;
-    for (let element = badge; element; element = element.parentElement) if (Number(getComputedStyle(element).opacity) < 0.99) return false;
-    return true;
-  }, capacity);
+  await page.waitForFunction(text => [...document.querySelectorAll('[data-testid="model-picker"] [data-model-index]')].some(row => row.title === text), capacity);
   assert.equal(catalogRequests, 2, 'A persisted small-window catalog must refresh automatically once');
   mkdirSync(output, { recursive: true });
   await page.screenshot({ path: join(output, 'context-capacity.png') });
   await page.keyboard.press('Escape');
   console.log('PASS: a persisted Codex catalog upgrades to its advertised 1.05M context in the real model picker');
-  await openPicker();
-  assert.deepEqual(await page.getByTestId('reasoning-effort-tick').evaluateAll(buttons => buttons.map(button => button.dataset.effort)), efforts);
+  await openEffort();
+  assert.deepEqual(await ticks(), efforts);
+  assert.equal(await page.getByTestId('reasoning-effort').getByText(locale['llm-select'].recommended).count(), 1, 'The default level is marked as recommended');
   await chooseLevel('minimal');
   assert.ok((await trigger().innerText()).includes(locale['llm-select'].level.minimal));
-  await range.focus();
-  await page.keyboard.press('End');
-  await waitLevel('max');
-  await page.keyboard.press('Home');
-  await waitLevel('none');
-  assert.equal(await page.locator('.reasoning-effort-stars > span').count(), 0);
+  await chooseLevel('none');
+  assert.ok(!(await trigger().innerText()).includes(locale['llm-select'].level.minimal), 'Off shows no level on the trigger');
   await chooseLevel('max');
-  assert.equal(await page.locator('.reasoning-effort-stars > span').count(), 22);
-  assert.deepEqual(await page.evaluate(() => Object.fromEntries([
-    ['track', '.reasoning-effort-track'], ['thumb', '.reasoning-effort-thumb'], ['button', '.reasoning-effort-labels > button'],
-  ].map(([name, selector]) => [name, getComputedStyle(document.querySelector(selector)).borderTopLeftRadius]))), { track: '8px', thumb: '8px', button: '6px' });
-  const beforeCancel = await trigger().innerText();
-  await dragTo(2 / 6, false);
-  assert.equal(await range.inputValue(), '2');
-  assert.equal(await trigger().innerText(), beforeCancel, 'The collapsed trigger must not show an uncommitted drag');
-  await page.keyboard.press('Escape');
-  const box = await range.boundingBox();
-  await page.mouse.move(box.x + 14, box.y + box.height / 2);
-  await page.mouse.up();
-  await waitLevel('max');
-  assert.equal(await trigger().innerText(), beforeCancel, 'Escape must cancel the rest of the pointer gesture');
+  assert.equal(await page.getByTestId('reasoning-effort').getByText(locale['llm-select'].moreUsage).count(), 1, 'The top level warns about usage');
   assert.equal(modelWrites, 0, 'Draft effort edits must not PATCH a nonexistent session');
   await openPicker();
-  await settledSlider();
+  await waitLevel('max');
+  await settledMenu();
   await page.screenshot({ path: join(output, 'reasoning-max-light.png') });
 
   for (const [name, values] of [
@@ -230,15 +210,14 @@ try {
     ['claude-sonnet-4-5', ['off', 'on']],
   ]) {
     await selectModel(name);
-    assert.deepEqual(await page.getByTestId('reasoning-effort-tick').evaluateAll(buttons => buttons.map(button => button.dataset.effort)), values);
+    assert.deepEqual(await ticks(), values);
   }
   await selectModel('fixture-codex-single');
   assert.equal(await page.getByTestId('reasoning-effort-tick').count(), 1);
-  assert.equal(await range.isDisabled(), true);
   for (const name of ['fixture-codex-undeclared', 'fixture-json']) {
     await selectModel(name);
     await page.getByTestId('thinking-unavailable').waitFor();
-    assert.equal(await range.count(), 0);
+    assert.equal(await page.getByTestId('reasoning-effort-tick').count(), 0);
   }
   await selectModel('fixture-codex-stream');
   await chooseLevel('max');
@@ -247,12 +226,9 @@ try {
   await selectModel('fixture-codex-stream');
   await chooseLevel('max');
   assert.equal(await page.locator('html').evaluate(element => element.classList.contains('dark')), true);
-  await settledSlider();
+  await waitLevel('max');
+  await settledMenu();
   await page.screenshot({ path: join(output, 'reasoning-max-dark.png') });
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.waitForFunction(() => document.querySelector('[data-testid="reasoning-effort"]')?.dataset.motion === 'off');
-  assert.equal(await page.locator('.reasoning-effort-stars > span').count(), 0);
-  assert.equal(await page.locator('.reasoning-effort-sweep').evaluate(element => getComputedStyle(element).animationName), 'none');
   await page.setViewportSize({ width: 375, height: 812 });
   await page.waitForFunction(() => {
     const box = document.querySelector('[data-testid="model-picker"]')?.getBoundingClientRect();
@@ -260,18 +236,20 @@ try {
   });
   const menuBox = await picker.boundingBox();
   assert.ok(menuBox.x >= 0 && menuBox.x + menuBox.width <= 375, 'The picker must fit a narrow viewport');
-  await range.scrollIntoViewIfNeeded();
-  await settledSlider();
+  await page.keyboard.press('Escape');
+  await openEffort();
+  const effortBox = await page.getByTestId('reasoning-effort').boundingBox();
+  assert.ok(effortBox.x >= 0 && effortBox.x + effortBox.width <= 375, 'The effort submenu must fit a narrow viewport');
+  await settledMenu();
   await page.screenshot({ path: join(output, 'reasoning-mobile.png') });
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.evaluate(() => localStorage.setItem('tora.theme', 'light'));
   await page.reload({ waitUntil: 'domcontentloaded' });
   await selectModel('fixture-codex-stream');
   await chooseLevel('max');
   await page.keyboard.press('Escape');
   await input.waitFor();
-  console.log('PASS: exact model capabilities, keyboard endpoints, cancelled drags, themes, reduced motion and narrow layouts');
+  console.log('PASS: exact model capabilities, recommended and usage tags, draft levels, themes and narrow layouts');
   await input.fill('验证真正的增量回复');
   await input.press('Enter');
   await waitForSignal(started.promise);
@@ -312,42 +290,37 @@ try {
   await page.reload({ waitUntil: 'domcontentloaded' });
   await openPicker();
   let writesBefore = modelWrites;
-  const confirmed = await trigger().innerText();
-  await dragTo(2 / 6, false);
-  assert.equal(modelWrites, writesBefore, 'Pointer moves must not save before release');
-  assert.equal(await trigger().innerText(), confirmed);
-  await page.mouse.up();
-  await waitLevel('low');
-  assert.equal(modelWrites, writesBefore + 1, 'One drag must produce exactly one PATCH');
+  await chooseLevel('low');
+  assert.equal(modelWrites, writesBefore + 1, 'One pick must produce exactly one PATCH');
   record = await readSession(codeSessionId);
   assert.equal(record.session.config.chat_model_config.parameters.thinkingEffort, 'low');
   assert.equal(record.session.config.chat_model_config.parameters.temperature, 0.42);
   writesBefore = modelWrites;
   await chooseLevel('low');
   assert.equal(modelWrites, writesBefore, 'Selecting the confirmed value must not write again');
-  await range.focus();
-  await page.keyboard.down('ArrowRight');
-  await page.keyboard.down('ArrowRight');
-  assert.equal(modelWrites, writesBefore, 'Held-key changes must wait for keyup');
-  await page.keyboard.up('ArrowRight');
+  await openEffort();
+  await page.locator('[data-effort="high"]').focus();
+  await page.keyboard.press('Enter');
+  await picker.waitFor({ state: 'hidden' });
   await waitLevel('high');
-  assert.equal(modelWrites, writesBefore + 1);
+  assert.equal(modelWrites, writesBefore + 1, 'Keyboard picks save once');
 
   const held = { entered: deferred(), release: deferred() };
   holdNextWrite = held;
   writesBefore = modelWrites;
+  await openEffort();
   await page.locator('[data-effort="max"]').evaluate(button => {
     button.click();
     document.querySelector('[data-effort="medium"]').click();
   });
   await waitForSignal(held.entered.promise);
   assert.equal(modelWrites, writesBefore + 1, 'Same-frame activations must share the synchronous write lock');
-  assert.equal(await range.isDisabled(), true);
-  assert.equal(await picker.getByRole('button', { name: 'fixture-codex-pair', exact: true }).isDisabled(), true);
+  assert.equal(await trigger().isDisabled(), true, 'The picker stays locked while a save is in flight');
   held.release.resolve();
   await waitLevel('max');
   writesBefore = modelWrites;
   failNextWrite = true;
+  await openEffort();
   await page.locator('[data-effort="none"]').click();
   await waitLevel('max');
   assert.equal(modelWrites, writesBefore + 1);
@@ -359,8 +332,6 @@ try {
   assert.equal(record.session.config.chat_model_config.parameters.thinkingEffort, 'none');
   writesBefore = modelWrites;
   await chooseLevel('none');
-  await range.press('Home');
-  await waitLevel('none');
   assert.equal(modelWrites, writesBefore, 'An exact saved None remains confirmed and must not write again');
   await chooseLevel('minimal');
   await page.reload({ waitUntil: 'domcontentloaded' });
@@ -368,14 +339,9 @@ try {
   await waitLevel('minimal');
   record = await readSession(codeSessionId);
   assert.equal(record.session.config.chat_model_config.parameters.temperature, 0.42);
-  writesBefore = modelWrites;
-  await dragTo(1, false);
-  await page.goto(base + '/chat?new=1', { waitUntil: 'domcontentloaded' });
-  await page.mouse.up();
-  assert.equal(modelWrites, writesBefore, 'Navigation must discard an unfinished drag');
   await page.goto(codeLocation, { waitUntil: 'domcontentloaded' });
   await input.waitFor();
-  console.log('PASS: one-write gestures, exact Minimal persistence, unchanged parameters, failed-save rollback and navigation cleanup');
+  console.log('PASS: one-write picks, exact Minimal persistence, unchanged parameters and failed-save rollback');
 
   started = deferred(); cancelled = deferred();
   await input.fill('验证中途停止');
@@ -389,8 +355,9 @@ try {
   console.log('PASS: Stop cancels and releases the open upstream reader');
 
   await page.getByRole('button', { name: locale.common['new-task'], exact: true }).click();
-  await page.locator('#tour-llm-select').click();
-  await page.getByRole('button', { name: 'fixture-json', exact: true }).click();
+  await openPicker();
+  if (!await picker.getByRole('button', { name: 'fixture-json', exact: true }).count()) await picker.getByRole('button', { name: locale['llm-select'].moreModels, exact: true }).click();
+  await picker.getByRole('button', { name: 'fixture-json', exact: true }).click();
   await input.fill('验证一次性 JSON 兼容回复');
   await input.press('Enter');
   await page.locator('[data-role="assistant"]').filter({ hasText: '完整 JSON 回复也会显示。' }).last().waitFor();
@@ -404,7 +371,7 @@ try {
     return openAIRequests.at(-1);
   };
   for (const model of ['o3', 'gpt-5']) {
-    for (const gesture of ['tick', 'home', 'pointer']) {
+    for (const gesture of ['tick', 'keyboard']) {
       const created = await originalFetch(base + '/sessions/', {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ agent_id: agentId, model_source: 'custom', chat_model_config: {
@@ -423,79 +390,104 @@ try {
       await openPicker();
       await waitLevel('low');
       writesBefore = modelWrites;
-      if (gesture === 'home') {
-        await range.focus();
-        await page.keyboard.down('Home');
+      if (gesture === 'keyboard') {
         await page.keyboard.press('Escape');
-        await page.keyboard.up('Home');
         await waitLevel('low');
-        assert.equal(modelWrites, writesBefore, 'Cancelling a legacy fallback must not normalize it');
-        await openPicker();
-        await range.focus();
-        await page.keyboard.down('Home');
-        await page.keyboard.down('Home');
-        assert.equal(modelWrites, writesBefore, 'Home repeats must wait for keyup even at the first stop');
-        await page.keyboard.up('Home');
-      } else if (gesture === 'pointer') {
-        await range.click({ position: { x: 14, y: 22 } });
+        assert.equal(modelWrites, writesBefore, 'Opening and closing the menu must not normalize a legacy fallback');
+        await page.locator('[data-effort="low"]').focus();
+        await page.keyboard.press('Enter');
       } else {
-        await chooseLevel('low');
+        await page.locator('[data-effort="low"]').click();
       }
+      await picker.waitFor({ state: 'hidden' });
       await waitLevel('low');
       assert.equal(modelWrites, writesBefore + 1, `${model}: ${gesture} must normalize legacy Off with exactly one PATCH`);
-      if (gesture !== 'tick') await page.waitForFunction(() => document.activeElement === document.querySelector('[data-testid="reasoning-effort-slider"]'));
       const saved = (await readSession(id)).session;
       assert.deepEqual(saved.config.chat_model_config.parameters, { thinking: true, thinkingEffort: 'low', contextWindow: 'max' });
       const wire = await completeLegacySession(saved);
       assert.equal(wire.model, model);
       assert.equal(wire.reasoning_effort, 'low', `${model}: ${gesture} must send the requested Low effort`);
-      if (model === 'o3' && gesture === 'home') {
-        await settledSlider();
+      if (model === 'o3' && gesture === 'keyboard') {
+        await waitLevel('low');
+        await settledMenu();
         await page.screenshot({ path: join(output, 'reasoning-legacy-low.png') });
       }
       await chooseLevel('low');
-      await range.press('Home');
-      await range.click({ position: { x: 14, y: 22 } });
-      await waitLevel('low');
-      assert.equal(modelWrites, writesBefore + 1, 'Confirmed Low tick, Home and pointer actions must not write again');
+      assert.equal(modelWrites, writesBefore + 1, 'Picking the confirmed Low again must not write');
     }
   }
-  console.log('PASS: legacy o3/gpt-5 Off normalizes once via Low tick, Home or pointer, retains focus/cancellation and sends reasoning_effort=low');
+  console.log('PASS: legacy o3/gpt-5 Off normalizes once via a click or the keyboard and sends reasoning_effort=low');
 
-  writesBefore = modelWrites;
-  await page.goto(`${base}/tochat/${agentId}?task=chat`, { waitUntil: 'domcontentloaded' });
-  await selectModel('fixture-codex-stream');
-  await chooseLevel('minimal');
-  assert.equal(modelWrites, writesBefore, 'ToChat drafts must use the same local-only effort control');
-  const created = await originalFetch(base + '/sessions/', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ agent_id: agentId, application_mode: 'tochat', task_mode: 'chat', model_source: 'custom', chat_model_config: { ...modelConfig, parameters: { ...modelConfig.parameters, thinkingEffort: 'minimal', thinking: true } } }),
+  const skillDir = mkdtempSync(join(home, 'quote-source-'));
+  writeFileSync(join(skillDir, 'SKILL.md'), '---\nname: quote-source\ndescription: 引用来源的测试技能\n---\nSOURCE_QUOTE_RULE');
+  const imported = await originalFetch(base + '/skill/import-local', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: skillDir }),
   });
-  assert.equal(created.status, 200);
-  const tochatId = (await created.json()).session_id;
-  const tochatLocation = `${base}/tochat/${agentId}/${tochatId}?task=chat`;
-  await page.goto(tochatLocation, { waitUntil: 'domcontentloaded' });
-  await openPicker();
-  await waitLevel('minimal');
-  failSessionReads = true;
-  failedRead = deferred();
-  await chooseLevel('high');
-  await waitForSignal(failedRead.promise);
-  assert.ok((await trigger().innerText()).includes(locale['llm-select'].level.high), 'A failed list refetch must not undo a confirmed PATCH');
-  failSessionReads = false;
-  record = await readSession(tochatId);
-  assert.equal(record.session.config.chat_model_config.parameters.thinkingEffort, 'high');
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await openPicker();
-  await waitLevel('high');
-  await settledSlider();
-  await page.screenshot({ path: join(output, 'reasoning-tochat.png') });
+  assert.ok(imported.ok, await imported.text());
+  for (const task of ['chat', 'work']) {
+    writesBefore = modelWrites;
+    await page.goto(`${base}/tochat/${agentId}?task=${task}`, { waitUntil: 'domcontentloaded' });
+    await selectModel('deepseek-flash');
+    assert.equal(await picker.getByRole('button', { name: 'fixture-codex-stream', exact: true }).count(), 0);
+    await chooseLevel('low');
+    assert.equal(modelWrites, writesBefore, `Covey Chat ${task} drafts must keep effort local`);
+    const created = await originalFetch(base + '/sessions/', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ agent_id: agentId, application_mode: 'tochat', task_mode: task, model_source: 'custom',
+        chat_model_config: { type: 'openai_compatible', credential_id: 'cocode-models', model: 'deepseek-flash',
+          parameters: { thinkingEffort: 'low', thinking: true } } }),
+    });
+    assert.equal(created.status, 200);
+    const tochatId = (await created.json()).session_id;
+    await page.goto(`${base}/tochat/${agentId}/${tochatId}?task=${task}`, { waitUntil: 'domcontentloaded' });
+    await openPicker();
+    await waitLevel('low');
+    failSessionReads = true;
+    failedRead = deferred();
+    await chooseLevel('high');
+    await waitForSignal(failedRead.promise);
+    assert.ok((await trigger().innerText()).includes(locale['llm-select'].level.high), 'A failed list refetch must not undo a confirmed PATCH');
+    failSessionReads = false;
+    record = await readSession(tochatId);
+    assert.equal(record.session.config.task_mode, task);
+    assert.equal(record.session.config.chat_model_config.parameters.thinkingEffort, 'high');
+    assert.equal(modelWrites, writesBefore + 1, `Covey Chat ${task} saves the chosen level once`);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await openPicker();
+    await waitLevel('high');
+    await settledMenu();
+    await page.screenshot({ path: join(output, task === 'chat' ? 'reasoning-tochat.png' : 'reasoning-tochat-work.png') });
+    await page.keyboard.press('Escape');
+    const inputs = ['计划周二交付。', '更正：改为周五交付。'];
+    const before = conversationRequests.length;
+    for (const [i, prompt] of inputs.entries()) {
+      await input.fill(prompt);
+      await input.press('Enter');
+      await page.locator('[data-role="assistant"]').filter({ hasText: '已记录本轮要求-' + (before + i + 1) }).waitFor();
+    }
+    const received = conversationRequests.at(-1).messages;
+    if (task === 'chat') {
+      assert.deepEqual(received.filter(m => m.role === 'user').map(m => m.content), inputs);
+      assert.ok(received.some(m => m.role === 'assistant' && m.content === '已记录本轮要求-' + (before + 1)));
+      await input.fill('/quote-source');
+      await page.getByRole('option', { name: /quote-source/ }).click();
+      await input.fill('按选中的技能引用来源。');
+      await input.press('Enter');
+      await page.locator('[data-role="assistant"]').filter({ hasText: '已记录本轮要求-' + (before + 3) }).waitFor();
+      const withSkill = conversationRequests.at(-1).messages.at(-1).content;
+      assert.match(withSkill, /\[Selected skills\][\s\S]*SOURCE_QUOTE_RULE[\s\S]*按选中的技能引用来源/);
+      assert.doesNotMatch(withSkill, /\[Loaded context\]|CWD:/);
+    } else {
+      assert.match(received.at(-1).content, /\[Loaded context\][\s\S]*CWD:/);
+    }
+    await openPicker();
+  }
   await picker.getByRole('button', { name: locale['llm-select'].addCredential, exact: true }).click();
   await picker.waitFor({ state: 'hidden' });
   assert.equal(await trigger().getAttribute('aria-expanded'), 'false');
   await page.getByText('模型管理', { exact: true }).waitFor();
   assert.deepEqual(errors, []);
-  console.log('PASS: ToChat draft/session persistence, confirmed-cache fallback and Add Model popover cleanup');
+  console.log('PASS: Covey Chat chat/work DeepSeek draft/session persistence, confirmed-cache fallback and Add Model popover cleanup');
   console.log(`Streaming and reasoning UI regressions passed. Screenshots: ${output}`);
 } catch (error) {
   console.error(error.stack || error);

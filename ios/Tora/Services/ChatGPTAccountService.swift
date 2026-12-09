@@ -144,7 +144,7 @@ actor ChatGPTAccountService {
         return AsyncThrowingStream(bufferingPolicy: .bufferingOldest(256)) { continuation in
             let task = Task {
                 await self.produce(owner: owner, epoch: epoch, connectionID: account.connectionID,
-                                   modelID: modelID, body: body, allowImageTools: allowToolCalls && messages.contains(where: \.allowsImageTool), streamID: id, continuation: continuation)
+                                   modelID: modelID, body: body, streamID: id, continuation: continuation)
             }
             state.streams[id] = task
             continuation.onTermination = { _ in task.cancel() }
@@ -283,7 +283,7 @@ actor ChatGPTAccountService {
         } catch { throw Self.safeError(error) }
     }
 
-    private func produce(owner: String, epoch: UUID, connectionID: UUID, modelID: String, body: Data, allowImageTools: Bool,
+    private func produce(owner: String, epoch: UUID, connectionID: UUID, modelID: String, body: Data,
                          streamID: UUID, continuation: AsyncThrowingStream<ChatEvent, Error>.Continuation) async {
         defer { owners[owner]?.streams[streamID] = nil }
         do {
@@ -311,7 +311,7 @@ actor ChatGPTAccountService {
             var received = false
             do {
                 let usage = try await withTaskCancellationHandler {
-                    var parser = ChatGPTResponsesParser(allowsImageTools: allowImageTools)
+                    var parser = ChatGPTResponsesParser()
                     var buffer = Data()
                     func emit(_ events: [ChatEvent]) throws {
                         try Task.checkCancellation()
@@ -683,12 +683,11 @@ actor ChatGPTAccountService {
         let store = false
         init(model: String, messages: [WireMessage], effort: String?, allowToolCalls: Bool) {
             self.model = model
-            let enabled = messages.contains(where: \.allowsImageTool)
-            instructions = CoveyPrompt.render(providedSearchResults: messages.contains(where: \.hasWebContext), writingFocus: messages.contains(where: \.writingFocus), imageGenerationContext: messages.contains(where: \.imageGenerationContext), imageToolsAvailable: enabled, imageFocus: messages.contains(where: \.imageFocus))
-            tools = enabled ? [ImageGenerationTool.responsesDefinition] : nil
-            tool_choice = enabled ? (allowToolCalls ? "auto" : "none") : nil
-            parallel_tool_calls = enabled ? false : nil
-            include = enabled ? ["reasoning.encrypted_content"] : nil
+            instructions = CoveyPrompt.render(providedSearchResults: messages.contains(where: \.hasWebContext), rolePrompt: messages.compactMap(\.rolePrompt).first, personalContext: messages.compactMap(\.personalPrompt).first)
+            tools = nil
+            tool_choice = nil
+            parallel_tool_calls = nil
+            include = nil
             var items: [JSONValue] = []
             for message in messages {
                 if message.role == .tool, let callID = message.toolCallID {

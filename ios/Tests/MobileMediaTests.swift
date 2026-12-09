@@ -182,7 +182,7 @@ final class MobileMediaTests: XCTestCase {
         try await fixtureWaitUntil { !model.isVoiceBusy }
         XCTAssertTrue(model.canUseAccount)
         XCTAssertEqual(model.draft, "原有草稿")
-        XCTAssertNotNil(model.banner)
+        XCTAssertNotNil(model.errorNotice)
         XCTAssertNil(model.conversation)
         XCTAssertEqual(TestURLProtocol.requests.count, 2, "Credential provisioning and direct ASR are separate requests")
     }
@@ -239,7 +239,7 @@ final class MobileMediaTests: XCTestCase {
         XCTAssertFalse(model.isVoiceBusy)
         XCTAssertEqual(model.draft, "")
         XCTAssertEqual(model.conversation?.messages.filter { $0.role == .user }.count, 1)
-        XCTAssertEqual(TestURLProtocol.requests.count, 3, "One provisioning request, one direct ASR and one custom-model request")
+        XCTAssertEqual(TestURLProtocol.requests.filter { $0.url?.path != "/mobile/moderation" }.count, 3, "One provisioning request, one direct ASR and one custom-model request")
     }
 
     func testImageModelReceivesDocumentTextWithoutUnsupportedFilePart() async throws {
@@ -285,7 +285,7 @@ final class MobileMediaTests: XCTestCase {
         let preferences = ChatPreferences(defaults: MemoryDefaults(suiteName: nil)!)
         preferences.serviceURL = fixtureServiceURL.absoluteString
         let model = AppModel(preferences: preferences, credentials: MemoryCredentials(), client: TestURLProtocol.client(), store: store,
-                             apple: FixtureAppleIntelligence(), uploads: AttachmentStore(root: directory.appending(path: "uploads")))
+                             apple: FixtureAppleIntelligence(), uploads: AttachmentStore(root: directory.appending(path: "uploads")), aiConsent: ApprovedAIConsentFixture())
         await model.bootstrap()
         try await model.acceptSession(AuthSession(token: fixtureSessionToken, profile: fixtureProfile()), from: fixtureServiceURL)
         let custom = CustomModel(name: "附件测试", model: "media-fixture", baseURL: "https://media.fixture.invalid/v1", inputTypes: types)

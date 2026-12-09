@@ -10,11 +10,10 @@ final class ModelProviderTests: XCTestCase {
         directories = []
     }
 
-    func testSeventeenProviderIDsAndFixedPresetsMatchDesktopWithoutPhoneLoopbackDefault() throws {
+    func testSupportedProviderIDsAndFixedPresetsMatchDesktopWithoutPhoneLoopbackDefault() throws {
         let expected: [(String, String, String?)] = [
             ("custom", "", nil),
             ("deepseek", "https://api.deepseek.com/v1", "https://platform.deepseek.com/api_keys"),
-            ("volcengine", "https://ark.cn-beijing.volces.com/api/v3", "https://console.volcengine.com/ark"),
             ("minimax-cn", "https://api.minimax.chat/v1", "https://platform.minimaxi.com"),
             ("minimax-global", "https://api.minimax.io/v1", "https://www.minimax.io"),
             ("bigmodel", "https://open.bigmodel.cn/api/paas/v4", "https://open.bigmodel.cn/usercenter/apikeys"),
@@ -25,14 +24,13 @@ final class ModelProviderTests: XCTestCase {
             ("openrouter", "https://openrouter.ai/api/v1", "https://openrouter.ai/keys"),
             ("kimi-cn", "https://api.moonshot.cn/v1", "https://platform.moonshot.cn/console/api-keys"),
             ("kimi-global", "https://api.moonshot.ai/v1", "https://platform.moonshot.ai/console/api-keys"),
-            ("byteplus", "https://ark.ap-southeast.bytepluses.com/api/v3", "https://www.byteplus.com"),
             ("hunyuan", "https://api.hunyuan.cloud.tencent.com/v1", "https://console.cloud.tencent.com/hunyuan"),
             ("ppio", "https://api.ppinfra.com/v3/openai", "https://ppinfra.com"),
             ("ollama", "", nil)
         ]
-        XCTAssertEqual(ModelProvider.all.count, 17)
+        XCTAssertEqual(ModelProvider.all.count, expected.count)
         XCTAssertEqual(ModelProvider.all.map(\.id), expected.map { $0.0 })
-        XCTAssertEqual(Set(ModelProvider.all.map(\.id)).count, 17)
+        XCTAssertEqual(Set(ModelProvider.all.map(\.id)).count, expected.count)
         XCTAssertEqual(Set(ModelProvider.all.filter(\.allowsCustomAddress).map(\.id)), ["custom", "ollama"])
         for (id, base, keyURL) in expected {
             let provider = ModelProvider.find(id)
@@ -630,7 +628,7 @@ final class ModelProviderTests: XCTestCase {
         let retained = Conversation(owner: fixture.model.owner, title: "停用模型历史", modelID: saved.id,
                                     messages: [ChatMessage(role: .user, text: "旧问题"), ChatMessage(role: .assistant, text: "旧部分回复", status: .failed)])
         try await fixture.store.save(retained)
-        let reopened = AppModel(preferences: fixture.preferences, credentials: fixture.credentials, client: TestURLProtocol.client(), databaseURL: fixture.url)
+        let reopened = AppModel(preferences: fixture.preferences, credentials: fixture.credentials, client: TestURLProtocol.client(), databaseURL: fixture.url, aiConsent: ApprovedAIConsentFixture())
         await reopened.bootstrap()
         XCTAssertEqual(reopened.customModels, [saved])
         XCTAssertEqual(reopened.selectedModel?.allowed, false)
@@ -684,7 +682,7 @@ final class ModelProviderTests: XCTestCase {
         preferences.serviceURL = fixtureServiceURL.absoluteString
         let credentials = MemoryCredentials()
         let store = try await Task.detached { try ConversationStore(url: url) }.value
-        let model = AppModel(preferences: preferences, credentials: credentials, client: TestURLProtocol.client(), databaseURL: url, store: store)
+        let model = AppModel(preferences: preferences, credentials: credentials, client: TestURLProtocol.client(), databaseURL: url, store: store, aiConsent: ApprovedAIConsentFixture())
         await model.bootstrap()
         let fixture = Fixture(model: model, preferences: preferences, defaults: defaults, credentials: credentials, store: store, url: url)
         if verifiedSession { try await authenticate(fixture) }

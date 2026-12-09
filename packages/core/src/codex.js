@@ -1,5 +1,5 @@
 // Codex uses Responses, not Chat Completions. Keep the Agent's existing result contract.
-import { modelFetch, modelConnectionError, readModelResponse } from './model-transport.js';
+import { contextLengthError, modelFetch, modelConnectionError, readModelResponse } from './model-transport.js';
 import { sanitizeLoneSurrogates, normalizeUsage } from './model.js';
 import { CODEX_BASE_URL, CODEX_PROVIDER, getCodexAuth, codexHeaders, codexHttpError, assertCodexConnection } from './codex-auth.js';
 
@@ -81,7 +81,14 @@ export async function codexCompletion(client, { messages, tools, signal, onDelta
     auth = await getCodexAuth({ force: true, signal });
     response = await send();
   }
-  if (!response.ok) { await response.body?.cancel(); throw codexHttpError(response.status); }
+  if (!response.ok) {
+    if ([400, 413, 422].includes(response.status)) {
+      const detail = await response.text().catch(() => '');
+      const lengthError = contextLengthError(response.status, detail.slice(0, 1000));
+      if (lengthError) throw lengthError;
+    } else await response.body?.cancel();
+    throw codexHttpError(response.status);
+  }
   if (!response.body) throw streamError('Codex 未返回有效的流式响应');
   let completed = false, usage = null;
   const message = { role: 'assistant', content: '' };

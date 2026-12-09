@@ -36,7 +36,9 @@ struct AssistantReplyVersion: Identifiable, Codable, Equatable, Sendable {
     var reasoningComplete: Bool?
     var searchProgress: SearchProgress?
     var activityTrace: ReplyActivityTrace?
+    var pluginActivities: [LegacyPluginActivity]?
     var imageGeneration: Bool?
+    var tokenUsage: ChatTokenUsage?
 }
 
 extension ChatMessage {
@@ -53,7 +55,7 @@ extension ChatMessage {
     func replySnapshot(id: UUID) -> AssistantReplyVersion {
         AssistantReplyVersion(id: id, text: text, reasoning: reasoning, createdAt: createdAt, status: status,
             error: error, finishReason: finishReason, imageID: imageID, serverToolCalls: serverToolCalls,
-            citations: citations, modelID: responseModelID, feedback: feedback, reasoningComplete: reasoningComplete, searchProgress: searchProgress, activityTrace: activityTrace, imageGeneration: imageGeneration)
+            citations: citations, modelID: responseModelID, feedback: feedback, reasoningComplete: reasoningComplete, searchProgress: searchProgress, activityTrace: activityTrace, pluginActivities: pluginActivities, imageGeneration: imageGeneration, tokenUsage: tokenUsage)
     }
 
     mutating func synchronizeReplyVersion() {
@@ -84,7 +86,8 @@ extension ChatMessage {
         text = version.text; reasoning = version.reasoning; createdAt = version.createdAt
         status = version.status; error = version.error; finishReason = version.finishReason
         imageID = version.imageID; serverToolCalls = version.serverToolCalls; citations = version.citations
-        responseModelID = version.modelID; feedback = version.feedback
+        responseModelID = version.modelID; feedback = version.feedback; tokenUsage = version.tokenUsage
         reasoningComplete = version.reasoningComplete; searchProgress = version.searchProgress; activityTrace = version.activityTrace; imageGeneration = version.imageGeneration ?? (version.imageID != nil)
+        pluginActivities = version.pluginActivities
     }
 }

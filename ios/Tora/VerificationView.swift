@@ -7,7 +7,6 @@ struct VerificationChallengeView: View {
     @Environment(\.appWindowLayout) private var windowLayout
     let purpose: VerificationPurpose
     let onToken: (String) -> Void
-    @State private var failure: String?
     @State private var attempt = UUID()
 
     var body: some View {
@@ -21,27 +20,15 @@ struct VerificationChallengeView: View {
                 VerificationWebView(
                     url: service.verificationURL(purpose: purpose, dark: colorScheme == .dark),
                     onToken: onToken,
-                    onFailure: { failure = $0 }
+                    onFailure: { _ in model.showError { attempt = UUID() } }
                 )
                 .id(attempt)
                 .frame(height: 240)
                 .clipShape(RoundedRectangle(cornerRadius: 16))
             } else {
-                Text(L10n.text("服务地址无效，请先在设置中配置 HTTPS 服务。"))
-                    .foregroundStyle(ToraColor.danger)
-            }
-            if let failure {
-                Text(failure)
-                    .font(.footnote)
-                    .foregroundStyle(ToraColor.danger)
-                    .accessibilityLabel(L10n.text("验证失败，\(failure)"))
-                Button(L10n.text("重新加载验证")) {
-                    ToraHaptics.tap()
-                    self.failure = nil
-                    attempt = UUID()
+                Color.clear.frame(height: 1).task {
+                    model.showError()
                 }
-                .buttonStyle(.bordered)
-                .frame(minHeight: 44)
             }
         }
         .padding(.horizontal, CGFloat(windowLayout.verificationInset))
@@ -53,9 +40,7 @@ struct VerificationChallengeView: View {
 struct TrialVerificationView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.appWindowLayout) private var windowLayout
     @State private var busy = false
-    @State private var error: String?
     @State private var task: Task<Void, Never>?
     @State private var attempt = UUID()
 
@@ -65,11 +50,10 @@ struct TrialVerificationView: View {
                 VerificationChallengeView(purpose: .trial) { token in
                     guard !busy else { return }
                     busy = true
-                    error = nil
                     task = Task {
                         do { try await model.completeVerification(token) }
                         catch {
-                            if !Task.isCancelled { self.error = error.localizedDescription }
+                            model.show(error) { attempt = UUID() }
                         }
                         busy = false
                     }
@@ -77,12 +61,6 @@ struct TrialVerificationView: View {
                 .id(attempt)
                 .disabled(busy)
                 if busy { ProgressView(L10n.text("正在确认验证结果…")) }
-                if let error {
-                    Text(error).font(.footnote).foregroundStyle(ToraColor.danger).padding(.horizontal, CGFloat(windowLayout.verificationInset))
-                    Button(L10n.text("重新验证")) { ToraHaptics.tap(); self.error = nil; attempt = UUID() }
-                        .buttonStyle(.bordered)
-                        .frame(minHeight: 44)
-                }
             }
         }
         .navigationTitle(L10n.text("账号验证"))

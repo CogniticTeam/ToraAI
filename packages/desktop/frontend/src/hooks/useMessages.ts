@@ -210,6 +210,7 @@ export function useMessages(
 	const pendingCreateRef = useRef<Promise<string> | null>(null);
 	const optimisticSessionRef = useRef<string | null>(null);
 	const lifecycleRef = useRef<object>({});
+	const resumeRequestRef = useRef<object | null>(null);
 	const activeRouteRef = useRef<string | null>(null);
 	useLayoutEffect(() => {
 		lifecycleRef.current = {};
@@ -274,11 +275,35 @@ export function useMessages(
 					optionsRef.current?.onStateUpdated?.(custom.value as Record<string, unknown>);
 				} else if (custom.name === 'session_updated') {
 					optionsRef.current?.onSessionUpdated?.();
+				} else if (custom.name === 'harness_run_finished' && custom.value) {
+					const harness = custom.value as { reply_id?: string; verification?: unknown };
+					const index = msgsRef.current.findIndex(msg => msg.id === harness.reply_id && msg.role === 'assistant');
+					if (index >= 0 && harness.verification) {
+						const previous = msgsRef.current[index];
+						const updated = { ...previous, metadata: { ...previous.metadata, harness: custom.value as Msg['metadata'][string] } };
+						msgsRef.current[index] = updated;
+						if (currentReplyRef.current?.id === updated.id) currentReplyRef.current = updated;
+						scheduleUpdate();
+					}
 				} else if (custom.name === 'web_preview_ready' && custom.value) {
 					const value=custom.value as {reply_id:string;preview:Msg['metadata'][string]};
 					msgsRef.current=msgsRef.current.map(message=>message.id===value.reply_id?{...message,metadata:{...message.metadata,web_preview:value.preview}}:message);
 					currentReplyRef.current=msgsRef.current.find(message=>message.id===value.reply_id)??currentReplyRef.current;
 					scheduleUpdate();
+				} else if (custom.name === 'candidate_retracted' && custom.value) {
+					const { reply_id, block_ids } = custom.value as { reply_id: string; block_ids: string[] };
+					const index = msgsRef.current.findIndex(message => message.id === reply_id && message.role === 'assistant');
+					if (index >= 0 && Array.isArray(block_ids)) {
+						const previous = msgsRef.current[index];
+						const ids = new Set(block_ids);
+						const content = previous.content.filter(block => block.type !== 'text' || !ids.has(block.id));
+						if (content.length !== previous.content.length) {
+							const updated = { ...previous, content };
+							msgsRef.current[index] = updated;
+							if (currentReplyRef.current?.id === reply_id) currentReplyRef.current = updated;
+							scheduleUpdate();
+						}
+					}
 				} else if (custom.name === 'context_compacted' && custom.value) {
 					optionsRef.current?.onContextCompacted?.(
 						custom.value as {
@@ -384,7 +409,13 @@ export function useMessages(
 				setPhase('streaming');
 			} else {
 				if (currentReplyRef.current) {
-					const reply = currentReplyRef.current;
+					const timeline = msgsRef.current;
+					const tailIndex = timeline.length - 1;
+					const replyId = currentReplyRef.current.id;
+					const index = timeline[tailIndex]?.id === replyId
+						? tailIndex
+						: timeline.findIndex(message => message.id === replyId);
+					const reply = timeline[index] ?? currentReplyRef.current;
 					// ``appendEvent`` resolves REQUIRE_USER_CONFIRM by looking up
 					// the tool_call block and silently skipping when it is
 					// absent — which strands the user: no card, and the call
@@ -409,7 +440,9 @@ export function useMessages(
 					// must re-read it from here — ``currentReplyRef`` below,
 					// everything else looks the reply up by id.
 					const updated = { ...reply, content: [...reply.content] };
-					msgsRef.current = msgsRef.current.map((m) => (m === reply ? updated : m));
+					// The array in this ref is the event buffer. scheduleUpdate
+					// publishes a separate array once per animation frame.
+					if (index >= 0) timeline[index] = updated;
 					currentReplyRef.current = updated;
 				}
 				if (event.type === EventType.REPLY_END) {
@@ -711,6 +744,27 @@ export function useMessages(
 		[agentId, sessionId, scheduleUpdate],
 	);
 
+	const resume = useCallback(async (replyId: string) => {
+		if (!agentId || !sessionId || phase !== 'idle' || msgsRef.current.at(-1)?.id !== replyId) return;
+		const lifecycle = lifecycleRef.current;
+		if (resumeRequestRef.current === lifecycle) return;
+		resumeRequestRef.current = lifecycle;
+		const opts = optionsRef.current;
+		setError(null);
+		setPhase('streaming');
+		try {
+			await opts?.beforeSend?.();
+			await sessionApi.resume(sessionId, agentId, replyId, opts?.viewMode);
+		} catch (e) {
+			if (lifecycleRef.current === lifecycle) {
+				setError(e as Error);
+				if (!currentReplyRef.current) setPhase('idle');
+			}
+		} finally {
+			if (resumeRequestRef.current === lifecycle) resumeRequestRef.current = null;
+		}
+	}, [agentId, sessionId, phase]);
+
 	/**
 	 * Confirm or deny a tool call (human-in-the-loop). Fires a
 	 * ``POST /chat/`` with a ``UserConfirmResultEvent``; events
@@ -972,6 +1026,7 @@ export function useMessages(
 		phase: showConversation ? phase : ('idle' as ReplyPhase),
 		error: showConversation ? error : null,
 		send,
+		resume,
 		onUserConfirm,
 		onSubagentConfirm,
 		subagentHitl: showConversation ? subagentHitl : [],

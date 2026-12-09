@@ -74,7 +74,7 @@ function push(list, kind, name) {
 /** 从一份源码里提取符号（返回 [kind, name][]） */
 export function extractSymbols(text, lang) {
   const out = [];
-  const lines = text.split('\n').slice(0, MAX_LINES_SCANNED);
+  const lines = text.split('\n', MAX_LINES_SCANNED);
   for (const raw of lines) {
     const line = raw.trimEnd();
     if (!line.trim() || line.trimStart().startsWith('//') || line.trimStart().startsWith('*')) continue;
@@ -168,38 +168,69 @@ function collectFiles(cwd, { maxFiles = 800, extraIgnore = [] } = {}) {
       const lang = langOf(e.name);
       if (!lang) continue;
       let st;
-      try { st = statSync(full); } catch { continue; }
-      if (st.size > MAX_FILE_BYTES || st.size === 0) continue;
-      files.push({ full, rel: relative(cwd, full).split(sep).join('/'), size: st.size, mtime: st.mtimeMs, lang });
+      try { st = statSync(full, { bigint: true }); } catch { continue; }
+      if (st.size > MAX_FILE_BYTES || st.size === 0n) continue;
+      const revision = `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+      files.push({ full, rel: relative(cwd, full).split(sep).join('/'), revision, lang });
     }
   };
   walk(cwd, 0);
   return files;
 }
 
+// Cache only compact symbol lists. Rescanning filenames and revisions keeps edits,
+// deletions and ignore-file changes visible to the very next model turn.
+const symbolCache = new Map();
+const MAX_CACHED_FILES = 1600;
+const DEFAULT_SYMBOL_LIMIT = 40;
+
+function describeFile(file, limit) {
+  const cached = symbolCache.get(file.full);
+  if (cached?.revision === file.revision && cached.limit === limit) return cached.summary;
+  let text;
+  try { text = readFileSync(file.full, 'utf8'); } catch { return null; }
+  const symbols = text.includes('\u0000') ? [] : extractSymbols(text, file.lang).slice(0, limit);
+  const byKind = new Map();
+  for (const [kind, name] of symbols) {
+    if (!byKind.has(kind)) byKind.set(kind, []);
+    byKind.get(kind).push(name);
+  }
+  const summary = {
+    count: symbols.length,
+    body: [...byKind].map(([kind, names]) => `${kind}: ${names.join(', ')}`).join('\n  '),
+    first: symbols[0]?.join(': '),
+  };
+  if (limit > 0 && limit <= DEFAULT_SYMBOL_LIMIT) {
+    symbolCache.delete(file.full);
+    if (symbolCache.size >= MAX_CACHED_FILES) symbolCache.delete(symbolCache.keys().next().value);
+    symbolCache.set(file.full, { revision: file.revision, limit, summary });
+  }
+  return summary;
+}
+
+/**
+ * 仓库骨架注入：只在"值得"的时候注入 —— 小仓库让模型自己 Glob 更便宜，
+ * 大仓库才用骨架换探索轮数。阈值可配。
+ */
+export function shouldInjectRepoMap({ fileCount, codeFileCount, threshold = 25 }) {
+  return (codeFileCount ?? fileCount ?? 0) >= threshold;
+}
+
 /**
  * 生成仓库骨架文本。
  * @returns {{text:string, files:number, symbols:number, truncated:boolean}}
  */
-export function buildRepoMap(cwd, { maxChars = 3000, maxFiles = 800, maxSymbolsPerFile = 40 } = {}) {
+export function buildRepoMap(cwd, { maxChars = 3000, maxFiles = 800, maxSymbolsPerFile = DEFAULT_SYMBOL_LIMIT, minFiles = 1 } = {}) {
   const files = collectFiles(cwd, { maxFiles });
-  if (!files.length) return { text: '', files: 0, symbols: 0, truncated: false };
+  if (!files.length || !shouldInjectRepoMap({ fileCount: files.length, threshold: minFiles })) return { text: '', files: files.length, symbols: 0, truncated: false };
 
   const entries = [];
   let totalSymbols = 0;
   for (const f of files) {
-    let text;
-    try { text = readFileSync(f.full, 'utf8'); } catch { continue; }
-    if (text.includes('\u0000')) continue;
-    const syms = extractSymbols(text, f.lang).slice(0, maxSymbolsPerFile);
-    if (!syms.length) continue;
-    totalSymbols += syms.length;
-    const byKind = new Map();
-    for (const [kind, name] of syms) {
-      if (!byKind.has(kind)) byKind.set(kind, []);
-      byKind.get(kind).push(name);
-    }
-    entries.push({ ...f, byKind, count: syms.length });
+    const summary = describeFile(f, maxSymbolsPerFile);
+    if (!summary?.count) continue;
+    totalSymbols += summary.count;
+    entries.push({ rel: f.rel, ...summary });
   }
   if (!entries.length) return { text: '', files: files.length, symbols: 0, truncated: false };
 
@@ -207,27 +238,32 @@ export function buildRepoMap(cwd, { maxChars = 3000, maxFiles = 800, maxSymbolsP
   entries.sort((a, b) => (b.count - a.count) || (a.rel.length - b.rel.length));
 
   const topDirs = [...new Set(files.map((f) => f.rel.split('/')[0]))].slice(0, 12);
-  const header =
-    `# 仓库骨架（自动生成，只有签名没有函数体；细节用 Read/Grep 精读）\n` +
-    `# ${files.length} 个代码文件，${totalSymbols} 个符号；顶层：${topDirs.join(', ')}\n`;
-
+  const title = '# 仓库骨架（自动生成，只有签名没有函数体；细节用 Read/Grep 精读）\n' +
+    `# ${files.length} 个代码文件，${totalSymbols} 个符号`;
+  const directoryList = `；顶层：${topDirs.join(', ')}`;
+  // Large top-level filenames should never consume the space for the actual symbols.
+  const showDirectories = title.length + directoryList.length < maxChars / 2;
+  const header = (title + (showDirectories ? directoryList : '') + '\n').slice(0, Math.max(0, maxChars));
   const lines = [header];
   let used = header.length;
   let truncated = false;
-  for (const e of entries) {
-    const parts = [];
-    for (const [kind, names] of e.byKind) parts.push(`${kind}: ${names.join(', ')}`);
-    const block = `${e.rel}\n  ${parts.join('\n  ')}\n`;
-    if (used + block.length > maxChars) { truncated = true; break; }
+  let fallback;
+  for (const entry of entries) {
+    const block = `${entry.rel}\n  ${entry.body}\n`;
+    if (used + block.length > maxChars) {
+      truncated = true;
+      if (lines.length === 1 && !fallback) {
+        const firstSymbol = `${entry.rel}\n  ${entry.first} …\n`;
+        if (used + firstSymbol.length <= maxChars) fallback = firstSymbol;
+      }
+      continue;
+    }
     used += block.length;
     lines.push(block);
   }
+  if (lines.length === 1 && fallback) lines.push(fallback);
   return { text: lines.join(''), files: files.length, symbols: totalSymbols, truncated };
 }
-
-// 同一仓库短时间内的多次调用直接复用（生成需要遍历目录，别每轮都跑）
-const cache = new Map();
-const CACHE_TTL = 20000;
 
 export const repoMapTool = {
   name: 'RepoMap',
@@ -250,15 +286,10 @@ export const repoMapTool = {
       if (!r.ok) return r.reason;
       root = r.path;
     }
-    const key = `${root}|${maxChars}`;
-    const hit = cache.get(key);
-    if (hit && Date.now() - hit.at < CACHE_TTL) return hit.value;
-    const { text, files, symbols, truncated } = buildRepoMap(root, { maxChars });
-    const value = text
+    const { text, files, truncated } = buildRepoMap(root, { maxChars });
+    return text
       ? `${text}${truncated ? `\n…（已达 ${maxChars} 字符上限，仅列出最重要的部分；可对子目录单独调用 RepoMap）` : ''}`
       : `未提取到符号（扫描了 ${files} 个文件）。可能是纯配置/资源仓库，改用 Glob / Grep。`;
-    cache.set(key, { at: Date.now(), value });
-    return value;
   }
 };
 

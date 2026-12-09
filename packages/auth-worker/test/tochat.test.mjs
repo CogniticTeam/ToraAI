@@ -2,23 +2,74 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import { quotaPeriods, readToChatQuota, reserveToChat, settleToChat, totalUsage, validateToChatBody, handleToChat as realHandleToChat } from '../src/tochat.js';
+import { quotaPeriods, readToChatQuota, reserveToChat, settleToChat, totalUsage, validateToChatBody, handlePublicToChat, handleToChat as realHandleToChat } from '../src/tochat.js';
 import {usageCost} from '../src/subscription-plans.js';
-function database(){const sqlite=new DatabaseSync(':memory:');sqlite.exec('CREATE TABLE users(id INTEGER PRIMARY KEY); INSERT INTO users VALUES(1),(2);');sqlite.exec(readFileSync(new URL('../migrations/0003_subscriptions.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('../migrations/0004_quota_resets.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('../migrations/0008_model_access_trials.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('../migrations/0010_doubao_work.sql',import.meta.url),'utf8'));sqlite.prepare('INSERT INTO user_subscription VALUES(?,?,?,?,?,?,?)').run(1,'ultrax',Date.now()+2592000000,500000000,1600000000,7000000000,Date.now());const db={prepare(sql){return{bind(...args){return{run(){return{meta:{changes:sqlite.prepare(sql).run(...args).changes}};},first(){return sqlite.prepare(sql).get(...args)||null;},all(){return{results:sqlite.prepare(sql).all(...args)};}};}};},async batch(statements){sqlite.exec('BEGIN');try{const result=statements.map(statement=>statement.run());sqlite.exec('COMMIT');return result;}catch(error){sqlite.exec('ROLLBACK');throw error;}}};return{db,sqlite};}
+function database(){const sqlite=new DatabaseSync(':memory:');sqlite.exec('CREATE TABLE users(id INTEGER PRIMARY KEY); INSERT INTO users VALUES(1),(2);');sqlite.exec(readFileSync(new URL('../migrations/0003_subscriptions.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('../migrations/0004_quota_resets.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('../migrations/0017_app_store_subscriptions.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('../migrations/0019_subscription_promotions.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('../migrations/0008_model_access_trials.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('../migrations/0010_doubao_work.sql',import.meta.url),'utf8'));sqlite.prepare('INSERT INTO user_subscription VALUES(?,?,?,?,?,?,?)').run(1,'ultrax',Date.now()+2592000000,500000000,1600000000,7000000000,Date.now());const db={prepare(sql){return{bind(...args){return{run(){return{meta:{changes:sqlite.prepare(sql).run(...args).changes}};},first(){return sqlite.prepare(sql).get(...args)||null;},all(){return{results:sqlite.prepare(sql).all(...args)};}};}};},async batch(statements){sqlite.exec('BEGIN');try{const result=statements.map(statement=>statement.run());sqlite.exec('COMMIT');return result;}catch(error){sqlite.exec('ROLLBACK');throw error;}}};return{db,sqlite};}
 const now=Date.parse('2026-10-02T01:00:00Z');
-test('Doubao mobile chat preserves thinking toggle through the real authenticated handler',async()=>{
- const {db,sqlite}=database(),before=globalThis.fetch,tasks=[];const sent=[];
- try{
-  globalThis.fetch=async(url,init)=>{sent.push({url,body:JSON.parse(init.body),auth:init.headers.authorization});return new Response('data: '+JSON.stringify({type:'response.output_text.delta',delta:'豆包回答'})+'\n\ndata: '+JSON.stringify({type:'response.completed',response:{status:'completed',output:[],usage:{input_tokens:5,output_tokens:5,total_tokens:10}}})+'\n\n',{headers:{'content-type':'text/event-stream'}});};
-  for(const thinking of ['enabled','disabled']){
-   const body={model:'doubao-seed-2-1-lite-260915',reasoning_effort:'medium',thinking:{type:thinking},messages:[{role:'user',content:'hello'}]};
-   const req=new Request('https://test/tochat/v1/chat/completions',{method:'POST',headers:{'x-tochat-mode':'chat','x-tochat-message-id':'doubao-mobile-'+thinking,'x-tochat-request-id':'request-doubao-'+thinking},body:JSON.stringify(body)});
-   const response=await handleToChat(req,{DB:db,ARK_API_KEY:'fixture-server-only-key'},{waitUntil(p){tasks.push(p)}},{id:2});
-   assert.equal(response.status,200);assert.match(await response.text(),/豆包回答/);await Promise.all(tasks);
-   const last=sent.at(-1);assert.equal(last.url,'https://ark.cn-beijing.volces.com/api/v3/responses');assert.deepEqual(last.body.thinking,{type:thinking});assert.deepEqual(last.body.reasoning,thinking==='enabled'?{effort:'medium'}:undefined);assert.equal(last.auth,'Bearer fixture-server-only-key');
+
+test('public Flash chat is free and Pro work shares one ledger across Web and Desktop', async t => {
+  const {db,sqlite}=database();
+  sqlite.exec('DELETE FROM user_subscription WHERE user_id=1');
+  t.after(()=>sqlite.close());
+  const tasks=[];
+  t.mock.method(globalThis,'fetch',async(url,init)=>{
+    assert.equal(new URL(url).origin,'https://api.deepseek.com');
+    assert.equal(JSON.parse(init.body).model,'deepseek-flash');
+    const data={choices:[{delta:{content:'fixture'},finish_reason:'stop'}],usage:{
+      prompt_tokens:100,prompt_cache_hit_tokens:80,completion_tokens:20,
+    }};
+    return new Response('data: '+JSON.stringify(data)+'\n\ndata: [DONE]\n\n',{headers:{'content-type':'text/event-stream'}});
+  });
+  const env={DB:db,DEEPSEEK_API_KEY:'fixture',SHULIUYUN_GPT_API_KEY:'fixture'};
+  const call=(path,options)=>handlePublicToChat(new Request('https://fixture.invalid'+path,options),env,{
+    waitUntil(promise){tasks.push(promise);},
+  },{id:1});
+  const invoke=(mode,feature,tag,model='deepseek-flash')=>call('/tochat/v1/chat/completions',{
+    method:'POST',headers:{...(feature?{'x-tora-feature':feature}:{}),'x-tochat-mode':mode,
+      'x-tochat-message-id':'message-'+tag,'x-tochat-request-id':'request-'+tag},
+    body:JSON.stringify({model,messages:[{role:'user',content:'fixture'}]}),
+  });
+  const catalog=await (await call('/tochat/quota')).json();
+  assert.deepEqual(catalog.models.map(model=>model.id),['deepseek-flash']);
+  assert.equal(catalog.models[0].workAllowed,false);
+  assert.equal(catalog.chatUnlimited,true);
+  assert.equal((await invoke('chat',undefined,'retired','gpt-6.1-sol')).status,410);
+
+  for(let i=0;i<7;i++){
+    const chat=await invoke('chat',undefined,'free-'+i);
+    assert.equal(chat.status,200);
+    assert.match(await chat.text(),/fixture/);
   }
- }finally{globalThis.fetch=before;sqlite.close()}
+  const trial=sqlite.prepare('SELECT COUNT(*) AS n FROM model_trial_turns');
+  const credits=sqlite.prepare('SELECT COUNT(*) AS n FROM usage_log');
+  assert.equal(trial.get().n,0);
+  assert.equal(credits.get().n,0);
+  assert.equal((await invoke('work',undefined,'free-work')).status,403);
+
+  const expires=Date.now()+86400000;
+  sqlite.exec(`INSERT INTO user_subscription VALUES(1,'plus',${expires},500000000,1600000000,7000000000,0)`);
+  assert.equal((await invoke('work',undefined,'chat-plus-work')).status,403);
+  const locked=await invoke('chat','tocode','chat-plus-tocode');
+  assert.equal(locked.status,403);
+  assert.equal((await locked.json()).requiredPlan,'pro');
+  assert.equal(globalThis.fetch.mock.callCount(),7);
+  sqlite.exec("UPDATE user_subscription SET plan_id='pro' WHERE user_id=1");
+  const desktop=await (await call('/tochat/v1/models',{headers:{'x-tora-feature':'tocode'}})).json();
+  assert.deepEqual(desktop.data.map(model=>model.id),['deepseek-flash']);
+
+  for(const feature of [undefined,'tocode']){
+    const result=await invoke('work',feature,feature??'web-work');
+    assert.equal(result.status,200);
+    assert.match(await result.text(),/fixture/);
+  }
+  await Promise.all(tasks);
+  assert.equal(credits.get().n,2);
+  const paid=await (await call('/tochat/quota')).json();
+  assert.equal(paid.models[0].workAllowed,true);
+  assert.ok(paid.remainingPercent<100);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM usage_log WHERE status='settled' AND credit_micro>0").get().n,2);
 });
+
 test('native mobile DeepSeek flags and search context reach upstream and SSE is preserved',async()=>{
  const {db,sqlite}=database(),before=globalThis.fetch,tasks=[];let outgoing;
  try{
@@ -111,7 +162,7 @@ test('内置 Gemini 独立 Secret、白名单、无隐式回退、流式工具�
  const request=(model,tag='gemini-first')=>new Request('https://test/tochat/v1/chat/completions',{method:'POST',headers:{'x-tochat-mode':'chat','x-tochat-message-id':tag,'x-tochat-request-id':tag+'-request'},body:JSON.stringify({model,messages:[{role:'user',content:'hello'}],reasoning_effort:'max',tools:[{type:'function',function:{name:'WebSearch',parameters:{type:'object'}}}]})});
  try {
   const quota=await (await handleToChat(new Request('https://test/tochat/quota'),env,ctx,{id:1})).json();
-  assert.deepEqual(quota.models.filter(item=>item.enabled).map(item=>item.id),['deepseek-flash','gemini-3.8-flash']);assert.equal(quota.models.length,12);assert.ok(!JSON.stringify(quota).includes('test-only'));
+  assert.deepEqual(quota.models.filter(item=>item.enabled).map(item=>item.id),['deepseek-flash','gemini-3.8-flash']);assert.equal(quota.models.length,11);assert.ok(!JSON.stringify(quota).includes('test-only'));
   let calls=0;
   globalThis.fetch=async(url,init)=>{calls++;assert.equal(url,'https://shuliuyun.com/v1/chat/completions');assert.equal(init.headers.authorization,'Bearer gemini-test-only');const body=JSON.parse(init.body);assert.equal(body.model,'gemini-3.8-flash');assert.equal(body.thinking,undefined);assert.equal(body.reasoning_effort,'high');assert.equal(body.tool_choice,'auto');assert.equal(body.stream_options.include_usage,true);return new Response('data: '+JSON.stringify({choices:[{delta:{tool_calls:[{id:'search-call',index:0,type:'function',function:{name:'WebSearch',arguments:'{"query":"Tora"}'}}]},finish_reason:'tool_calls'}],usage:{total_tokens:300}})+'\n\ndata: [DONE]\n\n',{headers:{'content-type':'text/event-stream'}});};
   const response=await handleToChat(request('gemini-3.8-flash'),env,ctx,{id:1});assert.equal(response.status,200);assert.match(await response.text(),/WebSearch/);await Promise.all(tasks);assert.equal((await readToChatQuota(db,1)).chatUnlimited,true);
@@ -173,29 +224,8 @@ test('new GPT family and Claude use dedicated secrets and charge cached/input/ou
  }finally{globalThis.fetch=before;sqlite.close();}
 });
 
-test('Doubao is free without subscription, forwards multimodal Responses, and rejects ToCode before upstream or quota writes',async()=>{
- const {db,sqlite}=database(),before=globalThis.fetch,tasks=[],sent=[];
- sqlite.exec('DELETE FROM user_subscription');
- const env={DB:db,ARK_API_KEY:'synthetic-ark-secret'},ctx={waitUntil(p){tasks.push(p);}};
- const body={model:'doubao-seed-2-1-lite-260915',reasoning_effort:'medium',messages:[{role:'user',content:[{type:'text',text:'Describe attachments'},{type:'image_url',image_url:{url:'data:image/png;base64,aGVsbG8='}},{type:'input_audio',audio_url:'data:audio/wav;base64,aGVsbG8='},{type:'input_video',video_url:'data:video/mp4;base64,aGVsbG8=',fps:1000}]}]};
- const req=(mode='chat',feature)=>new Request('https://test/tochat/v1/chat/completions',{method:'POST',headers:{'x-tochat-mode':mode,'x-tochat-message-id':'doubao-message','x-tochat-request-id':'doubao-request',...(feature?{'x-tora-feature':feature}:{})},body:JSON.stringify(body)});
- try{
-  globalThis.fetch=async(url,init)=>{sent.push({url,body:JSON.parse(init.body),headers:init.headers});return new Response('data: '+JSON.stringify({type:'response.output_text.delta',delta:'Attachments understood'})+'\n\ndata: '+JSON.stringify({type:'response.completed',response:{status:'completed',output:[],usage:{input_tokens:200,output_tokens:20,total_tokens:220}}})+'\n\n',{headers:{'content-type':'text/event-stream'}});};
-  assert.equal((await handleToChat(req('chat','tocode'),env,ctx,{id:1})).status,403);
-  assert.equal(sent.length,0);assert.equal(sqlite.prepare('SELECT count(*) AS n FROM tochat_requests').get().n,0);
-  const response=await handleToChat(req(),env,ctx,{id:1});assert.equal(response.status,200);assert.match(await response.text(),/Attachments understood/);await Promise.all(tasks);
-  assert.equal(sent[0].url,'https://ark.cn-beijing.volces.com/api/v3/responses');assert.equal(sent[0].headers.authorization,'Bearer synthetic-ark-secret');assert.equal(sent[0].body.reasoning.effort,'medium');assert.equal(sent[0].body.reasoning.summary,undefined);
-  assert.deepEqual(sent[0].body.input[0].content.map(p=>p.type),['input_text','input_image','input_audio','input_video']);assert.equal(sent[0].body.input[0].content[3].fps,1);assert.equal(sent[0].body.store,false);
-  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM usage_log').get().n,0);assert.equal(sqlite.prepare('SELECT charged FROM tochat_requests').get().charged,0);
-  const list=await (await handleToChat(new Request('https://test/tochat/v1/models'),env,ctx,{id:1})).json();assert.equal(list.data[0].free,true);assert.deepEqual(list.data[0].modes,['chat','work']);assert.deepEqual(list.data[0].input_modalities,['text','image','audio','video']);assert.ok(!JSON.stringify(list).includes(env.ARK_API_KEY));
-  const work=await (await handleToChat(new Request('https://test/tochat/v1/models',{headers:{'x-tochat-mode':'work'}}),env,ctx,{id:1})).json();assert.deepEqual(work.data.map(model=>model.id),['doubao-seed-2-1-lite-260915']);
-  assert.throws(()=>validateToChatBody({...body,model:'deepseek-flash',reasoning_effort:'high'},'chat'),/音频和视频/);
-  assert.throws(()=>validateToChatBody({...body,messages:[{role:'user',content:[{type:'input_audio',audio_url:'https://private.invalid/audio.wav'}]}]},'chat'),/上传/);
-  assert.throws(()=>validateToChatBody({...body,messages:[{role:'assistant',content:[{type:'input_video',video_url:'data:video/mp4;base64,aGVsbG8='}]}]},'chat'),/用户附件/);
- }finally{globalThis.fetch=before;sqlite.close();}
-});
 
-test('Grok uses its dedicated secret, four efforts, Responses and server-selected cache affinity for work/ToCode',async()=>{
+test('Grok uses its dedicated secret, four efforts, Responses and server-selected cache affinity for work/Covey Code',async()=>{
  const{db,sqlite}=database();const before=globalThis.fetch,tasks=[],outgoing=[];
  const env={DB:db,SHULIUYUN_GROK_API_KEY:'synthetic-grok-key'};const ctx={waitUntil(task){tasks.push(task);}};
  const body={model:'grok-4.7',messages:[{role:'user',content:'Reply OK'}],reasoning_effort:'high',prompt_cache_key:'client-injected-cache-key'};
@@ -220,9 +250,12 @@ test('Grok uses its dedicated secret, four efforts, Responses and server-selecte
 
 const handleToChat=(request,env,ctx,user)=>realHandleToChat(request,{TURNSTILE_DEV_BYPASS:'1',...env},ctx,user);
 
-test('chat permits only the image function alongside existing web functions',()=>{
- const make=name=>({type:'function',function:{name,parameters:{type:'object',properties:{prompt:{type:'string'}},required:['prompt']}}});
- const body={model:'doubao-seed-2-1-lite-260915',messages:[{role:'user',content:'Create a poster'}],tools:[make('generate_image')],tool_choice:'auto'};
- assert.doesNotThrow(()=>validateToChatBody(body,'chat'));
- assert.throws(()=>validateToChatBody({...body,tools:[make('Write')]},'chat'),/工具/);
+test('official chat rejects retired providers and image generation while allowing search', () => {
+  const tool = name => ({type:'function',function:{name,parameters:{type:'object',properties:{query:{type:'string'}}}}});
+  const body = {model:'gpt-6-sol',messages:[{role:'user',content:'Find a source'}],tools:[tool('WebSearch')]};
+  assert.doesNotThrow(() => validateToChatBody(body, 'chat'));
+  assert.throws(() => validateToChatBody({...body, model:'doubao-seed-2-1-lite-260915'}, 'chat'), /模型/);
+  for (const mode of ['chat','work']) {
+    assert.throws(() => validateToChatBody({...body,tools:[tool('generate_image')]}, mode), /图片生成服务已下线/);
+  }
 });

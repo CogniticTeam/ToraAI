@@ -1,6 +1,11 @@
 import Foundation
 
 enum AuthInputPolicy {
+    static func username(_ text: String) -> String? {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.range(of: #"^[\p{L}\p{N}_-]{2,32}$"#, options: .regularExpression) == nil ? nil : value
+    }
+
     static func verificationCode(_ text: String) -> String {
         String(text.compactMap { character -> Character? in
             guard character.unicodeScalars.count == 1,

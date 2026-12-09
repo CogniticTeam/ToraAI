@@ -8,10 +8,25 @@ final class DeepSeekFeatureTests: XCTestCase {
     private var directories: [URL] = []
     override func tearDownWithError() throws { for url in directories { try FileManager.default.removeItem(at: url) }; directories = [] }
 
-    func testNativeRequestDisablesThinkingEnablesSearchAndPreservesReminderAndTitle() async throws {
+    func testComposerThinkingSelectsFlashAndProEfforts() async throws {
+        let (model, _) = try await fixture()
+        model.officialModels.append(ChatModel(id: OfficialChatPolicy.deepSeekProID, name: "DeepSeek V4 Pro",
+            model: OfficialChatPolicy.deepSeekProID, source: .official, baseURL: nil, efforts: ["high", "max"], allowed: true))
+        let models = Array(repeating: OfficialChatPolicy.modelID, count: 4) + [OfficialChatPolicy.deepSeekProID]
+        let efforts: [String?] = [nil, "low", "high", "max", "max"]
+        for index in efforts.indices {
+            await model.chooseComposerThinking(model.composerThinkingSteps[index])
+            XCTAssertEqual(model.selectedModel?.model, models[index])
+            XCTAssertEqual(model.reasoningEffort, efforts[index])
+            XCTAssertEqual(model.thinkingEnabled, index > 0)
+            XCTAssertEqual(model.composerThinkingIndex, index)
+        }
+        XCTAssertEqual(model.composerModelSelectionID, model.officialModels.first { $0.model == OfficialChatPolicy.modelID }?.id)
+    }
+
+    func testExplicitSearchRunsOnceAndPreservesThinkingOffReminderAndTitle() async throws {
         let (model, store) = try await fixture()
-        await model.setThinkingEnabled(false)
-        await model.setWebSearchEnabled(true)
+        await model.chooseComposerThinking(ComposerThinkingStep.deepSeek[0])
         TestURLProtocol.install { request in
             if request.url?.path == "/v1/tools/search" {
                 return try .json(["results": [["title": "来源", "url": "https://example.com/source", "snippet": "可核对资料"]]])
@@ -23,14 +38,9 @@ final class DeepSeekFeatureTests: XCTestCase {
             XCTAssertEqual((body["thinking"] as? [String: String])?["type"], "disabled")
             XCTAssertNil(body["reasoning_effort"])
             let tools = (body["tools"] as? [[String: Any]])?.compactMap { $0["type"] as? String }
-            if tools == ["function"] {
-                XCTAssertNil(body["safety_check"])
-                XCTAssertNil(body["title"])
-                return .stream([try fixtureDelta(text: "隐藏的决策草稿", finish: "stop"), "[DONE]"])
-            }
             XCTAssertEqual((body["safety_check"] as? [String: String])?["level"], "high")
             XCTAssertEqual((body["title"] as? [String: Bool])?["enabled"], true)
-            XCTAssertEqual(tools, ["deepseek_web_search", "deepseek_read_url"])
+            XCTAssertNil(tools)
             let rows = try XCTUnwrap(body["messages"] as? [[String: Any]])
             XCTAssertEqual(rows.first?["role"] as? String, "system")
             XCTAssertEqual(rows.first?["content"] as? String, CoveyPrompt.render(webSearch: true, providedSearchResults: true))
@@ -47,10 +57,10 @@ final class DeepSeekFeatureTests: XCTestCase {
         XCTAssertEqual(current.messages.last?.citations?.first?.url, "https://example.com/source")
         XCTAssertEqual(current.messages.last?.serverToolCalls?.count, 1)
         XCTAssertEqual(current.thinkingEnabled, false)
-        XCTAssertEqual(current.webSearchEnabled, true)
+        XCTAssertEqual(TestURLProtocol.requests.filter { $0.url?.path == "/v1/tools/search" }.count, 1)
         let restored = try await store.load(id: current.id, owner: current.owner)
         XCTAssertEqual(restored, current)
-        XCTAssertEqual(TestURLProtocol.inferenceRequests.count, 2)
+        XCTAssertEqual(TestURLProtocol.inferenceRequests.count, 1)
         XCTAssertFalse(current.messages.last?.text.contains("隐藏的决策草稿") == true)
         XCTAssertFalse(TestURLProtocol.requests.contains { $0.url?.path == "/tochat/title" })
 
@@ -58,9 +68,7 @@ final class DeepSeekFeatureTests: XCTestCase {
             if request.url?.path == "/v1/tools/search" { return try .json(["results": []] as [String: Any]) }
             let rows = try XCTUnwrap(fixtureRequestBody(request)["messages"] as? [[String: Any]])
             let previous = try XCTUnwrap(rows.first { $0["role"] as? String == "assistant" })
-            let functionOnly = (try fixtureRequestBody(request)["tools"] as? [[String: Any]])?.compactMap { $0["type"] as? String } == ["function"]
-            if functionOnly { XCTAssertNil(previous["server_tool_calls"]) }
-            else { XCTAssertNotNil(previous["server_tool_calls"], "Read-link signatures must survive the native follow-up round") }
+            XCTAssertNotNil(previous["server_tool_calls"], "Read-link signatures must survive the native follow-up round")
             XCTAssertEqual(rows.filter { $0["role"] as? String == "latest_reminder" }.count, 2)
             return .stream([try fixtureDelta(text: "后续回答", finish: "stop"), "[DONE]"])
         }
@@ -184,7 +192,7 @@ final class DeepSeekFeatureTests: XCTestCase {
         let store = try ConversationStore(url: dir.appending(path: "chat.sqlite3"))
         let prefs = ChatPreferences(defaults: MemoryDefaults(suiteName: nil)!)
         prefs.serviceURL = fixtureServiceURL.absoluteString
-        let model = AppModel(preferences: prefs, credentials: MemoryCredentials(), client: TestURLProtocol.client(), store: store, apple: FixtureAppleIntelligence())
+        let model = AppModel(preferences: prefs, credentials: MemoryCredentials(), client: TestURLProtocol.client(), store: store, apple: FixtureAppleIntelligence(), aiConsent: ApprovedAIConsentFixture())
         await model.bootstrap()
         try await model.acceptSession(AuthSession(token: fixtureSessionToken, profile: fixtureProfile()), from: fixtureServiceURL)
         try await model.chooseModel(XCTUnwrap(model.models.first { $0.source == .official }))

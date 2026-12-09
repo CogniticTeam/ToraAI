@@ -1,4 +1,0 @@
-/* Static app localization; edit via the localization manifest and translation data. */
-"NSCameraUsageDescription" = "写真を撮影し、選択したモデルへのチャット添付ファイルとして送信するために使用します。";
-"NSMicrophoneUsageDescription" = "長押しして話すために使用します。録音は DeepSeek に直接送信されて文字起こしされます。指を離すと送信、上にスワイプするとキャンセルします。";
-"NSPhotoLibraryAddUsageDescription" = "選択した画像を写真ライブラリに保存するために使用します。";

@@ -14,7 +14,7 @@ import {
 	UsersRound,
 } from 'lucide-react';
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 
 import type {
@@ -27,13 +27,11 @@ import { sessionApi, skillApi } from '@/api';
 import MCPSvg from '@/assets/images/mcp.svg?react';
 import { HumanVerificationControl } from '@/components/auth/HumanVerificationControl';
 import { ChatContent } from '@/components/chat/ChatContent.tsx';
-import { ChatMusicLyrics } from '@/components/chat/ChatMusicLyrics';
 import { QuestionPanel } from '@/components/chat/QuestionPanel';
 import { SubagentHitlCard } from '@/components/chat/SubagentHitlCard';
 import { WindowDragRegion } from '@/components/layout/WindowDragRegion';
 import { PanelDock, type PanelDescriptor, type PanelKey } from '@/components/panel/PanelDock.tsx';
 import { KnowledgeBaseParametersPopover } from '@/components/popover/KnowledgeBaseParametersPopover';
-import { AgentSelect } from '@/components/select/AgentSelect';
 import { LlmSelect } from '@/components/select/LlmSelect';
 import { PermissionModeSelect } from '@/components/select/PermissionModeSelect.tsx';
 import { Badge } from '@/components/ui/badge';
@@ -45,11 +43,11 @@ import {
 import { SidebarTrigger } from '@/components/ui/sidebar';
 import { useAgents } from '@/hooks/useAgents';
 import { isChatModelAvailable, useAvailableModels } from '@/hooks/useAvailableModels';
-import { useRoleModel } from '@/hooks/useRoleModel';
 import { useKnowledgeBaseMiddlewareSchema } from '@/hooks/useKnowledgeBaseMiddlewareSchema';
 import { useKnowledgeBases } from '@/hooks/useKnowledgeBases';
 import { useMessages } from '@/hooks/useMessages';
 import {useMotionSettings} from '@/hooks/useMotionSettings';
+import { useRoleModel } from '@/hooks/useRoleModel';
 import { useSessions } from '@/hooks/useSessions';
 import { useToraData } from '@/hooks/useToraData';
 import { useWorkspace } from '@/hooks/useWorkspace.ts';
@@ -166,7 +164,6 @@ function loadPanelLayout(): PanelKey[][] {
  */
 export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionCreated }: ChatViewportProps) {
 	const { t } = useTranslation();
-	const navigate = useNavigate();
 	const { sessionId: requestedSessionId } = useParams();
 	const { agents } = useAgents();
 	const agent = agents.find(item => item.id === agentId);
@@ -175,12 +172,23 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 	const sessionPending = !!requestedSessionId && !sessionId && (sessionsLoading || sessionsFetching || !!sessionsError);
 	const {effective,clickEnabled}=useMotionSettings();
 	const [quotaLive,setQuotaLive] = useState(false);
-	const { groups, loading: modelsLoading, builtinQuota, builtinUnavailable, refetch: refreshAvailableModels } = useAvailableModels(quotaLive, false);
+	const { groups, loading: modelsLoading, builtinQuota, builtinUnavailable, refetch: refreshAvailableModels } = useAvailableModels(quotaLive, true);
 	const { model: selectedModel, selectModel, sessionCreated: rememberCreatedSession } = useRoleModel({
 		agentId, sessionId, sessionModel: view?.session.config.chat_model_config, groups, modelsLoading,
 		defaultModel: agent?.data.chat_model_config, checkpointKey: 'code-model', pending: sessionPending,
 	});
 	const modelUnavailable = !!selectedModel && !modelsLoading && !isChatModelAvailable(groups, selectedModel);
+	// The selected model's context window, from its card; older sessions never saved contextSize.
+	const contextWindow = useMemo(() => {
+		if (!selectedModel) return null;
+		for (const items of Object.values(groups)) for (const { credential, models } of items) {
+			if (credential.id !== selectedModel.credential_id) continue;
+			const card = models.find(model => model.name === selectedModel.model);
+			if (card?.context_size) return card.context_size;
+		}
+		const saved = selectedModel.parameters?.contextSize;
+		return typeof saved === 'number' ? saved : null;
+	}, [groups, selectedModel]);
 	const builtinAccountToken = getToken();
 	const builtinSelected = isBuiltinCredential(selectedModel?.credential_id);
 	const needsHumanVerification=builtinSelected&&humanVerificationNeeded(selectedModel?.model||'',builtinQuota);
@@ -194,6 +202,8 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 	const [projectNamesVersion, setProjectNamesVersion] = useState(0);
 	const [credentialRefetchTrigger] = useState(0);
 	const [tasksContext, setTasksContext] = useState<TaskContext | null>(null);
+	// Tokens the last model call carried, for the context ring under the composer.
+	const [contextTokens, setContextTokens] = useState<number | null>(null);
 	const [permissionContext, setPermissionContext] = useState<PermissionContext | null>(null);
 	const [configPending, setConfigPending] = useState(false);
 	const configLock = useRef(false);
@@ -296,6 +306,7 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 	const taskPanelOpenedForRef = useRef<string | null>(null);
 	const handleStateUpdated = useCallback(
 		(value: Record<string, unknown>) => {
+			if (typeof value.context_tokens === 'number') setContextTokens(value.context_tokens);
 			if (value.tasks_context) {
 				const incoming = value.tasks_context as TaskContext;
 				setTasksContext(incoming);
@@ -319,6 +330,7 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 		loading: messagesLoading,
 		phase,
 		send,
+		resume,
 		onUserConfirm,
 		onSubagentConfirm,
 		subagentHitl,
@@ -763,12 +775,14 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 		if (!view) {
 			seededSessionRef.current = null;
 			setTasksContext(null);
+			setContextTokens(null);
 			setPermissionContext(null);
 			return;
 		}
 		if (seededSessionRef.current === view.session.id) return;
 		seededSessionRef.current = view.session.id;
 		const state = view.session.state as Record<string, unknown> | undefined;
+		setContextTokens(typeof state?.context_tokens === 'number' ? state.context_tokens : null);
 		setTasksContext((state?.tasks_context as TaskContext) ?? null);
 		// Prefer the full permission context (mode + rule sets +
 		// working directories). Fall back to a minimal `{ mode }` shell
@@ -886,10 +900,9 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 						minSize="24rem"
 					>
 						<div className="flex flex-col flex-1 min-h-0 min-w-0 overflow-x-hidden bg-transparent">
-						<div data-window-drag-region className="app-drag flex h-12 shrink-0 flex-row items-center justify-between border-b border-border px-5">
+						<div data-window-drag-region className="app-drag flex h-12 shrink-0 flex-row items-center justify-between px-5">
 							<div className="flex min-w-0 flex-1 flex-row items-center gap-x-1">
 									<SidebarTrigger className="md:hidden" />
-									<AgentSelect agents={agents} value={agentId} variant="ghost" className="max-w-48 shrink" data-testid="agent-role-picker" disabled={configPending || phase !== 'idle' || !agentId} onChange={id => { if (id !== agentId) navigate(`/chat/${id}`); }} onManage={() => openSettings('agent')} />
 									{/* The open session, named opposite its own
 									    settings. The sidebar is the only other
 									    place the name appears, and it collapses
@@ -915,7 +928,6 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 								    空白把手保持原布局，并提供稳定的非交互命中区域。 */}
 								<div className="relative flex min-w-4 flex-1 self-stretch items-center justify-center">
 									<WindowDragRegion className="absolute inset-0" />
-									<ChatMusicLyrics />
 								</div>
 								</div>
 								{/* Never squeezed by a long session name: the
@@ -928,7 +940,7 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 							<div className="canvas-glow flex flex-1 justify-center min-h-0 overflow-hidden relative [--chat-content-w:54rem]">
 								<ChatContent
 									onDeleteMessage={deleteMessage}
-									className={'max-w-[var(--chat-content-w)] w-full'}
+									className="w-full"
 									msgs={msgs}
 									loading={messagesLoading}
 									// 无会话时显示本地暂存的目录（选完立即可见，建会话时带上）
@@ -944,6 +956,7 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 											key={`${agentId}:${sessionId ?? 'draft'}`}
 											id="tour-llm-select"
 											composer
+											includeBuiltin
 											value={selectedModel}
 											onChange={handleLlmChange}
 											onAddCredential={() => openSettings('model')}
@@ -951,6 +964,10 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 											disabled={configPending || sessionPending || !agentId || phase !== 'idle'}
 										/>
 									}
+									contextUsage={{
+										used: sessionId ? contextTokens : null,
+										total: contextWindow,
+									}}
 									permissionControl={
 										<PermissionModeSelect
 											id="tour-permission-mode"
@@ -970,8 +987,9 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 								// 单独判定（无模型时禁发，不锁 textarea）。
 								disabled={!agentId || (phase === 'idle' && ((!modelLocked && builtinBlocked)||needsHumanVerification))}
 								sendDisabled={configPending || sessionPending || (phase === 'idle' && (builtinBlocked || !selectedModel || modelUnavailable || (!!selectedModel.credential_id && modelsLoading)))}
-									composerNotice={phase === 'idle' && !selectedModel ? t('llm-select.empty.description') : phase === 'idle' && modelUnavailable ? t('agentSection.modelUnavailable') : phase === 'idle' && builtinBlocked && !modelLocked ? modelRequirementLabel(selectedModel?.model||'',builtinQuota?.models,t) || t(builtinQuota && !builtinQuota.canUseAgent ? 'applicationModes.limitReached' : 'applicationModes.connectError') : undefined}
+									composerNotice={phase === 'idle' && !selectedModel ? t('llm-select.empty.description') : phase === 'idle' && modelUnavailable ? t('agentSection.modelUnavailable') : phase === 'idle' && builtinBlocked ? modelRequirementLabel(selectedModel?.model||'',builtinQuota?.models,t) || t(builtinQuota && !builtinQuota.canUseAgent ? 'applicationModes.limitReached' : 'applicationModes.connectError') : undefined}
 									onSend={send}
+									onResume={resume}
 									onUserConfirm={onUserConfirm}
 									onInterrupt={interrupt}
 									// cwd={

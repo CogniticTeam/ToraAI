@@ -11,8 +11,7 @@ export async function generateOfficialTitle(env,input,model,fetcher=fetch){
  if(structured)messages[0].content+=' Submit the title using return_title.';
  const upstreamModel=model.upstreamModel||input.model;
  const titleEffort=model.efforts?.includes('low')?'low':model.efforts?.[0]||'low';
- const body=model.protocol==='responses'?{...toResponsesBody({model:upstreamModel,messages},titleEffort,model.adapter==='ark'?512:4096,model.adapter),stream:true,tools:[],tool_choice:'none'}:{model:upstreamModel,messages,stream:true,...(structured?{tools,tool_choice:{type:'function',function:{name:'return_title'}}}:{}),max_tokens:structured?4096:1024,...(input.model==='deepseek-flash'?{thinking:{type:'disabled'}}:{reasoning_effort:titleEffort})};
- if(model.adapter==='ark'){delete body.reasoning;body.thinking={type:'disabled'};}
+ const body=model.protocol==='responses'?{...toResponsesBody({model:upstreamModel,messages},titleEffort,4096,model.adapter),stream:true,tools:[],tool_choice:'none'}:{model:upstreamModel,messages,stream:true,...(structured?{tools,tool_choice:{type:'function',function:{name:'return_title'}}}:{}),max_tokens:structured?4096:1024,...(input.model==='deepseek-flash'?{thinking:{type:'disabled'}}:{reasoning_effort:titleEffort})};
  if(model.thinking)body.thinking=model.thinking;
  if(model.effortParameter==='output_config'){delete body.reasoning_effort;body.output_config={effort:titleEffort};}
  if(model.effortParameter==='none'){delete body.reasoning_effort;delete body.reasoning;}

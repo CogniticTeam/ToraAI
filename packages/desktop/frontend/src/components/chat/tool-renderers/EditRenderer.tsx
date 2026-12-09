@@ -8,6 +8,7 @@ import {
 	DiffStats,
 	FramedFileBody,
 	getResultDiff,
+	getResultDiffStats,
 	parseInput,
 	toolArgClass,
 	toolLabelClass,
@@ -36,10 +37,11 @@ function countLineChanges(
  * arrives, fall back to a per-occurrence client-side estimate of
  * ``old_string`` / ``new_string``.
  */
-function headerStats(pair: ToolCallWithResult): { insertions: number; deletions: number } {
-	const resultDiff = pair.result ? getResultDiff(pair.result) : undefined;
-	if (resultDiff) return countDiffStats(resultDiff);
+function headerStats(pair: ToolCallWithResult) {
+	const stats = getResultDiffStats(pair.result);
+	if (stats) return stats;
 	const input = parseInput(pair.call.input);
+	if ('start_line' in input || 'end_line' in input) return undefined;
 	const oldString = typeof input.old_string === 'string' ? input.old_string : '';
 	const newString = typeof input.new_string === 'string' ? input.new_string : '';
 	return countLineChanges(oldString, newString);
@@ -48,23 +50,28 @@ function headerStats(pair: ToolCallWithResult): { insertions: number; deletions:
 export const EditRenderer: ToolRenderer = {
 	getDisplayName: (call, t) => getToolDisplayName(call.name, t),
 
-	renderConfirmBody: (call) => (
-		<div className="w-full max-w-full overflow-hidden break-words">
-			<div className="text-secondary-foreground">{tryGetFilePath(call.input)}</div>
-		</div>
-	),
+	renderConfirmBody: (call) => {
+		const { start_line, end_line } = parseInput(call.input);
+		const range = typeof start_line === 'number' && typeof end_line === 'number'
+			? `:${start_line}–${end_line}` : '';
+		return (
+			<div className="w-full max-w-full overflow-hidden break-words">
+				<div className="text-secondary-foreground">{tryGetFilePath(call.input)}{range}</div>
+			</div>
+		);
+	},
 
 	renderHeader: (pair, t) => {
 		// While the tool-call JSON is still streaming, ``call.input`` is a partial
 		// dict and the file name / diff can't be trusted yet — show just the label.
 		const fileName = tryGetFileName(pair.call.input);
 		if (!fileName) return <span className={toolLabelClass}>{getToolDisplayName(pair.call.name, t)}</span>;
-		const { insertions, deletions } = headerStats(pair);
+		const stats = headerStats(pair);
 		return (
 			<>
 				<span className={toolLabelClass}>{getToolDisplayName(pair.call.name, t)}</span>
 				<span className={toolArgClass}>{fileName}</span>
-				<DiffStats insertions={insertions} deletions={deletions} />
+				{stats && <DiffStats {...stats} />}
 			</>
 		);
 	},

@@ -88,7 +88,7 @@ console.log(`Agent Role preview ready at http://127.0.0.1:${port}; isolated auth
 if (process.argv.includes('--verify-core')) {
   verification.running = true;
   verificationProcess = spawn(process.execPath, ['--test',
-    'packages/core/test/agent-roles.test.mjs', 'packages/core/test/catgirl.test.mjs',
+    'packages/core/test/agent-roles.test.mjs',
     'packages/core/test/shared-work-history.test.mjs', 'packages/core/test/tocode-builtin.test.mjs',
     'packages/core/test/codex-subscription.test.mjs', 'packages/core/test/builtin-quota.test.mjs',
     'packages/core/test/tochat-mode.js', 'packages/core/test/asapi.js', 'packages/core/test/run.js',

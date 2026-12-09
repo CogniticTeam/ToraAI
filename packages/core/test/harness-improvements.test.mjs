@@ -13,7 +13,7 @@ const { taskTools } = await import('../src/tools/tasks.js');
 const { createSessionRecord, loadSessionRecord, saveSessionRecord, forkSession, deleteSession } = await import('../src/asapi/store.js');
 const { appendSessionEvent, readSessionEvents, sessionEventPath } = await import('../src/asapi/session-events.js');
 const { userMsg, assistantMsgShell } = await import('../src/asapi/protocol.js');
-const { compactMessages, estimateMessagesTokens } = await import('../src/context.js');
+const { compactMessages, estimateMessagesTokens, evictToolOutputs } = await import('../src/context.js');
 const { runAgent } = await import('../src/agent.js');
 const { setModelFetcher } = await import('../src/model-transport.js');
 const { runOneShot } = await import('../../cli/src/repl.js');
@@ -69,6 +69,63 @@ test('复核请求包含本次用户目标，而不只看工具和最终回答',
   }, { messages: [{ role: 'user', content: 'CURRENT_TASK_TARGET' }], cfg: { review } });
   assert.equal(result.done.reason, 'completed');
   assert.ok(criticInput.includes('CURRENT_TASK_TARGET'));
+});
+
+test('当前轮复核保留上文引用、长日志结尾和最新产物，隔离旧任务失败', async t => {
+  const messages = [
+    { role: 'user', content: '先设计 ROUTER_V2 兼容接口' },
+    { role: 'assistant', tool_calls: [readCall('previous-build')] },
+    { ...toolReply('previous-build'), tool_name: 'Bash', tool_state: 'error', content: 'OBSOLETE_BUILD_FAILURE' },
+    { role: 'assistant', content: '上轮设计采用 normalizeRoute(input, options)' },
+    { role: 'user', content: '按上轮方案验证，报告剩余问题' },
+  ];
+  const probe = { name: 'Probe', description: 'read diagnostics', parameters: { type: 'object' },
+    execute: async args => ({ ok: false, text: 'BEGIN_LOG_' + args.n + '\n' + 'progress '.repeat(500) + '\nFINAL_DIAGNOSTIC_' + args.n }) };
+  let critique;
+  const captured = await runFixture(t, (body, attempt) => {
+    if (!body.tools) {
+      critique = body.messages.at(-1).content;
+      return { content: '{"passed":true,"issues":[],"reason":"报告准确"}' };
+    }
+    if (attempt === 1) return { content: '', tool_calls: Array.from({ length: 28 },
+      (_, n) => action('Probe', { n }, 'run-' + n).tool_calls[0]) };
+    return { content: 'REPORT_START\n' + '过程说明'.repeat(1200) + '\n最新产物 build/router-report.txt' };
+  }, { messages, cfg: { review, maxTokensBudget: 100000 }, extraTools: [probe] });
+  assert.equal(captured.done.reason, 'completed');
+  assert.match(critique, /ROUTER_V2/);
+  assert.match(critique, /normalizeRoute\(input, options\)/);
+  assert.doesNotMatch(critique, /OBSOLETE_BUILD_FAILURE/);
+  assert.match(critique, /BEGIN_LOG_27[\s\S]*FINAL_DIAGNOSTIC_27/);
+  assert.match(critique, /REPORT_START[\s\S]*build\/router-report\.txt/);
+  assert.ok(critique.length < 20000, `复核输入过长：${critique.length}`);
+});
+
+test('续跑后即使模型历史压缩，复核也只把本次实际运行的工具作为执行证据', async t => {
+  const messages = [
+    { role: 'user', content: '验证目标文件' },
+    { role: 'assistant', tool_calls: [readCall('interrupted-run')] },
+    { ...toolReply('interrupted-run'), tool_name: 'Read', content: 'PRIOR_ATTEMPT_TARGET_PATH' },
+    { role: 'user', harness_resume: 'interrupted', content: '继续上次任务' },
+  ];
+  const probe = { name: 'Probe', description: '检查文件', parameters: { type: 'object' },
+    execute: async ({ n }) => ({ ok: n > 1, text: '测试输出'.repeat(450) + (n === 1 ? 'ERR_MISSING_FIXTURE' : 'OK_' + n) }) };
+  let actions = 0, critique = '';
+  const result = await runFixture(t, body => {
+    if (body.tools) {
+      actions++;
+      return actions <= 6 ? action('Probe', { n: actions }, 'probe-' + actions) : { content: '已重新检查' };
+    }
+    if (body.messages.length === 1) return { content: '以前步骤已汇总' };
+    critique = body.messages.at(-1).content;
+    return { content: '{"passed":true,"issues":[],"reason":"复核完成"}' };
+  }, { messages, cfg: { maxTokensBudget: 1800, review }, extraTools: [probe] });
+  assert.equal(result.done.reason, 'completed');
+  assert.ok(result.events.some(event => event.type === 'compact' && event.compacted));
+  const [background, evidence] = critique.split('本轮执行记录：');
+  assert.match(background, /PRIOR_ATTEMPT_TARGET_PATH/);
+  assert.doesNotMatch(evidence, /PRIOR_ATTEMPT_TARGET_PATH/);
+  assert.match(evidence, /ERR_MISSING_FIXTURE/);
+  assert.match(evidence, /OK_6/);
 });
 
 test('结构化重试会收到上次候选及具体校验错误', async t => {
@@ -463,6 +520,64 @@ test('长任务反复压缩仍保留真实目标、最近工具组和低信任�
   }
 });
 
+test('短对话中的长回答按预算压缩，同时保留当前追问', async () => {
+  const target = { role: 'user', content: '按这个设计写单测' };
+  const messages = [
+    { role: 'system', content: 'rules' },
+    { role: 'user', content: '请说明设计' },
+    { role: 'assistant', content: '设计细节'.repeat(1800) + '最后约束是保留公开接口' },
+    target,
+  ];
+  const result = await compactMessages(messages, { budget: 500, summarize: async prompt => {
+    assert.match(prompt, /请说明设计/);
+    assert.match(prompt, /最后约束是保留公开接口/);
+    return '保留公开接口';
+  } });
+  assert.equal(result.compacted, true);
+  assert.equal(result.overBudget, false);
+  assert.equal(result.messages.at(-1), target);
+  assert.equal(result.messages[1].context_summary, true);
+  assert.match(result.messages[1].content, /会话纪要[\s\S]*\n保留公开接口$/);
+});
+
+test('离线压缩与驱逐旧工具输出保留文件名、尾部失败原因和可读取的归档 ID', async () => {
+  const diagnostics = {
+    ...toolReply('failed'), content: 'src/router.js\n' + 'x'.repeat(1200) + '\nE_IMPORT_CYCLE',
+    tool_metadata: { tool_output_id: 'archive-routing-test' },
+  };
+  const history = [
+    { role: 'system', content: 'rules' },
+    ...Array.from({ length: 21 }, (_, i) => ({ role: 'assistant', content: '已读第' + i + '页' + 'x'.repeat(900) })),
+    { role: 'assistant', tool_calls: [readCall('failed')] }, diagnostics,
+    { role: 'user', content: '修复上一次错误' },
+  ];
+  const evicted = evictToolOutputs(history, 240, 0);
+  const oldResult = evicted.messages.at(-2);
+  assert.equal(evicted.evicted, 1);
+  assert.match(oldResult.content, /src\/router\.js[\s\S]*E_IMPORT_CYCLE[\s\S]*archive-routing-test/);
+  for (const messages of [history, evicted.messages]) {
+    const result = await compactMessages(messages, { budget: 240, keepTail: 1 });
+    assert.equal(result.overBudget, false);
+    assert.match(result.messages[1].content, /已读第0页/);
+    assert.match(result.messages[1].content, /E_IMPORT_CYCLE[\s\S]*archive-routing-test/);
+    assert.equal(result.messages.at(-1).content, '修复上一次错误');
+  }
+});
+
+test('桌面遇到服务端窗口拒绝时可压缩上轮长回答并只重试一次', async t => {
+  const target = { role: 'user', content: '按前述设计实现' };
+  const prior = '长回答'.repeat(1600) + '必须保留参数';
+  const messages = [{ role: 'user', content: '解释设计' }, { role: 'assistant', content: prior }, target];
+  const result = await runFixture(t, request => request.messages.some(m => m.content === prior)
+    ? Response.json({ error: { code: 'context_length_exceeded', message: 'maximum context length exceeded' } }, { status: 400 })
+    : { content: '实现完成' }, { messages, desktopHarness: true });
+  assert.equal(result.done.reason, 'completed');
+  assert.equal(result.done.metrics.contextRetries, 1);
+  assert.equal(result.requests.length, 2);
+  assert.match(result.requests[1].messages.at(-2).content, /必须保留参数/);
+  assert.match(result.requests[1].messages.at(-1).content, /按前述设计实现/);
+});
+
 test('空摘要和膨胀摘要退回有界摘录，不虚报压缩进展', async () => {
   for (const summary of ['', 'z'.repeat(30000)]) {
     const messages = [
@@ -605,7 +720,7 @@ test('追加式会话日志恢复未保存的消息、工具结果和完成状�
   assert.equal(fallback.display[1].finished_reason, 'completed', '损坏日志时保留最后的 JSON 快照');
   saveSessionRecord(fallback);
   assert.equal(existsSync(sessionEventPath(record.id)), false);
-  assert.ok(readdirSync(join(testHome, 'asapi', 'sessions')).some((name) => name.startsWith(`${record.id}.events.jsonl.corrupt-`)));
+  assert.ok(readdirSync(join(testHome, 'asapi', 'sessions')).some((name) => name.startsWith(`${record.id}.events.v2.jsonl.corrupt-`)));
   deleteSession(record.id);
   assert.equal(existsSync(sessionEventPath(record.id)), false);
 });
@@ -828,4 +943,109 @@ test('Harness cancellation during Stop takes priority over its denial', async t 
   finally { writeFileSync(release, 'continue'); }
   const result = await running;assert.equal(result.done.reason, 'aborted');assert.equal(result.done.error, undefined);
   assert.equal(result.requests.length, 1);assert.equal(result.events.filter(event => event.type === 'done').length, 1);
+});
+
+test('各协议只缓存明确的原生工具能力拒绝，下一次请求仍能使用可用工具', async t => {
+  const protocols = {
+    openai_chat: { success: () => completion({ content: '完成' }) },
+    openai_responses: { success: () => Response.json({ output: [{ type: 'message', content: [{ type: 'output_text', text: '完成' }] }] }) },
+    // Exercise protocol inference in the stored capability key, too.
+    anthropic_messages: { success: () => Response.json({ content: [{ type: 'text', text: '完成' }] }) },
+    gemini_generate: { success: () => Response.json({ candidates: [{ content: { parts: [{ text: '完成' }] } }] }) },
+  };
+  const cases = [
+    [400, { message: 'Invalid schema in tools[0].function.parameters' }, false],
+    [400, { message: 'The supplied schema does not support function calling' }, false],
+    [422, { message: 'Missing tool_result for tool_use_id call_1' }, false],
+    [400, { message: 'Parallel tool calls are not supported by this model' }, false],
+    [400, { message: 'Tool use is not supported when extended thinking is enabled' }, false],
+    [500, { code: 'TOOL_UNSUPPORTED', message: 'Upstream tool service temporarily unavailable' }, false],
+    [400, { message: 'This model does not support function calling.' }, true],
+    [400, { message: 'Unknown field "tools"' }, true],
+    [422, { message: 'Unknown request parameter', code: 'unsupported_parameter', param: 'tools' }, true],
+  ];
+  for (const [protocol, { success }] of Object.entries(protocols)) {
+    for (const [index, [status, error, unsupported]] of cases.entries()) {
+      const cfg = { ...(protocol === 'anthropic_messages' ? { provider: 'anthropic' } : { protocol }), model: protocol + '-' + index };
+      const first = await runFixture(t, (_body, number) => number === 1 ? Response.json({ error }, { status }) : success(), { cfg });
+      const label = protocol + ' ' + error.message;
+      assert.equal(first.done.reason, unsupported ? 'completed' : 'error', label);
+      assert.equal(first.requests.length, unsupported ? 2 : 1, label);
+      assert.ok(first.requests[0].tools?.length, label);
+      if (unsupported) assert.ok(!Object.hasOwn(first.requests[1], 'tools'), label);
+      const next = await runFixture(t, success, { cfg });
+      assert.equal(next.done.reason, 'completed', label);
+      assert.equal(Object.hasOwn(next.requests[0], 'tools'), !unsupported, label);
+    }
+  }
+});
+
+test('versioned journal migrates legacy sessions and preserves pending work across a downgrade metadata save', async () => {
+  const { forkSession, deleteSession } = await import('../src/asapi/store.js');
+  const record = createSessionRecord({ agent_id: 'fixture', toraCfg: {} });
+  const v1 = sessionEventPath(record.id, 1), v2 = sessionEventPath(record.id, 2);
+  const snapshot = join(testHome, 'asapi', 'sessions', record.id + '.json');
+  const legacy = (type, data) => appendFileSync(v1, JSON.stringify({ version: 1, type, data }) + '\n');
+  const first = userMsg('旧对话'), next = userMsg('新任务'), reply = assistantMsgShell('reply-v2');
+  const initial = [{ role: 'user', content: '旧对话' }];
+  legacy('run-started', { user: first, internal: initial });
+  const oldSnapshot = saveSessionRecord(loadSessionRecord(record.id));
+  assert.deepEqual(oldSnapshot.internal, initial);
+  appendSessionEvent(record.id, 'run-started-delta', { user: next, reply, internalAppend: { offset: 1, messages: [{ role: 'user', content: '新任务' }] } }, oldSnapshot);
+  const head = { type: 'text', id: 'head', text: '保留前缀' }, tail = { type: 'text', id: 'tail', text: '新增尾部' };
+  appendSessionEvent(record.id, 'reply-progress', { reply: { ...reply, content: [head] } });
+  appendSessionEvent(record.id, 'reply-progress-delta', { blockOffset: 1, reply: { ...reply, content: [tail] } });
+  const pendingBytes = readFileSync(v2);
+  // v1 clients see only their own journal and preserve unknown snapshot cursors.
+  const downgraded = JSON.parse(readFileSync(snapshot, 'utf8'));
+  downgraded.config.name = '旧客户端重命名';
+  writeFileSync(snapshot, JSON.stringify(downgraded));
+  const recovered = loadSessionRecord(record.id);
+  assert.equal(recovered.config.name, downgraded.config.name);
+  assert.deepEqual(recovered.display.at(-1).content, [head, tail]);
+  assert.equal(recovered.internal.at(-1).content, '新任务');
+  assert.deepEqual(readFileSync(v2), pendingBytes);
+
+  const finished = { ...reply, content: [head, tail], finished_reason: 'completed', finished_at: new Date().toISOString() };
+  appendSessionEvent(record.id, 'reply-finished', { reply: finished }, recovered);
+  saveSessionRecord(loadSessionRecord(record.id));
+  const afterNew = readSessionEvents(record.id).nextOffset;
+  const last = userMsg('旧版正常续聊');
+  legacy('run-started', { user: last, internal: [...recovered.internal, { role: 'user', content: '旧版正常续聊' }] });
+  const upgraded = loadSessionRecord(record.id);
+  assert.deepEqual(upgraded.display.at(-1), last);
+  assert.equal(upgraded.internal.length, 3);
+  assert.deepEqual(readSessionEvents(record.id, afterNew).events.map(event => event.type), ['run-started']);
+  const branch = forkSession(record.id, { name: '保留完整展示' });
+  assert.deepEqual(loadSessionRecord(branch.id).display, upgraded.display);
+  deleteSession(record.id);
+  assert.ok(!existsSync(v2) && !existsSync(v1) && !existsSync(snapshot));
+  assert.deepEqual(loadSessionRecord(branch.id).internal, upgraded.internal);
+  deleteSession(branch.id);
+});
+
+test('unresolved downgrade branches and unsupported future journals preserve both logs and the intact snapshot', async () => {
+  for (const fault of ['diverged', 'future-version', 'future-event', 'future-snapshot']) {
+    const record = createSessionRecord({ agent_id: 'fixture', toraCfg: {} });
+    const v1 = sessionEventPath(record.id, 1), v2 = sessionEventPath(record.id, 2);
+    const snapshot = join(testHome, 'asapi', 'sessions', record.id + '.json');
+    appendSessionEvent(record.id, 'run-started-delta', { user: userMsg('新版本'), internalAppend: { offset: 0, messages: [{ role: 'user', content: '新版本' }] } }, record);
+    if (fault === 'diverged') appendFileSync(v1, JSON.stringify({ version: 1, type: 'run-started', data: { user: userMsg('旧版本'), internal: [{ role: 'user', content: '旧版本' }] } }) + '\n');
+    if (fault === 'future-version' || fault === 'future-event') appendFileSync(v2, JSON.stringify({
+      version: fault === 'future-version' ? 3 : 2, type: fault === 'future-event' ? 'new-format-event' : 'run-started', data: {},
+    }) + '\n');
+    if (fault === 'future-snapshot') writeFileSync(snapshot, JSON.stringify({ ...record, __journal_version: 3 }));
+    const before = [snapshot, v1, v2].filter(existsSync).map(path => [path, readFileSync(path)]);
+    const current = loadSessionRecord(record.id);
+    const expected = fault === 'diverged' ? 'SESSION_JOURNAL_CONFLICT' : 'SESSION_JOURNAL_UNSUPPORTED';
+    assert.equal(current.__journal_readonly?.code, expected, fault);
+    assert.throws(() => saveSessionRecord(current), { code: expected });
+    assert.throws(() => saveSessionRecord(record), { code: expected });
+    assert.throws(() => appendSessionEvent(record.id, 'reply-finished', {}), { code: expected });
+    assert.throws(() => appendSessionEvent(record.id, 'reply-finished', { reply: assistantMsgShell('x') }, current), { code: expected });
+    assert.ok(forkSession(record.id, {}).error);
+    for (const [path, bytes] of before) assert.deepEqual(readFileSync(path), bytes, fault);
+    assert.ok(!readdirSync(join(testHome, 'asapi', 'sessions')).some(name => name.startsWith(record.id) && name.includes('.corrupt-')));
+    deleteSession(record.id);
+  }
 });

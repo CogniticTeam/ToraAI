@@ -13,7 +13,7 @@ export function readToChatSource(): ToChatSource {
 export const MODE_COPY_KEYS = ["chatUnlimited","mode","chatDescription","codeDescription","chat","work","ready","workReady","quota","quotaLoading","quotaError","chatRemaining","workRemaining","chatLimit","dayLimit","weekLimit","reset","customQuota","retry","source","sourceHelp","official","custom","model","effort","low","medium","high","xhigh","max","search","searchOn","selectModel","syncError","connectError","limitReached","imageError","missingSession"] as const;
 export type ModeCopyKey = typeof MODE_COPY_KEYS[number];
 
-/** Uses the loaded locale for all mode text, including both ToChat greetings. */
+/** Uses the loaded locale for all mode text, including both Covey Chat greetings. */
 export function modeCopy(language: string) {
 	const locale = normalizeLanguage(language) ?? 'en-US';
 	return (key: ModeCopyKey, count?: number | string): string =>

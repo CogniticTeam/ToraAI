@@ -1,23 +1,21 @@
 import {
 	BookText,
-	BotMessageSquare,
 	CalendarClock,
-	Cat,
+	Gauge,
 	Globe,
-	ChevronUp,
+	ChevronDown,
 	Languages,
 	LogOut,
 	Mail,
-	Music2,
+	Plus,
 	Settings,
-	Vote,
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { toast } from 'sonner';
 
 import { useAccountPresence } from '@/components/auth/AccountPresence';
-import { ApplicationModeSwitcher } from '@/components/layout/ApplicationModeSwitcher';
+import { EditionBadge } from '@/components/auth/LoginAnimation';
 import { NavHighlight } from '@/components/layout/NavHighlight';
 import { SessionListSection } from '@/components/layout/SessionListSection';
 import { FIRST_RUN_CLOSE_SETTINGS_EVENT, FIRST_RUN_SETTINGS_CLOSED_EVENT } from '@/components/onboarding/constants';
@@ -41,9 +39,7 @@ import {
 	SidebarMenuItem,
 } from '@/components/ui/sidebar';
 import { useMacFullscreen } from '@/hooks/useMacFullscreen';
-import { disableCatgirlLanguagePack } from '@/i18n';
 import { useTranslation } from '@/i18n/useI18n';
-import { catgirlCopy, useCatgirlSettings } from '@/lib/catgirl';
 import { normalizeSettingsSection, OPEN_SETTINGS_EVENT, type SettingsSection } from '@/lib/openSettings';
 import { signOutAccount } from '@/utils/authLogout';
 import { getEmail, getToken, getUsername } from '@/utils/authStore';
@@ -73,18 +69,8 @@ const SettingsDialog = lazy(async () => ({
 export function AppSidebar() {
 	const navigate = useNavigate();
 	const location = useLocation();
-	const newTaskActive = /^\/(?:chat|tochat)(?:\/[\w-]+)?\/?$/.test(location.pathname);
-	const { t, i18n } = useTranslation();
-	const { installed: catgirlInstalled } = useCatgirlSettings();
-	const [catgirlBusy, setCatgirlBusy] = useState(false);
-	const catgirlLabels = catgirlCopy(i18n.language);
-	const disableCatgirl = async () => {
-		if (catgirlBusy) return;
-		setCatgirlBusy(true);
-		try { await disableCatgirlLanguagePack(); }
-		catch { toast.error(catgirlLabels.disableError); }
-		finally { setCatgirlBusy(false); }
-	};
+	const newTaskActive = /^\/chat(?:\/[\w-]+)?\/?$/.test(location.pathname);
+	const { t } = useTranslation();
 	const accountMenuRef = useRef<HTMLButtonElement | null>(null);
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [messagesOpen, setMessagesOpen] = useState(false);
@@ -102,35 +88,8 @@ export function AppSidebar() {
 		window.addEventListener(FIRST_RUN_CLOSE_SETTINGS_EVENT, close);
 		return () => window.removeEventListener(FIRST_RUN_CLOSE_SETTINGS_EVENT, close);
 	}, [handleSettingsOpenChange]);
-	const [accountName, setAccountName] = useState(() => getUsername() || getEmail()?.split('@')[0] || 'Tora');
+	const [accountName, setAccountName] = useState(() => getUsername() || getEmail()?.split('@')[0] || 'Covey');
 	const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
-	const [pollsEnabled, setPollsEnabled] = useState(() => localStorage.getItem('tora_polls_enabled') !== '0');
-	const [pollEntryVisible, setPollEntryVisible] = useState(() => localStorage.getItem('tora_poll_entry_visible') !== '0');
-	useEffect(() => {
-		let alive = true;
-		const refresh = async () => {
-			try {
-				const response = await cloudFetch('/polls/config');
-				if (!response.ok) return;
-				const body = await response.json() as { enabled?: boolean; entryVisible?: boolean };
-				if (!alive) return;
-				if (typeof body.enabled === 'boolean') {
-					setPollsEnabled(body.enabled);
-					localStorage.setItem('tora_polls_enabled', body.enabled ? '1' : '0');
-				}
-				if (typeof body.entryVisible === 'boolean') {
-					setPollEntryVisible(body.entryVisible);
-					localStorage.setItem('tora_poll_entry_visible', body.entryVisible ? '1' : '0');
-				}
-			} catch { /* 离线沿用最近一次设置 */ }
-		};
-		void refresh();
-		const timer = window.setInterval(() => void refresh(), 30000);
-		window.addEventListener('tora-auth-changed', refresh);
-		window.addEventListener('focus', refresh);
-		return () => { alive = false; window.clearInterval(timer); window.removeEventListener('tora-auth-changed', refresh); window.removeEventListener('focus', refresh); };
-	}, []);
-
 	// 全局事件桥：任意页面 openSettings('model') → 此处打开设置窗口并定位板块
 	useEffect(() => {
 		const handler = (e: Event) => {
@@ -144,7 +103,7 @@ export function AppSidebar() {
 	useEffect(() => {
 		let alive = true;
 		const loadAccount = async () => {
-			const fallbackName = getUsername() || getEmail()?.split('@')[0] || 'Tora';
+			const fallbackName = getUsername() || getEmail()?.split('@')[0] || 'Covey';
 			setAccountName(fallbackName);
 			const token = getToken();
 			if (!token) {
@@ -178,15 +137,9 @@ export function AppSidebar() {
 	// 新任务只进入草稿页，首次发送再建会话。裸 /chat 用于恢复上次会话，
 	// 所以从其它页面新建时明确携带意图，避免恢复逻辑把用户送回旧会话。
 	const handleNewTask = useCallback(() => {
-		if (location.pathname.startsWith('/tochat')) {
-			const agentId = location.pathname.split('/')[2];
-			const task = new URLSearchParams(location.search).get('task') === 'work' ? 'work' : 'chat';
-			navigate(`${agentId ? `/tochat/${agentId}` : '/tochat'}?task=${task}`);
-			return;
-		}
 		const agentId = location.pathname.match(/^\/chat\/([\w-]+)/)?.[1];
 		navigate(agentId ? `/chat/${agentId}` : '/chat?new=1');
-	}, [location.pathname, location.search, navigate]);
+	}, [location.pathname, navigate]);
 
 	// Logo 在全屏中仍显示；只有普通 macOS 窗口需要给原生按钮让位。
 	const fullscreen = useMacFullscreen();
@@ -223,12 +176,12 @@ export function AppSidebar() {
 		<Sidebar collapsible="none" className="w-72! border-r-0 bg-sidebar">
 			{!nativeTitlebar && <SidebarHeader className="h-12 shrink-0 p-0">
 				<div data-testid="sidebar-brand" className={`app-drag flex h-12 items-center gap-2 pe-4 ${getWindowBridge()?.platform === 'darwin' && !fullscreen ? 'ps-24' : 'ps-4'}`}>
-					<img src="/icon.png" alt="" width={20} height={20} draggable={false} className="size-5 shrink-0 rounded-[5px] grayscale" />
-					<span className="text-base font-semibold tracking-tight text-foreground">Tora</span>
+					<img src="/icon.png" alt="" width={20} height={20} draggable={false} className="size-5 shrink-0 rounded-[5px]" />
+					<span className="font-serif text-[20px] font-medium tracking-[-0.015em] text-foreground">Covey</span>
+					<EditionBadge />
 				</div>
 			</SidebarHeader>}
 			<SidebarContent>
-				<ApplicationModeSwitcher />
 				<SidebarGroup>
 					<SidebarGroupContent>
 						<SidebarMenu>
@@ -239,8 +192,8 @@ export function AppSidebar() {
 									data-testid="new-conversation"
 									onClick={() => void handleNewTask()}
 								>
-									<BotMessageSquare />
-									<span>{t(location.pathname.startsWith('/tochat') ? 'chat.newConversation' : 'common.new-task')}</span>
+									<Plus />
+									<span>{t('common.new-task')}</span>
 								</SidebarMenuButton>
 							</SidebarMenuItem>
 							{/* 自动化：复用已有的 /schedule 路由（定时任务），置于 新任务 与 技能中心 之间 */}
@@ -278,37 +231,24 @@ export function AppSidebar() {
 									<span>{t('common.browser')}</span>
 								</SidebarMenuButton>
 							</SidebarMenuItem>
-							<SidebarMenuItem key="music" className="nav-highlight-host">
-								<NavHighlight active={location.pathname==='/music'} />
-								<SidebarMenuButton data-testid="music-navigation" isActive={location.pathname==='/music'} onClick={()=>navigate('/music')}>
-									<Music2 /><span>{t('common.music')}</span>
-								</SidebarMenuButton>
-							</SidebarMenuItem>
-							{pollsEnabled && pollEntryVisible && <SidebarMenuItem key={'polls'} className="nav-highlight-host">
-								<NavHighlight active={location.pathname.startsWith('/polls')} />
-								<SidebarMenuButton isActive={location.pathname.startsWith('/polls')} onClick={() => navigate('/polls')}>
-									<Vote />
-									<span>{t('common.polls')}</span>
-								</SidebarMenuButton>
-							</SidebarMenuItem>}
 						</SidebarMenu>
 					</SidebarGroupContent>
 				</SidebarGroup>
 				{/* 历史会话：菜单项之下（Tora 定制，自聊天页侧栏迁入） */}
 				<SessionListSection />
 			</SidebarContent>
-			<SidebarFooter className="p-2">
+			<SidebarFooter className="border-t border-(--sidebar-hairline) px-2 py-1.5">
 				<DropdownMenu>
 					<DropdownMenuTrigger asChild>
-						<SidebarMenuButton ref={accountMenuRef} data-testid="account-menu-trigger" className="h-10 rounded-rect px-2">
+						<SidebarMenuButton ref={accountMenuRef} data-testid="account-menu-trigger" className="h-10 rounded-lg px-2 hover:bg-(--row-hover)">
 							<Avatar className="size-6 rounded-full">
 								<AvatarImage src={avatarUrl ?? undefined} alt={accountName} />
-								<AvatarFallback className="rounded-full bg-foreground text-[11px] text-background">
+								<AvatarFallback className="rounded-full bg-(--clay) text-[11px] font-medium text-white">
 									{accountName.slice(0, 1).toUpperCase()}
 								</AvatarFallback>
 							</Avatar>
-							<span className="min-w-0 flex-1 truncate font-medium">{accountName}</span>
-							<ChevronUp className="size-4 text-muted-foreground" />
+							<span className="min-w-0 flex-1 truncate text-start text-[14px] text-foreground">{accountName}</span>
+							<ChevronDown className="size-4 text-muted-foreground" />
 						</SidebarMenuButton>
 					</DropdownMenuTrigger>
 					<DropdownMenuContent side="top" align="start" className="tora-account-menu w-64 p-1">
@@ -326,15 +266,17 @@ export function AppSidebar() {
 							<Settings />
 							<span>{t('common.settings')}</span>
 						</DropdownMenuItem>
+						<DropdownMenuItem className="py-1 text-[13px]" data-testid="open-quota" onSelect={() => {
+							setSettingsTab('quota');
+							setSettingsOpen(true);
+						}}>
+							<Gauge />
+							<span>{t('quotaSettings.viewQuota')}</span>
+						</DropdownMenuItem>
 						<DropdownMenuItem className="py-1 text-[13px]" onClick={() => setLanguageOpen(true)}>
 							<Languages />
 							<span>{t('settings.general.language.title')}</span>
 						</DropdownMenuItem>
-						{catgirlInstalled && <DropdownMenuItem className="py-1 text-[13px]"
-							data-testid="disable-catgirl-language-pack" disabled={catgirlBusy}
-							onSelect={() => void disableCatgirl()}>
-							<Cat /><span className="whitespace-normal">{catgirlBusy ? catgirlLabels.disabling : catgirlLabels.disable}</span>
-						</DropdownMenuItem>}
 						<DropdownMenuSeparator />
 						<DropdownMenuItem className="py-1 text-[13px]" data-testid="account-sign-out" onSelect={() => void signOutAccount().catch(() => toast.error(t('common.error')))}>
 							<LogOut />
