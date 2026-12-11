@@ -4,7 +4,11 @@ export const UI_CHECKPOINT_EVENT='tora-ui:checkpoint';
 const KEY='tora-ui-checkpoint-v1';
 type Snapshot={route:string;account:string;time:number;values:Record<string,unknown>;scroll:number[]};
 type CheckpointEvent=CustomEvent<{save:(key:string,value:unknown)=>void;deny:()=>void}>;
-const account=()=>((window as unknown as {toraAuth?:{getEmail:()=>string}}).toraAuth?.getEmail()||'');
+const account=()=>{
+ const auth=(window as unknown as {toraAuth?:{getEmail:()=>string|null;getUsername?:()=>string|null}}).toraAuth;
+ const username=auth?.getUsername?.();
+ return auth?.getEmail()||(username?'username:'+username:'');
+};
 const route=()=>window.location.pathname+window.location.search;
 export function restoreUIState<T>(key:string,fallback:T):T{
  try{const snapshot=JSON.parse(sessionStorage.getItem(KEY)||'null') as Snapshot|null;

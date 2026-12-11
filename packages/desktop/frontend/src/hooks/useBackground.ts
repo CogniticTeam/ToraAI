@@ -1,21 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 
-export type BackgroundPreference = 'lavender' | 'mist' | 'stone' | 'midnight' | 'none' | 'custom';
-
-export const BACKGROUND_OPTIONS = [
-	{ id: 'lavender', src: '/images/tora-soft-backdrop.jpg' },
-	{ id: 'mist', src: '/images/tora-mist.jpg' },
-	{ id: 'stone', src: '/images/tora-stone.jpg' },
-	{ id: 'midnight', src: '/images/tora-midnight.jpg' },
-] as const;
+export type BackgroundPreference = 'none' | 'custom';
 
 export const BACKGROUND_STORAGE_KEY = 'tora.background';
 export const CUSTOM_BACKGROUND_STORAGE_KEY = 'tora.background.custom';
 export const BACKGROUND_CHANGED_EVENT = 'tora:background-changed';
 
-const VALID_OPTIONS: ReadonlySet<string> = new Set<BackgroundPreference>([
-	'lavender', 'mist', 'stone', 'midnight', 'none', 'custom',
-]);
+const VALID_OPTIONS: ReadonlySet<string> = new Set<BackgroundPreference>(['none', 'custom']);
 const CUSTOM_IMAGE_PATTERN = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
 const MAX_STORED_IMAGE_LENGTH = 2_500_000;
 const MAX_IMPORT_BYTES = 16 * 1024 * 1024;
@@ -57,14 +48,14 @@ export function getCustomBackground(): string | null {
 
 export function getBackgroundPreference(): BackgroundPreference {
 	const value = readStorage(BACKGROUND_STORAGE_KEY);
-	if (!value || !VALID_OPTIONS.has(value)) return 'lavender';
+	if (!value || !VALID_OPTIONS.has(value)) return 'none';
 	return value === 'custom' && !getCustomBackground() ? 'none' : value as BackgroundPreference;
 }
 
 type Snapshot = { preference: BackgroundPreference; customImage: string | null };
 const snapshot = (): Snapshot => ({ preference: getBackgroundPreference(), customImage: getCustomBackground() });
 
-/** Presets and a normalized JPEG stay on this device. No background is uploaded. */
+/** The normalized JPEG stays on this device and is never uploaded. */
 export function useBackground() {
 	const [current, setCurrent] = useState<Snapshot>(snapshot);
 

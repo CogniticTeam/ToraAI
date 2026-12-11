@@ -4,5 +4,14 @@
 <dict>
   <key>com.apple.security.cs.allow-jit</key>
   <true/>
+  <!-- In-app passkeys for cogniticteam.com. Needs the embedded Developer ID provisioning profile. -->
+  <key>com.apple.application-identifier</key>
+  <string>WR54859WSF.com.cocode.desktop</string>
+  <key>com.apple.developer.team-identifier</key>
+  <string>WR54859WSF</string>
+  <key>com.apple.developer.associated-domains</key>
+  <array>
+    <string>webcredentials:cogniticteam.com</string>
+  </array>
 </dict>
 </plist>

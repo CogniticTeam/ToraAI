@@ -49,15 +49,15 @@ try {
 		window.toraVoice = { status: async () => ({ installed: true }), transcribe: async () => '' };
 	}, project);
 	await page.goto(base + '/', { waitUntil: 'commit' });
-	await page.route('https://tora.ohfun.online/auth/me', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'composer-test', username: 'composer-test' }) }));
+	await page.route('https://api.cogniticteam.com/auth/me', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'composer-test', username: 'composer-test' }) }));
 	let cloudModels = [];
-	await page.route('https://tora.ohfun.online/billing/subscription', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ subscription: null, windows: [], remainingPercent: 0, canUseAgent: false, plans: [], extraPurchasesEnabled: false }) }));
-await page.route('https://tora.ohfun.online/tochat/quota', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ enabled: false, models: [], chatRemaining: 150, remainingPercent: 100, canUseAgent: true, subscription: {planId:'plus',name:'Tora Plus',expiresAt:'2099-01-01T00:00:00Z'}, windows: [{key:'fiveHour',remainingPercent:100,resetAt:null}], workDailyRemaining: 1000000, workWeeklyRemaining: 10000000 }) }));
-await page.route('https://tora.ohfun.online/models', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ models: cloudModels }) }));
-	await page.route('https://tora.ohfun.online/polls/config', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ enabled: true, entryVisible: true }) }));
-	await page.route('https://tora.ohfun.online/account/messages', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ messages: [], unread: 0 }) }));
-	await page.route('https://tora.ohfun.online/account/events-ticket', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ticket: 'composer-test-ticket' }) }));
-	await page.routeWebSocket('wss://tora.ohfun.online/account/events*', socket => { socket.onMessage(message => { if (message === 'ping') socket.send('pong'); }); });
+	await page.route('https://api.cogniticteam.com/billing/subscription', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ subscription: null, windows: [], remainingPercent: 0, canUseAgent: false, plans: [], extraPurchasesEnabled: false }) }));
+await page.route('https://api.cogniticteam.com/tochat/quota', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ enabled: false, models: [], chatRemaining: 150, remainingPercent: 100, canUseAgent: true, subscription: {planId:'plus',name:'Tora Plus',expiresAt:'2099-01-01T00:00:00Z'}, windows: [{key:'fiveHour',remainingPercent:100,resetAt:null}], workDailyRemaining: 1000000, workWeeklyRemaining: 10000000 }) }));
+await page.route('https://api.cogniticteam.com/models', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ models: cloudModels }) }));
+	await page.route('https://api.cogniticteam.com/polls/config', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ enabled: true, entryVisible: true }) }));
+	await page.route('https://api.cogniticteam.com/account/messages', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ messages: [], unread: 0 }) }));
+	await page.route('https://api.cogniticteam.com/account/events-ticket', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ticket: 'composer-test-ticket' }) }));
+	await page.routeWebSocket('wss://api.cogniticteam.com/account/events*', socket => { socket.onMessage(message => { if (message === 'ping') socket.send('pong'); }); });
 	await page.evaluate(serverUrl => {
 		localStorage.setItem('server_url', serverUrl);
 		localStorage.setItem('tora_auth_token', 'composer-test-token');
@@ -78,7 +78,7 @@ await page.route('https://tora.ohfun.online/models', route => route.fulfill({ st
 	await page.getByRole('menu').waitFor({ state: 'hidden' });
 	assert.equal(await page.getByText('本地', { exact: true }).count(), 0, '新聊天项目条不应再显示本地标签');
 	assert.equal(await page.locator('.composer-context svg.lucide-git-branch').count(), 0, '新聊天项目条不应再显示 Git 按钮');
-	await page.waitForFunction(() => [...document.querySelectorAll('.chat-greeting-character')].every(element => getComputedStyle(element).opacity === '1'));
+	await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-chat-greeting]')).opacity === '1');
 	await page.mouse.move(100, 50);
 	await page.locator('#tour-chat-textarea').first().focus();
 	await page.waitForTimeout(250);
@@ -98,18 +98,19 @@ await page.route('https://tora.ohfun.online/models', route => route.fulfill({ st
 	const greeting = page.getByRole('heading', { level: 1 }).first();
 	const greetingFont = await greeting.evaluate(element => parseFloat(getComputedStyle(element).fontSize));
 	assert.ok(greetingFont >= 30 && greetingFont <= 40, '欢迎标题应使用克制的响应式字号');
-	assert.ok(await card.getByRole('button', { name: /完全访问/ }).count(), '权限控件应在卡片底部');
-	assert.ok(await card.locator('#tour-llm-select').count(), '模型控件应在卡片底部');
+	const meta = page.locator('.composer-meta').first();
+	assert.ok(await meta.getByRole('button', { name: /完全访问/ }).count(), '权限控件应在卡片下方的选项行');
+	assert.ok(await meta.locator('#tour-llm-select').count(), '模型控件应在卡片下方的选项行');
 	assert.ok(await card.locator('#tour-send-button').count(), '发送控件应在卡片底部');
 	const sendButtonBox = await card.locator('#tour-send-button').boundingBox();
-	assert.equal(sendButtonBox?.width, 30, '发送按钮应保持 30px 的紧凑尺寸');
-	assert.equal(sendButtonBox?.height, 30, '发送按钮应保持圆形');
+	assert.equal(sendButtonBox?.width, 32, '发送按钮应为 32px 的紧凑方形');
+	assert.equal(sendButtonBox?.height, 32, '发送按钮应为 32px 的紧凑方形');
 	assert.ok(await card.locator('svg.lucide-mic').count(), '语音控件应保留');
 	const contextBox = await page.locator('.composer-context').first().boundingBox();
 	const cardBox = await card.boundingBox();
-	assert.ok(contextBox && cardBox && contextBox.y < cardBox.y && cardBox.height >= 90 && cardBox.height <= 112
+	assert.ok(contextBox && cardBox && contextBox.y > cardBox.y + cardBox.height && cardBox.height >= 90 && cardBox.height <= 112
 		&& cardBox.width >= 700 && cardBox.width <= 750,
-		'状态条应位于约 736px 宽、100px 高的输入卡片上方');
+		'项目入口应位于约 736px 宽、100px 高的输入卡片下方');
 	const textarea = page.locator('#tour-chat-textarea').first();
 	const initialTextHeight = (await textarea.boundingBox()).height;
 	await textarea.fill('第一行\n第二行\n第三行\n第四行\n第五行\n第六行\n第七行');
@@ -136,7 +137,7 @@ await page.route('https://tora.ohfun.online/models', route => route.fulfill({ st
 		window.dispatchEvent(new Event('tora-project-names-changed'));
 	}, project);
 	await page.getByRole('heading', { level: 1, name: /超长项目名称/ }).waitFor({ state: 'visible' });
-	await page.waitForFunction(() => [...document.querySelectorAll('.chat-greeting-character')].every(element => getComputedStyle(element).opacity === '1'));
+	await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-chat-greeting]')).opacity === '1');
 	const longGreetingBox = await page.getByRole('heading', { level: 1 }).first().boundingBox();
 	assert.ok(longGreetingBox && longGreetingBox.x >= 0 && longGreetingBox.x + longGreetingBox.width <= 960 && longGreetingBox.height >= 70,
 		'长项目名在窄窗口应换行且不超出视口');
@@ -196,7 +197,7 @@ await page.route('https://tora.ohfun.online/models', route => route.fulfill({ st
 		const user = modelRequest?.messages.find(message => Array.isArray(message.content) && message.content.some(part => part.type === 'image_url'));
 		assert.match(user?.content.find(part => part.type === 'image_url')?.image_url?.url || '', /^data:image\/png;base64,/, '发往模型的图片必须是 data URL');
 	} finally { globalThis.fetch = previousFetch; }
-	// ToChat switches rows for both manual newlines and wrapping, then shrinks.
+	// Covey Chat switches rows for both manual newlines and wrapping, then shrinks.
 	await page.evaluate(() => localStorage.setItem('tora_tochat_source', 'custom'));
 	await page.goto(`${base}/tochat/${agentId}?task=chat`, {waitUntil:'domcontentloaded'});
 	const capsule = page.locator('.composer-shell[data-composer-variant="capsule"]');
@@ -230,8 +231,8 @@ await page.route('https://tora.ohfun.online/models', route => route.fulfill({ st
 	assert.equal(new URL(page.url()).pathname, `/tochat/${agentId}`, '候选字确认不能创建会话');
 	await chatEditor.fill(''); await expectRows(false);
 	// Free Doubao remains available without a subscription, only in chat.
-	await page.unroute('https://tora.ohfun.online/tochat/quota');
-	await page.route('https://tora.ohfun.online/tochat/quota', route => route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({enabled:true,models:[{id:'deepseek-flash',enabled:true},{id:'doubao-seed-2-1-lite-260915',enabled:true}],chatUnlimited:true,canUseAgent:false,remainingPercent:0,subscription:null,windows:[]})}));
+	await page.unroute('https://api.cogniticteam.com/tochat/quota');
+	await page.route('https://api.cogniticteam.com/tochat/quota', route => route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({enabled:true,models:[{id:'deepseek-flash',enabled:true},{id:'doubao-seed-2-1-lite-260915',enabled:true}],chatUnlimited:true,canUseAgent:false,remainingPercent:0,subscription:null,windows:[]})}));
 	await page.evaluate(() => localStorage.setItem('tora_tochat_source','official'));
 	await page.goto(`${base}/tochat/${agentId}?task=chat`, {waitUntil:'domcontentloaded'});
 	await page.getByRole('button',{name:'选择模型',exact:true}).click();
@@ -242,7 +243,7 @@ await page.route('https://tora.ohfun.online/models', route => route.fulfill({ st
 	await page.getByRole('button',{name:'选择模型',exact:true}).click();
 	await page.getByTestId('doubao-free-label').hover();
 	await page.locator('[data-slot="tooltip-content"]').waitFor({state:'visible'});
-	assert.equal(await page.getByRole('tooltip',{includeHidden:true}).textContent(),'仅限ToChat聊天模式使用，本模型永久免费，不消耗你的额度');
+	assert.equal(await page.getByRole('tooltip',{includeHidden:true}).textContent(),'仅限Covey Chat聊天模式使用，本模型永久免费，不消耗你的额度');
 	await page.waitForFunction(()=>{const tip=document.querySelector('[data-slot="tooltip-content"]');return tip&&getComputedStyle(tip).opacity==='1';});
 	await page.screenshot({path:'/tmp/tora-doubao-chat-picker.png'});
 	await page.getByRole('menuitemradio',{name:'DeepSeek Flash',exact:true}).hover();

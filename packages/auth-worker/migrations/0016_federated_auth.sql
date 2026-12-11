@@ -1,0 +1,11 @@
+CREATE TABLE IF NOT EXISTS federated_account_contacts (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, email TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS google_identities (subject TEXT PRIMARY KEY, user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE, email TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS google_auth_challenges (id TEXT PRIMARY KEY, nonce_hash TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS google_auth_challenge_expiry ON google_auth_challenges(expires_at);
+CREATE TABLE IF NOT EXISTS federated_signups (token_hash TEXT PRIMARY KEY, provider TEXT NOT NULL CHECK(provider IN ('apple','google','github','qq')), subject TEXT NOT NULL, email TEXT NOT NULL, expires_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS federated_signup_expiry ON federated_signups(expires_at);
+CREATE INDEX IF NOT EXISTS federated_signup_identity ON federated_signups(provider,subject);
+CREATE TABLE IF NOT EXISTS github_identities (subject TEXT PRIMARY KEY, user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE, email TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS qq_identities (subject TEXT PRIMARY KEY, user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE, email TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS github_auth_flows (state_hash TEXT PRIMARY KEY, handoff_hash TEXT NOT NULL, code_verifier TEXT NOT NULL, expires_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS github_auth_flow_expiry ON github_auth_flows(expires_at);

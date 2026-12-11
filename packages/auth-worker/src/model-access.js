@@ -1,4 +1,9 @@
 import {MODEL_MINIMUM_PLAN,hasModelSubscription} from '../../core/src/model-access.js';
+
+export const OFFICIAL_WORK_MINIMUM_PLAN = 'pro';
+export const hasOfficialWorkSubscription = subscription =>
+  hasModelSubscription('deepseek-flash', subscription, OFFICIAL_WORK_MINIMUM_PLAN);
+
 export async function readDeepSeekTrial(db,userId){
  const row=await db.prepare('SELECT limit_turns,(SELECT COUNT(*) FROM model_trial_turns WHERE user_id=?) AS used FROM model_trial_accounts WHERE user_id=?').bind(userId,userId).first();
  return {model:'deepseek-flash',total:row?.limit_turns||0,used:row?.used||0,remaining:Math.max(0,(row?.limit_turns||0)-(row?.used||0))};

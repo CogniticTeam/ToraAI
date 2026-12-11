@@ -1,7 +1,6 @@
 import { Check, ChevronDown, Plus, Trash2 } from 'lucide-react';
 
 import type { AgentView, ChannelBinding, SessionScope } from '@/api';
-import { AgentSelect } from '@/components/select/AgentSelect';
 import { Button } from '@/components/ui/button';
 import {
 	DropdownMenu,
@@ -85,19 +84,7 @@ export function BindingsEditor({ value, onChange, agents }: Props) {
 
 	// Agent + session-scope selects, shared by every rule and the fallback.
 	const targets = (binding: ChannelBinding, i: number) => (
-		<div className="grid grid-cols-2 gap-2.5">
-			<div className="flex flex-col gap-1">
-				<span className="text-xs text-muted-foreground">
-					{t('channel.binding.routeTo')}
-				</span>
-				<AgentSelect
-					size="default"
-					className="w-full"
-					agents={agents}
-					value={binding.agent_id || null}
-					onChange={(id) => update(i, { agent_id: id })}
-				/>
-			</div>
+		<div className="grid grid-cols-1 gap-2.5">
 			<div className="flex flex-col gap-1">
 				<span className="text-xs text-muted-foreground">{t('channel.binding.scope')}</span>
 				<ScopeSelect

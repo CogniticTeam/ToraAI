@@ -11,15 +11,15 @@ with sync_playwright() as p:
     page = browser.new_page(viewport={'width': 1440, 'height': 960}, locale='zh-CN')
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
-    page.add_init_script('const base=' + json.dumps(BASE) + ''';localStorage.setItem('server_url',base);localStorage.setItem('username','mode-test');localStorage.setItem('tora_auth_token','tochat-test-login');localStorage.setItem('tora_auth_api','https://tora.ohfun.online');localStorage.setItem('tora_language_preference','zh');localStorage.setItem('tora:first-run:intro:v1','1');localStorage.setItem('tora:first-run:tour:v1','1');localStorage.setItem('tora:first-use-consent:v1',JSON.stringify({terms:true,privacy:true,crossBorder:true}));''')
+    page.add_init_script('const base=' + json.dumps(BASE) + ''';localStorage.setItem('server_url',base);localStorage.setItem('username','mode-test');localStorage.setItem('tora_auth_token','tochat-test-login');localStorage.setItem('tora_auth_api','https://api.cogniticteam.com');localStorage.setItem('tora_language_preference','zh');localStorage.setItem('tora:first-run:intro:v1','1');localStorage.setItem('tora:first-run:tour:v1','1');localStorage.setItem('tora:first-use-consent:v1',JSON.stringify({terms:true,privacy:true,crossBorder:true}));''')
     def cloud(route):
-        path = route.request.url.split('ohfun.online', 1)[1].split('?')[0]
+        path = route.request.url.split('cogniticteam.com', 1)[1].split('?')[0]
         body = {'id': 1, 'username': 'mode-test'} if path == '/auth/me' else {'enabled': True, 'chatRemaining': 150, 'workDailyRemaining': 1000000, 'workWeeklyRemaining': 10000000} if path == '/tochat/quota' else {'models': []} if path == '/models' else {'messages': [], 'unread': 0} if path == '/account/messages' else {}
         if path == '/models':
             body = {'models': [{'id': 'fixture-custom', 'provider': 'custom', 'model': 'fixture-vision', 'baseURL': 'https://fixture.test/v1', 'apiKey': 'fixture-custom-key', 'enabled': True, 'vision': True}]}
         route.fulfill(status=200, content_type='application/json', body=json.dumps(body))
-    page.route('https://tora.ohfun.online/**', cloud)
-    page.route_web_socket('wss://tora.ohfun.online/account/events*', lambda socket: socket.send(json.dumps({'type': 'ready'})))
+    page.route('https://api.cogniticteam.com/**', cloud)
+    page.route_web_socket('wss://api.cogniticteam.com/account/events*', lambda socket: socket.send(json.dumps({'type': 'ready'})))
     page.goto(BASE + '/chat', wait_until='networkidle')
     page.locator('#tour-chat-textarea').wait_for()
     page.wait_for_timeout(400)
@@ -28,7 +28,7 @@ with sync_playwright() as p:
     original_style = page.locator('#tour-chat-input').evaluate('(el)=>{const s=getComputedStyle(el);return [s.borderRadius,s.padding,s.minHeight]}')
     assert page.locator('.composer-context').count() == 1
     page.get_by_test_id('application-mode-switcher').click()
-    page.get_by_role('menuitem').filter(has_text='ToChat').click()
+    page.get_by_role('menuitem').filter(has_text='Covey Chat').click()
     page.get_by_role('heading', name='随时可以开始。', exact=True).first.wait_for()
     expect(page.get_by_test_id('tochat-page')).to_have_count(1)
     assert page.locator('.composer-context').count() == 0
@@ -54,7 +54,7 @@ with sync_playwright() as p:
     assert capsule.bounding_box()['height'] <= 60
     page.get_by_role('button', name='思考强度', exact=True).click()
     page.get_by_role('menuitemradio', name='最大', exact=True).click()
-    page.locator('input[type=file]').set_input_files('/Users/zhenxun/Tora/packages/desktop/frontend/src/assets/providers/site-apiyi.png')
+    page.locator('input[type=file]').set_input_files(str(Path(__file__).resolve().parents[1] / 'packages/desktop/frontend/src/assets/providers/site-bigmodel.png'))
     page.locator('#tour-chat-textarea').fill('请回复一个短句')
     page.get_by_role('button', name='发送', exact=True).click()
     page.get_by_text('隔离链路已通过', exact=False).wait_for(timeout=20000)
@@ -122,7 +122,7 @@ with sync_playwright() as p:
     expect(page.get_by_text('工作：10,000,000 / 1000 万 Token（周）', exact=True)).to_be_visible()
     page.keyboard.press('Escape')
     page.get_by_test_id('application-mode-switcher').click()
-    page.get_by_role('menuitem').filter(has_text='ToCode').click()
+    page.get_by_role('menuitem').filter(has_text='Covey Code').click()
     page.wait_for_url('**/chat/**')
     assert page.get_by_test_id('tochat-page').count() == 0
     assert page.get_by_role('button', name='写入验证文件', exact=True).count() == 0
@@ -134,7 +134,7 @@ with sync_playwright() as p:
     page.locator('#tochat-model-source').select_option('custom')
     page.get_by_role('button', name='返回 Tora', exact=True).click()
     page.get_by_test_id('application-mode-switcher').click()
-    page.get_by_role('menuitem').filter(has_text='ToChat').click()
+    page.get_by_role('menuitem').filter(has_text='Covey Chat').click()
     expect(page.get_by_test_id('tochat-page')).to_have_count(1)
     expect(page.get_by_role('button', name='官方模型额度', exact=True)).to_contain_text('自定义模型')
     assert page.get_by_role('button', name='思考强度', exact=True).count() == 0

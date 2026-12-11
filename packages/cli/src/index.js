@@ -1,25 +1,28 @@
 #!/usr/bin/env node
 // Tora CLI 入口：交互 REPL / 一次性任务 / 配置管理 / 会话管理
 import { parseArgs } from 'node:util';
-import { runRepl, runOneShot } from './repl.js';
-import { loadConfig } from '../../core/src/config.js';
+import { existsSync } from 'node:fs';
+import { runRepl, runOneShot, PERMISSION_MODES } from './repl.js';
+import { CONFIG_PATH, loadConfig } from '../../core/src/config.js';
+import { API_PROTOCOLS } from '../../core/src/api-protocols.js';
 import { listSessions } from '../../core/src/session.js';
 import { builtinTools } from '../../core/src/tools/builtin.js';
 import { createRequire } from 'node:module';
 
-const VERSION = '0.1.0';
+const require = createRequire(import.meta.url);
+const { version: VERSION } = require('../package.json');
 
-const { values, positionals } = parseArgs({
-  allowPositionals: true,
-  options: {
-    model: { type: 'string', short: 'm' },
-    'base-url': { type: 'string' },
-    'api-key': { type: 'string' },
-    list: { type: 'boolean' },
-    help: { type: 'boolean', short: 'h' },
-    version: { type: 'boolean', short: 'v' }
-  }
-});
+const CLI_OPTIONS = {
+  model: { type: 'string', short: 'm' },
+  'base-url': { type: 'string' },
+  'api-key': { type: 'string' },
+  session: { type: 'string', short: 's' },
+  protocol: { type: 'string' },
+  permission: { type: 'string', short: 'p' },
+  list: { type: 'boolean' },
+  help: { type: 'boolean', short: 'h' },
+  version: { type: 'boolean', short: 'v' }
+};
 
 function printHelp() {
   console.log(`Tora v${VERSION} — 低 token 终端 Agent
@@ -27,6 +30,9 @@ function printHelp() {
 用法:
   tora                   交互式 REPL
   tora "任务描述"        一次性执行任务（默认 bypass 权限）
+  tora -                 从标准输入读取任务（管道输入，Ctrl+D 结束）
+  tora -s <id> "任务"    在已有会话中继续一次性任务
+  tora -s <id>           恢复已有会话并进入交互式 REPL
   tora config            配置向导（模型接入）
   tora config --list     查看当前配置
   tora sessions          列出历史会话
@@ -35,12 +41,15 @@ function printHelp() {
 
 选项:
   -m, --model <name>       覆盖模型名（本次生效）
+  -s, --session <id>       恢复会话（支持唯一 ID 前缀）
+  --protocol <name>        API 协议：openai_chat / openai_responses / anthropic_messages / gemini_generate
+  -p, --permission <mode>  覆盖权限模式：default / accept_edits / explore / bypass / dont_ask
   --base-url <url>         覆盖 baseURL（任何 OpenAI 兼容接口）
   --api-key <key>          覆盖 apiKey
   -h, --help               帮助
   -v, --version            版本
 
-环境变量: TORA_BASE_URL / TORA_API_KEY / TORA_MODEL
+环境变量: TORA_BASE_URL / TORA_API_KEY / TORA_MODEL / TORA_PROTOCOL
           （优先级高于配置文件；TORA_HOME 可指定数据目录）
 
 REPL 内命令:
@@ -65,7 +74,15 @@ REPL 内命令:
           自定义命令（支持 $ARGUMENTS 占位），然后在 REPL 里直接 /<名字> 使用。`);
 }
 
+async function readStandardInput() {
+  process.stdin.setEncoding('utf8');
+  let content = '';
+  for await (const chunk of process.stdin) content += chunk;
+  return content.trim();
+}
+
 async function main() {
+  const { values, positionals } = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: CLI_OPTIONS });
   const cmd = positionals[0];
   if (values.help || cmd === 'help') return printHelp();
   if (values.version) return console.log(`tora ${VERSION}`);
@@ -75,6 +92,18 @@ async function main() {
   if (values.model) cfg.model = values.model;
   if (values['base-url']) cfg.baseURL = values['base-url'];
   if (values['api-key']) cfg.apiKey = values['api-key'];
+  if (values.protocol) {
+    if (!API_PROTOCOLS.some((protocol) => protocol.id === values.protocol)) {
+      throw new Error(`未知 API 协议「${values.protocol}」。可选：${API_PROTOCOLS.map((protocol) => protocol.id).join(' / ')}`);
+    }
+    cfg.protocol = values.protocol;
+  }
+  if (values.permission) {
+    if (!PERMISSION_MODES.includes(values.permission)) {
+      throw new Error(`未知权限模式「${values.permission}」。可选：${PERMISSION_MODES.join(' / ')}`);
+    }
+    cfg.permissionMode = values.permission;
+  }
 
   if (cmd === 'config' && values.list) {
     const { listConfig } = await import('./config-wizard.js');
@@ -106,11 +135,25 @@ async function main() {
     return;
   }
 
-  if (cmd) return runOneShot(cfg, positionals.join(' ')); // 一次性任务
-  return runRepl(cfg);
+  const options = { sessionId: values.session };
+  const needsInitialConfig = !cmd && !values.session && !existsSync(CONFIG_PATH) && !cfg.apiKey
+    && !/localhost|127\.0\.0\.1/.test(cfg.baseURL) && process.stdin.isTTY && process.stdout.isTTY;
+  if (needsInitialConfig) {
+    const { runConfigWizard } = await import('./config-wizard.js');
+    const configured = await runConfigWizard();
+    if (!configured) return;
+    Object.assign(cfg, configured);
+  }
+  if (cmd === '-') {
+    if (positionals.length !== 1) throw new Error('使用 `-` 从标准输入读取时，不能再附加任务参数');
+    return runOneShot(cfg, await readStandardInput(), options);
+  }
+  if (cmd) return runOneShot(cfg, positionals.join(' '), options); // 一次性任务
+  return runRepl(cfg, options);
 }
 
 main().catch((e) => {
   console.error(`\x1b[31m错误: ${e.message}\x1b[0m`);
-  process.exit(1);
+  console.error('运行 `tora --help` 查看用法。');
+  process.exitCode = 1;
 });

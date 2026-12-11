@@ -53,7 +53,7 @@ function linuxBubblewrap() {
 /** 返回 shell 的启动包装及临时目录；不可执行沙箱时抛错，绝不静默降级。 */
 export function prepareShellSandbox(cwd, sandbox = {}) {
   if (!sandbox.enabled) return { executable: null, args: [], env: {}, cleanup: () => {} };
-  const scratch = realpathAllowMissing(mkdtempSync(join(tmpdir(), 'tora-shell-')));
+  const scratch = realpathAllowMissing(mkdtempSync(join(sandbox.scratchParent || tmpdir(), 'tora-shell-')));
   const roots = [...new Set((sandbox.roots?.length ? sandbox.roots : [cwd]).map(realpathAllowMissing))];
   const cleanup = () => rmSync(scratch, { recursive: true, force: true });
   const env = {

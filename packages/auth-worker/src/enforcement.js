@@ -1,7 +1,7 @@
 import {publishAccountEvent} from './account-events.js';
 
 export const POLICY_VERSION='2026-10-11.1';
-export const POLICY_URL='https://ohfun.online/policies/agent-model-usage/';
+export const POLICY_URL='https://cogniticteam.com/policies/agent-model-usage/';
 export const DAY=86400000;
 export const FAIR_USE_LIMITS=Object.freeze({requests:600,newTurns:60,limitedRequests:120,limitedTurns:6,incidentCooldown:10*60000});
 const schema=[

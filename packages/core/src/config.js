@@ -1,5 +1,6 @@
 // Tora 配置管理：~/.tora/config.json + 环境变量覆盖
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, renameSync, rmSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { resolveDataDirectory } from './legacy-migration.js';
 
@@ -15,14 +16,13 @@ export const DEFAULT_CONFIG = {
   baseURL: 'https://api.openai.com/v1',
   apiKey: '',
   model: 'gpt-4o-mini',
+  protocol: 'openai_chat',
   // 低 token 策略参数
   maxTokensBudget: 24000,      // 上下文 token 预算（估算值），超过即触发驱逐/压缩
   toolOutputLimit: 6000,       // 单个工具输出最大字符数（超出截断）
   maxTurns: 40,                // 单次任务最大 Agent 循环轮数
   temperature: null,           // null = 不发送
   systemPrompt: null,          // null = 使用内置默认（紧凑型）
-  catgirlLanguagePackInstalled: false,
-  catgirlPersonaEnabled: false,
   // ---- 安全 ----
   // 路径沙箱默认只允许工作目录；确需额外目录时在这里显式放行（绝对路径数组）
   allowedRoots: [],
@@ -79,10 +79,9 @@ export const DEFAULT_CONFIG = {
     max_rounds: 2,
     min_turns: 3,
     checklist: [
-      '所有工具调用都成功（ok=true）还是有被拒绝/失败的？',
-      '工具调用序列与任务目标匹配吗？有没有多余或遗漏的步骤？',
-      '最终答复与任务目标直接对应吗？',
-      '如果做了代码修改，有没有考虑构建/类型检查/测试？'
+      '当前交付是否满足用户的输入、输出、错误处理和边界要求？请用具体反例标出仍存在的缺陷。',
+      '最近一次检查覆盖了什么行为？检查后是否又修改了相关文件？',
+      '最终答复是否准确反映已经完成、仍有问题和未经验证的部分？'
     ]
   },
   // ---- 结构化输出（JSON Schema 约束）----
@@ -102,9 +101,10 @@ export function loadConfig() {
   const envKey = process.env.TORA_API_KEY;
   const envModel = process.env.TORA_MODEL;
   if (envBase) cfg.baseURL = envBase;
+  else if (process.env.OPENAI_BASE_URL && !file.baseURL) cfg.baseURL = process.env.OPENAI_BASE_URL;
   if (envKey) cfg.apiKey = envKey;
   if (envModel) cfg.model = envModel;
-  else if (process.env.OPENAI_BASE_URL && !file.baseURL) cfg.baseURL = process.env.OPENAI_BASE_URL;
+  if (process.env.TORA_PROTOCOL) cfg.protocol = process.env.TORA_PROTOCOL;
   if (process.env.OPENAI_API_KEY && !file.apiKey && !envKey) cfg.apiKey = process.env.OPENAI_API_KEY;
   return cfg;
 }
@@ -117,7 +117,13 @@ export function saveConfig(patch) {
   }
   const next = { ...cur, ...clean };
   mkdirSync(TORA_DIR, { recursive: true });
-  writeFileSync(CONFIG_PATH, JSON.stringify(next, null, 2));
+  const temporary = `${CONFIG_PATH}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temporary, JSON.stringify(next, null, 2), { mode: 0o600, flag: 'wx' });
+    renameSync(temporary, CONFIG_PATH);
+  } finally {
+    try { rmSync(temporary, { force: true }); } catch { /* The active configuration is already safe. */ }
+  }
   return next;
 }
 
@@ -129,7 +135,7 @@ export function syncEffectiveModel() {
     (m) => m.enabled && !m.isOfficial && !String(m.baseURL || '').includes('/official/v1'),
   );
   if (active) {
-    return saveConfig({ baseURL: active.baseURL, apiKey: active.apiKey, model: active.model });
+    return saveConfig({ baseURL: active.baseURL, apiKey: active.apiKey, model: active.model, protocol: active.protocol || 'openai_chat' });
   }
   return cfg;
 }

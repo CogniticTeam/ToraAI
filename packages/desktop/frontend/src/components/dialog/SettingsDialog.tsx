@@ -1,45 +1,42 @@
-// Tora 设置窗口（参考 WorkBuddy 布局：左侧分类导航 + 右侧内容面板）。
+// CoCode 设置窗口（参考 WorkBuddy 布局：左侧分类导航 + 右侧内容面板）。
 // 不暴露后端连接配置——连接由 Electron 壳层/启动参数管理。
 // 模型板块为三层结构（参考 WorkBuddy）：
 //   列表（表格：模型/服务商/操作） → 添加模型弹窗（服务商网格） → 通过服务商添加表单
 
 import {
-  AudioWaveform, BotMessageSquare, Box, Brain, ChartColumn, ChevronLeft, ChevronRight, CircleDot, Cloud, CloudDrizzle,
-  Cpu, Database, ExternalLink, Flame, Gauge, Import, Info, Layers, Loader2, Moon,
-  Palette, Pencil, Plus, Repeat, Settings2, Shuffle, Smartphone, SquareTerminal, Trash2, UserRound, Waves, X, Zap
+  AudioWaveform, Box, Brain, ChartColumn, ChevronLeft, ChevronRight, CircleDot, Cloud, CloudDrizzle,
+  Cpu, CreditCard, Database, ExternalLink, Flame, Gauge, Info, LaptopMinimal, Layers, Loader2, Microchip, Moon, Mountain,
+  Pencil, Plus, Puzzle, Rocket, Search, Settings2, Shuffle, Smartphone, Sparkles, SquareTerminal, Sun, Trash2, TriangleAlert, UserRound, Users, Waves, Wind, X, Zap
 } from 'lucide-react';
 import { Dialog as SettingsPrimitive } from 'radix-ui';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { agentApi, type AgentView } from '@/api';
+import { normalizeProtocol, protocolsForProvider } from '../../../../../core/src/api-protocols.js';
+import { PROVIDER_PRESETS, type ProviderPreset } from '../../../../../core/src/provider-presets.js';
+import { codexApi, CODEX_PROVIDER } from '@/api/codex';
+import { getDesktopPluginBridge } from '@/api/desktopPlugins';
 import { AccountSection } from '@/components/dialog/AccountSection';
-import { CatgirlPersonaSection } from '@/components/dialog/CatgirlPersonaSection';
-import { LanguageFlag } from '@/components/dialog/LanguageFlag';
+import { CodexSubscriptionView } from '@/components/dialog/CodexSubscriptionView';
+import { DesktopPluginSection } from '@/components/dialog/DesktopPluginSection';
+import { LanguageDialog } from '@/components/dialog/LanguageDialog';
 import { MemorySection } from '@/components/dialog/MemorySection';
-import {QuotaSection} from '@/components/dialog/QuotaSection';
-import { ThemeSection } from '@/components/dialog/ThemeSection';
-import { ToChatModelSource } from '@/components/dialog/ToChatModelSource';
+import { QuotaSection } from '@/components/dialog/QuotaSection';
+import { SubscriptionSection } from '@/components/dialog/SubscriptionSection';
 import { UsageSection } from '@/components/dialog/UsageSection';
-import { WindowDragRegion } from '@/components/layout/WindowDragRegion';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DropdownSelect } from '@/components/ui/dropdown-select';
+import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
-import { ReleaseNotesDialog } from '@/components/updates/ReleaseNotesDialog';
 import { AVAILABLE_MODELS_KEY } from '@/hooks/useAvailableModels';
-import i18n, { availableLanguageOptions, normalizeLanguage, setAppLanguage } from '@/i18n';
+import { CHAT_WIDTHS, type ChatWidth, useChatWidth } from '@/hooks/useChatWidth';
+import { useTheme } from '@/hooks/useTheme';
+import type { ThemePreference } from '@/hooks/useTheme';
+import i18n, { LANGUAGE_OPTIONS, normalizeLanguage } from '@/i18n';
 import { useTranslation } from '@/i18n/useI18n';
-import { useCatgirlSettings } from '@/lib/catgirl';
-import {normalizeSettingsSection,type SettingsSection} from '@/lib/openSettings';
+import { normalizeSettingsSection, type SettingsSection } from '@/lib/openSettings';
 import { PROVIDER_ICONS } from '@/lib/providerIcons';
 import { queryClient } from '@/lib/query-client';
-import { releaseNotesBridge, type ReleaseNotes } from '@/lib/releaseNotes';
-import {
-	getSearchEngine,
-	isSearchEngineId,
-	saveSearchEngine,
-	SEARCH_ENGINES,
-	type SearchEngineId,
-} from '@/lib/searchEngine';
 import {
 	clearCustomSound,
 	getCustomSound,
@@ -50,7 +47,6 @@ import {
 	type SoundKind,
 	type SoundSettings,
 } from '@/lib/sound';
-import { setSystemMessageNotificationsEnabled, systemMessageNotificationsEnabled } from '@/lib/systemNotifications';
 import { getToken } from '@/utils/authStore';
 import { cloudFetch, syncLocalModelMirror } from '@/utils/modelSync';
 
@@ -68,8 +64,14 @@ const apiUrl = (p: string) => `${apiBase()}${p}`;
 
 type Section = SettingsSection;
 
+type RuntimeBehavior = {
+	maxTokensBudget: number;
+	toolOutputLimit: number;
+	maxTurns: number;
+};
+
 type UpdateResult = {
-	status: 'available' | 'development' | 'downloading' | 'ready' | 'ui-ready' | 'error' | 'unavailable' | 'up-to-date';
+	status: 'available' | 'development' | 'downloading' | 'error' | 'unavailable' | 'up-to-date';
 	version?: string;
 	message?: string;
 };
@@ -80,115 +82,81 @@ function getUpdateBridge(): UpdateBridge | null {
 	return (window as unknown as { toraWindow?: UpdateBridge }).toraWindow ?? null;
 }
 
-const SECTIONS: { key: Section; label: string; icon: typeof Settings2 }[] = [
-	{ key: 'account', label: 'settings.sections.account', icon: UserRound },
-	{ key: 'general', label: 'settings.sections.general', icon: Settings2 },
-	{ key: 'theme', label: 'settings.sections.theme', icon: Palette },
-	{ key: 'quota', label: 'quotaSettings.title', icon: Gauge },
-	{ key: 'usage', label: 'settings.sections.usage', icon: ChartColumn },
-	{ key: 'agent', label: 'settings.sections.agent', icon: BotMessageSquare },
-	{ key: 'model', label: 'settings.sections.model', icon: Cpu },
-	{ key: 'memory', label: 'settings.sections.memory', icon: Brain },
-	{ key: 'data', label: 'settings.sections.data', icon: Database },
-	{ key: 'about', label: 'settings.sections.about', icon: Info },
+/**
+ * 参考 Trae Agent 的 YAML 执行配置，把常用的上下文、工具输出和迭代上限
+ * 收敛成三个可理解的一键档位；用户仍可在下面逐项微调。
+ */
+const RUNTIME_PRESETS: ReadonlyArray<{
+	id: 'fast' | 'balanced' | 'deep';
+	values: RuntimeBehavior;
+}> = [
+	{ id: 'fast', values: { maxTokensBudget: 12000, toolOutputLimit: 3000, maxTurns: 20 } },
+	{ id: 'balanced', values: { maxTokensBudget: 24000, toolOutputLimit: 6000, maxTurns: 40 } },
+	{ id: 'deep', values: { maxTokensBudget: 48000, toolOutputLimit: 12000, maxTurns: 80 } },
 ];
 
-// 服务商预设：Anthropic 走原生 Messages API，其余走 OpenAI 兼容接口；keyUrl = 官网密钥页
-interface ProviderDef {
-	key: string;
-	label: string;
-	baseURL: string;
-	needKey?: boolean; // 缺省 = 需要 Key；仅本地服务显式传 false
-	keyUrl?: string;
+/** Nav order and grouping; a hairline separates each group, as in Claude's settings. */
+const SECTIONS: { key: Section; label: string; icon: typeof Settings2; group: number }[] = [
+	{ key: 'account', label: 'settings.sections.account', icon: UserRound, group: 0 },
+	{ key: 'subscription', label: 'subscription.pageTitle', icon: CreditCard, group: 0 },
+	{ key: 'quota', label: 'quotaSettings.title', icon: Gauge, group: 0 },
+	{ key: 'usage', label: 'settings.sections.usage', icon: ChartColumn, group: 0 },
+	{ key: 'general', label: 'settings.sections.general', icon: Settings2, group: 1 },
+	{ key: 'model', label: 'settings.sections.model', icon: Cpu, group: 1 },
+	{ key: 'memory', label: 'settings.sections.memory', icon: Brain, group: 1 },
+	{ key: 'plugins', label: 'integrations.title', icon: Puzzle, group: 2 },
+	{ key: 'data', label: 'settings.sections.data', icon: Database, group: 2 },
+	{ key: 'developer', label: 'settings.advanced.title', icon: SquareTerminal, group: 2 },
+	{ key: 'about', label: 'settings.sections.about', icon: Info, group: 3 },
+];
+
+interface ProviderDef extends ProviderPreset {
 	icon: typeof Box;
 	color: string;
 }
 
-// Provider shape without i18n labels — labels are looked up at render time
-// so `t()` (which is only available inside React) can fill them.
-type ProviderDefBase = Omit<ProviderDef, 'label'>;
-
-const PROVIDER_DEFS: ProviderDefBase[] = [
-	{ key: 'custom', baseURL: '', needKey: true, icon: Box, color: 'bg-foreground text-background' },
-	{ key: 'openai', baseURL: 'https://api.openai.com/v1', keyUrl: 'https://platform.openai.com/api-keys', icon: BotMessageSquare, color: 'bg-foreground text-background' },
-	{ key: 'google', baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai', keyUrl: 'https://aistudio.google.com/apikey', icon: Cloud, color: 'bg-foreground text-background' },
-	{ key: 'anthropic', baseURL: 'https://api.anthropic.com/v1', keyUrl: 'https://console.anthropic.com/settings/keys', icon: Brain, color: 'bg-foreground text-background' },
-	{ key: 'deepseek', baseURL: 'https://api.deepseek.com/v1', keyUrl: 'https://platform.deepseek.com/api_keys', icon: Waves, color: 'bg-blue-500 text-white' },
-	{ key: 'volcengine', baseURL: 'https://ark.cn-beijing.volces.com/api/v3', keyUrl: 'https://console.volcengine.com/ark', icon: Flame, color: 'bg-indigo-500 text-white' },
-	{ key: 'minimax-cn', baseURL: 'https://api.minimax.chat/v1', keyUrl: 'https://platform.minimaxi.com', icon: AudioWaveform, color: 'bg-rose-500 text-white' },
-	{ key: 'minimax-global', baseURL: 'https://api.minimax.io/v1', keyUrl: 'https://www.minimax.io', icon: AudioWaveform, color: 'bg-rose-400 text-white' },
-	{ key: 'bigmodel', baseURL: 'https://open.bigmodel.cn/api/paas/v4', keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys', icon: Zap, color: 'bg-sky-500 text-white' },
-	{ key: 'dashscope', baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1', keyUrl: 'https://bailian.console.aliyun.com', icon: Cloud, color: 'bg-orange-500 text-white' },
-	{ key: 'mimo', baseURL: 'https://api.xiaomimimo.com/v1', keyUrl: 'https://www.xiaomimimo.com', icon: Smartphone, color: 'bg-stone-500 text-white' },
-	{ key: 'siliconflow', baseURL: 'https://api.siliconflow.cn/v1', keyUrl: 'https://cloud.siliconflow.cn/account/ak', icon: Layers, color: 'bg-violet-500 text-white' },
-	{ key: 'stepfun', baseURL: 'https://api.stepfun.com/v1', keyUrl: 'https://platform.stepfun.com/interface-key', icon: Zap, color: 'bg-foreground text-background' },
-	{ key: 'stepfun-global', baseURL: 'https://api.stepfun.ai/v1', keyUrl: 'https://platform.stepfun.ai/interface-key', icon: Zap, color: 'bg-foreground text-background' },
-	{ key: 'zai', baseURL: 'https://api.z.ai/api/paas/v4', keyUrl: 'https://z.ai', icon: Zap, color: 'bg-zinc-800 text-white' },
-	{ key: 'openrouter', baseURL: 'https://openrouter.ai/api/v1', keyUrl: 'https://openrouter.ai/keys', icon: Shuffle, color: 'bg-blue-600 text-white' },
-	{ key: 'apiyi', baseURL: 'https://api.apiyi.com/v1', keyUrl: 'https://api.apiyi.com/token', icon: Layers, color: 'bg-blue-600 text-white' },
-	{ key: 'shuliuyun', baseURL: 'https://shuliuyun.com/v1', keyUrl: 'https://shuliuyun.com/console', icon: Layers, color: 'bg-blue-600 text-white' },
-	{ key: 'kimi-cn', baseURL: 'https://api.moonshot.cn/v1', keyUrl: 'https://platform.moonshot.cn/console/api-keys', icon: Moon, color: 'bg-neutral-800 text-white' },
-	{ key: 'kimi-global', baseURL: 'https://api.moonshot.ai/v1', keyUrl: 'https://platform.moonshot.ai/console/api-keys', icon: Moon, color: 'bg-neutral-700 text-white' },
-	{ key: 'byteplus', baseURL: 'https://ark.ap-southeast.bytepluses.com/api/v3', keyUrl: 'https://www.byteplus.com', icon: Repeat, color: 'bg-blue-700 text-white' },
-	{ key: 'hunyuan', baseURL: 'https://api.hunyuan.cloud.tencent.com/v1', keyUrl: 'https://console.cloud.tencent.com/hunyuan', icon: CloudDrizzle, color: 'bg-cyan-500 text-white' },
-	{ key: 'ppio', baseURL: 'https://api.ppinfra.com/v3/openai', keyUrl: 'https://ppinfra.com', icon: CircleDot, color: 'bg-emerald-500 text-white' },
-	{ key: 'ollama', baseURL: 'http://127.0.0.1:11434/v1', needKey: false, icon: SquareTerminal, color: 'bg-stone-700 text-white' },
-];
-
-// Brand-name providers are universal in English; the China-specific ones
-// (火山引擎 / 阿里云 / etc.) get i18n'd via modelSection.providers.<key>.
-// Ollama's "(本地)" suffix is locale-aware.
-const BRAND_LABEL_KEYS: Record<string, string | null> = {
-	custom: 'modelSection.providers.custom',
-	volcengine: 'modelSection.providers.volcengine',
-	dashscope: 'modelSection.providers.dashscope',
-	siliconflow: 'modelSection.providers.siliconflow',
-	shuliuyun: 'modelSection.providers.shuliuyun',
-	stepfun: 'modelSection.providers.stepfun',
-	'stepfun-global': 'modelSection.providers.stepfunGlobal',
-	hunyuan: 'modelSection.providers.hunyuan',
-	ollama: 'modelSection.providers.ollama',
-	// English-brand providers: no key, fall back to the hardcoded label below
-	openai: null,
-	google: null,
-	anthropic: null,
-	deepseek: null,
-	'minimax-cn': null,
-	'minimax-global': null,
-	bigmodel: null,
-	mimo: null,
-	zai: null,
-	openrouter: null,
-	apiyi: null,
-	'kimi-cn': null,
-	'kimi-global': null,
-	byteplus: null,
-	ppio: null,
-};
-const BRAND_LABELS: Record<string, string> = {
-	openai: 'OpenAI',
-	google: 'Google Gemini',
-	anthropic: 'Anthropic',
-	deepseek: 'DeepSeek',
-	'minimax-cn': 'MiniMax CN',
-	'minimax-global': 'MiniMax Global',
-	bigmodel: 'Bigmodel',
-	mimo: 'Xiaomi MIMO',
-	zai: 'Z.ai',
-	openrouter: 'OpenRouter',
-	apiyi: 'APIYI',
-	'kimi-cn': 'Kimi CN',
-	'kimi-global': 'Kimi Global',
-	byteplus: 'BytePlus',
-	ppio: 'PPIO',
+const PROVIDER_PRESENTATION: Record<string, Pick<ProviderDef, 'icon' | 'color'>> = {
+	openai: { icon: Box, color: 'bg-neutral-800 text-white' },
+	deepseek: { icon: Waves, color: 'bg-blue-500 text-white' },
+	'minimax-cn': { icon: AudioWaveform, color: 'bg-rose-500 text-white' },
+	'minimax-global': { icon: AudioWaveform, color: 'bg-rose-400 text-white' },
+	bigmodel: { icon: Zap, color: 'bg-sky-500 text-white' },
+	dashscope: { icon: Cloud, color: 'bg-orange-500 text-white' },
+	mimo: { icon: Smartphone, color: 'bg-stone-500 text-white' },
+	siliconflow: { icon: Layers, color: 'bg-violet-500 text-white' },
+	zai: { icon: Zap, color: 'bg-zinc-800 text-white' },
+	openrouter: { icon: Shuffle, color: 'bg-blue-600 text-white' },
+	'kimi-cn': { icon: Moon, color: 'bg-neutral-800 text-white' },
+	'kimi-global': { icon: Moon, color: 'bg-neutral-700 text-white' },
+	hunyuan: { icon: CloudDrizzle, color: 'bg-cyan-500 text-white' },
+	ppio: { icon: CircleDot, color: 'bg-emerald-500 text-white' },
+	// xAI / 阶跃星辰使用 providerIcons.ts 里的品牌图，以下为无品牌图时的兜底样式。
+	stepfun: { icon: Sparkles, color: 'bg-indigo-500 text-white' },
+	'stepfun-global': { icon: Sparkles, color: 'bg-indigo-400 text-white' },
+	qianfan: { icon: Cloud, color: 'bg-blue-600 text-white' },
+	spark: { icon: Flame, color: 'bg-sky-600 text-white' },
+	baichuan: { icon: Mountain, color: 'bg-amber-600 text-white' },
+	sensenova: { icon: Sparkles, color: 'bg-purple-600 text-white' },
+	xai: { icon: Box, color: 'bg-neutral-900 text-white' },
+	mistral: { icon: Wind, color: 'bg-orange-500 text-white' },
+	groq: { icon: Gauge, color: 'bg-orange-600 text-white' },
+	together: { icon: Users, color: 'bg-blue-700 text-white' },
+	fireworks: { icon: Rocket, color: 'bg-violet-700 text-white' },
+	cerebras: { icon: Cpu, color: 'bg-orange-700 text-white' },
+	nvidia: { icon: Microchip, color: 'bg-lime-600 text-white' },
+	cloudflare: { icon: Cloud, color: 'bg-orange-500 text-white' },
+	google: { icon: Box, color: 'bg-blue-500 text-white' },
+	anthropic: { icon: Box, color: 'bg-orange-600 text-white' },
+	ollama: { icon: SquareTerminal, color: 'bg-stone-700 text-white' },
+	custom: { icon: Box, color: 'bg-foreground text-background' },
 };
 
 function buildProviders(t: (key: string) => string): ProviderDef[] {
-	return PROVIDER_DEFS.map((p) => {
-		const keyPath = BRAND_LABEL_KEYS[p.key];
-		const label = keyPath ? t(keyPath) : BRAND_LABELS[p.key];
-		return { ...p, label };
-	});
+	return PROVIDER_PRESETS.map((p) => ({
+		...p,
+		...PROVIDER_PRESENTATION[p.key],
+		label: p.labelKey ? t(p.labelKey) : p.label,
+	}));
 }
 // Helper functions live inside ModelSection so they see the translated labels.
 
@@ -198,21 +166,25 @@ interface ModelItem {
 	label: string;
 	model: string;
 	baseURL: string;
+	protocol?: string;
 	enabled: boolean;
 	apiKeySet: boolean;
+	localOnly?: boolean;
 	/** apiKey 明文（仅云端下发，用于同步本地镜像；展示层不回显） */
 	apiKey?: string;
 	/** 视觉输入能力：true/false 强制开关；null = 按模型名自动判断 */
 	vision?: boolean | null;
+	/** CoCode 内置官方模型：不在设置界面展示，但需同步到本地镜像供 core 运行时使用 */
+	isOfficial?: boolean;
 }
 
-function ProviderIcon({ p, size = 'size-7', model }: { p: ProviderDef; size?: string; model?: string }) {
-	const src = PROVIDER_ICONS[model && /gemini/i.test(model) ? 'gemini' : p.key];
+function ProviderIcon({ p, size = 'size-7' }: { p: ProviderDef; size?: string }) {
+	const src = PROVIDER_ICONS[p.key];
 	if (src) {
-		// 服务商品牌图：白底圆角方块，黑白配色
+		// 官方品牌图：白底圆角方块，logo 原色
 		return (
 			<span className={`flex shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-white ${size}`}>
-				<img src={src} alt="" className={`${p.key === 'openai' ? 'size-full' : 'size-[72%]'} object-contain`} draggable={false} />
+				<img src={src} alt="" className="size-[72%] object-contain" draggable={false} />
 			</span>
 		);
 	}
@@ -234,19 +206,19 @@ function Row({
 	children?: React.ReactNode;
 }) {
 	return (
-		<div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-card px-5 py-4">
-			<div className="min-w-40 flex-1">
-				<div className="text-sm font-medium">{title}</div>
-				{description && <div className="mt-0.5 text-xs text-muted-foreground">{description}</div>}
+		<div data-settings-row className="flex min-h-14 items-center justify-between gap-6 border-b border-border py-3 last:border-b-0">
+			<div className="min-w-0">
+				<div className="text-sm text-foreground">{title}</div>
+				{description && <div className="mt-1 text-[13px] leading-5 text-muted-foreground">{description}</div>}
 			</div>
-			<div className="max-w-full shrink-0">{children}</div>
+			<div className="shrink-0">{children}</div>
 		</div>
 	);
 }
 
 // ==================== 模型板块（三层） ====================
 
-type ModelView = 'list' | 'picker' | 'form';
+type ModelView = 'list' | 'picker' | 'form' | 'codex';
 
 export function ModelSection() {
 	const { t } = useTranslation();
@@ -254,16 +226,21 @@ export function ModelSection() {
 	// by the dropdown, the picker grid, and the row-lookup helpers below.
 	const PROVIDERS = useMemo(() => buildProviders(t), [t]);
 	const GRID_PROVIDERS = useMemo(() => PROVIDERS.filter((p) => p.key !== 'custom'), [PROVIDERS]);
-	const getProvider = (key: string) => PROVIDERS.find((p) => p.key === key);
+	const getProvider = (key: string): ProviderDef | undefined => key === CODEX_PROVIDER
+		? { key: 'openai', label: 'Codex', baseURL: '', defaultModel: '', protocol: 'openai_chat', icon: Box, color: 'bg-foreground text-background' }
+		: PROVIDERS.find((p) => p.key === key);
+	const [codexBusy, setCodexBusy] = useState(false);
 	const [view, setView] = useState<ModelView>('list');
 	const [items, setItems] = useState<ModelItem[]>([]);
 	const [loading, setLoading] = useState(false);
 	const [listErr, setListErr] = useState<string | null>(null);
 	const [editingId, setEditingId] = useState<string | null>(null);
 	const loggedIn = !!getToken();
+	const listRequest = useRef(0);
 
 	// 表单层状态
-	const [fProvider, setFProvider] = useState('openai');
+	const [fProvider, setFProvider] = useState('deepseek');
+	const [fProtocol, setFProtocol] = useState('openai_chat');
 	const [fModel, setFModel] = useState('');
 	const [fKey, setFKey] = useState('');
 	const [fModels, setFModels] = useState<string[]>([]);
@@ -277,10 +254,15 @@ export function ModelSection() {
 	const [submitting, setSubmitting] = useState(false);
 
 	const fDef = getProvider(fProvider) ?? PROVIDERS[1];
-	const effBaseURL = fDef.key === 'custom' ? fBaseURL.trim() : fDef.baseURL;
+	// 自定义模型与地址需补全的预设（如 Cloudflare 的 {account_id}）允许编辑基础地址。
+	const baseURLEditable = fDef.key === 'custom' || !!fDef.editableBaseURL;
+	const effBaseURL = baseURLEditable ? fBaseURL.trim() : fDef.baseURL;
+	const hasBaseURLPlaceholder = (url: string) => /\{[^}]*\}/.test(url);
 
 	async function loadList(silent = false) {
+		const request = ++listRequest.current;
 		const token = getToken();
+		const current = () => request === listRequest.current && getToken() === token;
 		if (!silent) setLoading(true);
 		setListErr(null);
 		try {
@@ -289,45 +271,48 @@ export function ModelSection() {
 				setListErr(t('modelSection.errors.loginRequired'));
 				return;
 			}
-			const res = await cloudFetch('/models');
-			const body = await res.json();
-			if (getToken() !== token) return;
-			if (!res.ok) throw new Error(body?.detail || t('modelSection.errors.backend', { status: res.status }));
-			const models: ModelItem[] = body.models ?? [];
-			setItems(models);
-			await syncLocalMirror(models, token);
+			const [cloud, local] = await Promise.allSettled([
+				(async () => {
+					const res = await cloudFetch('/models', { signal: AbortSignal.timeout(10000) });
+					const body = await res.json();
+					if (!res.ok) throw new Error(body?.detail || t('modelSection.errors.backend', { status: res.status }));
+					return (Array.isArray(body.models) ? body.models : []).filter((m: ModelItem) => !m.isOfficial).map((model: ModelItem) => ({ ...model, localOnly: false })) as ModelItem[];
+				})(),
+				codexApi.status(),
+			]);
+			if (!current()) return;
+			const cloudModels = cloud.status === 'fulfilled' ? cloud.value : [];
+			setItems([...cloudModels, ...(local.status === 'fulfilled' ? local.value.models : [])]);
+			if (cloud.status === 'fulfilled') await syncLocalModelMirror(cloudModels, token);
+			else setListErr(cloud.reason instanceof Error ? cloud.reason.message : String(cloud.reason));
+			if (local.status === 'rejected') setListErr(t('codex.error'));
+			if (current()) void queryClient.invalidateQueries({ queryKey: AVAILABLE_MODELS_KEY });
 		} catch (e) {
-			setListErr(e instanceof Error ? e.message : String(e));
+			if (current()) setListErr(e instanceof Error ? e.message : String(e));
 		} finally {
-			if (!silent) setLoading(false);
-		}
-	}
-
-	/** 把完整自定义模型列表（含 apiKey）全量写进本地 config.modelList 镜像 */
-	async function syncLocalMirror(models: ModelItem[], token: string) {
-		try {
-			await syncLocalModelMirror(models, token);
-			queryClient.invalidateQueries({ queryKey: AVAILABLE_MODELS_KEY });
-		} catch {
-			// 本地镜像同步失败不阻塞云端展示（下次 loadList 会再试）
+			if (current()) setLoading(false);
 		}
 	}
 
 	useEffect(() => {
-		loadList();
+		const requestSequence = listRequest;
+		void loadList();
+		return () => { requestSequence.current++; };
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
 
 	// 按 baseURL + key 拉取模型列表（服务端代理，绕 CORS）
-	async function fetchModelList(base = effBaseURL, key = fKey, provider = fProvider) {
+	async function fetchModelList(base = effBaseURL, key = fKey, protocol = fProtocol) {
 		if (!base) return;
+		// 服务商没有 OpenAI 风格的模型列表接口：不发请求，直接手填模型 ID。
+		if (fDef.modelList === false) return;
+		if (hasBaseURLPlaceholder(base)) { setFModels([]); setFErr(t('modelSection.errors.baseUrlPlaceholder')); return; }
 		setFLoading(true);
 		setFErr(null);
 		try {
 			const res = await fetch(apiUrl('/admin/models'), {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ baseURL: base, apiKey: key, provider }),
+				method: 'POST', headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ baseURL: base, apiKey: key, provider: fDef.key, protocol }),
 			});
 			const body = await res.json();
 			if (!res.ok) throw new Error(body?.detail || t('modelSection.errors.backend', { status: res.status }));
@@ -351,27 +336,30 @@ export function ModelSection() {
 		const def = getProvider(key);
 		setEditingId(null);
 		setFProvider(key);
-		setFModel('');
+		setFProtocol(def?.protocol || 'openai_chat');
+		setFModel(def?.defaultModel || '');
 		setFKey('');
 		setFModels([]);
 		setFSelected(new Set());
 		setFErr(null);
-		setFShowAdvanced(key === 'custom');
+		setFShowAdvanced(key === 'custom' || !!def?.editableBaseURL);
 		setFBaseURL(key === 'custom' ? '' : def?.baseURL ?? '');
 		setFVision('auto');
 		setView('form');
 		// 本地服务无需 Key，进入表单即拉模型列表
-		if (def && def.needKey === false) fetchModelList(def.baseURL, '', def.key);
+		if (def && def.needKey === false) fetchModelList(def.baseURL, '', def.protocol);
 	}
 
 	function openEdit(item: ModelItem) {
+		if (item.localOnly) { setEditingId(item.id); setView('codex'); return; }
 		setEditingId(item.id);
 		setFProvider(item.provider);
+		setFProtocol(normalizeProtocol(item.protocol || getProvider(item.provider)?.protocol));
 		setFModel(item.model);
 		setFKey('');
 		setFModels(item.model ? [item.model] : []);
 		setFErr(null);
-		setFShowAdvanced(item.provider === 'custom');
+		setFShowAdvanced(item.provider === 'custom' || !!getProvider(item.provider)?.editableBaseURL);
 		setFBaseURL(item.baseURL);
 		setFVision(item.vision === true ? 'on' : item.vision === false ? 'off' : 'auto');
 		setView('form');
@@ -379,6 +367,7 @@ export function ModelSection() {
 
 	async function handleSubmit() {
 		if (!effBaseURL) return;
+		if (hasBaseURLPlaceholder(effBaseURL)) { setFErr(t('modelSection.errors.baseUrlPlaceholder')); return; }
 		const selected = [...fSelected];
 		const single = fModel.trim();
 		if (selected.length === 0 && !single) return;
@@ -388,7 +377,7 @@ export function ModelSection() {
 			const visionValue = fVision === 'auto' ? null : fVision === 'on';
 			if (editingId) {
 				// 编辑单条：走云端 PATCH
-				const payload: Record<string, unknown> = { model: single, baseURL: effBaseURL, vision: visionValue };
+				const payload: Record<string, unknown> = { model: single, baseURL: effBaseURL, protocol: fProtocol, vision: visionValue };
 				if (fKey.trim()) payload.apiKey = fKey.trim();
 				const res = await cloudFetch(`/models/${editingId}`, {
 					method: 'PATCH',
@@ -399,7 +388,7 @@ export function ModelSection() {
 			} else {
 				// 新增：多选批量 / 单填 —— 走云端 POST，apiKey 留空则云端复用同供应商已有 key
 				const models = selected.length ? selected : [single];
-				const payload: Record<string, unknown> = { models, baseURL: effBaseURL, provider: fDef.key, label: fDef.label, vision: visionValue };
+				const payload: Record<string, unknown> = { models, baseURL: effBaseURL, provider: fDef.key, label: fDef.label, protocol: fProtocol, vision: visionValue };
 				if (fKey.trim()) payload.apiKey = fKey.trim();
 				const res = await cloudFetch('/models', {
 					method: 'POST',
@@ -417,7 +406,27 @@ export function ModelSection() {
 		}
 	}
 
+	function codexChanged() {
+		void queryClient.invalidateQueries({ queryKey: AVAILABLE_MODELS_KEY });
+		return loadList(true);
+	}
+
+	async function updateCodexItem(item: ModelItem, enabled?: boolean) {
+		if (codexBusy) return;
+		setCodexBusy(true); setListErr(null);
+		try {
+			const status = await codexApi.status();
+			const models = enabled === undefined ? status.models.filter(model => model.model !== item.model)
+				: status.models.map(model => model.model === item.model ? { ...model, enabled } : model);
+			const next = await codexApi.saveModels(models.map(model => ({ model: model.model, enabled: model.enabled })));
+			setItems(current => [...current.filter(model => !model.localOnly), ...next.models]);
+			await codexChanged();
+		} catch { setListErr(t('codex.error')); }
+		finally { setCodexBusy(false); }
+	}
+
 	async function handleToggle(item: ModelItem, enabled: boolean) {
+		if (item.localOnly) { await updateCodexItem(item, enabled); return; }
 		setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, enabled } : it)));
 		try {
 			const res = await cloudFetch(`/models/${item.id}`, {
@@ -432,6 +441,7 @@ export function ModelSection() {
 	}
 
 	async function handleDelete(item: ModelItem) {
+		if (item.localOnly) { await updateCodexItem(item); return; }
 		setItems((prev) => prev.filter((it) => it.id !== item.id));
 		try {
 			const res = await cloudFetch(`/models/${item.id}`, { method: 'DELETE' });
@@ -442,11 +452,13 @@ export function ModelSection() {
 		}
 	}
 
+	if (view === 'codex') return <CodexSubscriptionView onBack={() => setView(editingId ? 'list' : 'picker')} onChanged={() => { void codexChanged(); }} onDone={() => setView('list')} />;
+
 	// ---------- 第三层：通过服务商添加 / 编辑表单 ----------
 	if (view === 'form') {
 		const canSubmit = !!effBaseURL && (fSelected.size > 0 || !!fModel.trim()) && !submitting;
 		return (
-			<div className="flex h-full flex-col animate-in fade-in slide-in-from-right-2 duration-250 ease-out">
+			<div data-model-form className="flex h-full flex-col animate-in fade-in slide-in-from-right-2 duration-250 ease-out">
 				<div className="flex items-center gap-2">
 					<button
 						type="button"
@@ -467,11 +479,26 @@ export function ModelSection() {
 						</div>
 						<DropdownSelect
 							className="mt-2"
-							aria-label={t('modelSection.form.provider')}
 							value={fProvider}
 							disabled={!!editingId}
 							onChange={(v) => openForm(v)}
 							options={PROVIDERS.map((p) => ({ value: p.key, label: p.label }))}
+						/>
+					</div>
+
+					<div>
+						<div className="text-sm font-medium">API</div>
+						<DropdownSelect
+							className="mt-2"
+							value={fProtocol}
+							onChange={(value) => {
+								setFProtocol(value);
+								if (fDef.key === 'custom') {
+									const protocol = protocolsForProvider('custom').find((item) => item.id === value);
+									if (protocol) { setFBaseURL(protocol.defaultBaseURL); setFModel(protocol.defaultModel); }
+								}
+							}}
+							options={protocolsForProvider(fDef.key).map((protocol) => ({ value: protocol.id, label: protocol.label }))}
 						/>
 					</div>
 
@@ -496,10 +523,9 @@ export function ModelSection() {
 						</div>
 						<input
 							type="password"
-							aria-label={t('modelSection.form.apiKey')}
 							value={fKey}
 							onChange={(e) => setFKey(e.target.value)}
-						onBlur={() => effBaseURL && fKey.trim() && fetchModelList()}
+						onBlur={() => effBaseURL && fetchModelList()}
 						placeholder={editingId && !fKey ? t('modelSection.form.apiKeyKeepEmpty') : t('modelSection.form.apiKeyPlaceholder')}
 						className="mt-2 h-10 w-full rounded-lg border border-input bg-muted px-3 text-sm outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring"
 					/>
@@ -553,7 +579,6 @@ export function ModelSection() {
 				{/* 手动输入兜底：列表为空 / 想加列表外的模型名 */}
 				<input
 					type="text"
-					aria-label={t('modelSection.form.model')}
 					value={fModel}
 					onChange={(e) => setFModel(e.target.value)}
 					placeholder={fLoading ? t('modelSection.form.fetchingModels') : t('modelSection.form.modelInputPlaceholder')}
@@ -565,7 +590,7 @@ export function ModelSection() {
 						</div>
 					)}
 					{!fLoading && fModels.length === 0 && !fErr && (
-						<div className="mt-1.5 text-xs text-muted-foreground">{t('modelSection.form.fetchHint')}</div>
+						<div className="mt-1.5 text-xs text-muted-foreground">{t(fDef.modelList === false ? 'modelSection.form.manualModelOnly' : 'modelSection.form.fetchHint')}</div>
 					)}
 				</div>
 
@@ -585,18 +610,18 @@ export function ModelSection() {
 									<div className="text-xs text-muted-foreground">{t('modelSection.form.baseUrl')}</div>
 									<input
 										type="url"
-										value={fDef.key === 'custom' ? fBaseURL : fDef.baseURL}
+										value={baseURLEditable ? fBaseURL : fDef.baseURL}
 										onChange={(e) => {
-											if (fDef.key === 'custom') setFBaseURL(e.target.value);
+											if (baseURLEditable) setFBaseURL(e.target.value);
 										}}
-										readOnly={fDef.key !== 'custom'}
+										readOnly={!baseURLEditable}
 										placeholder="https://your-host/v1"
 										className="mt-1.5 h-10 w-full rounded-lg border border-input bg-muted px-3 text-sm outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring read-only:opacity-70"
 									/>
 								</div>
 								<div>
 									<div className="text-xs text-muted-foreground">{t('modelSection.form.vision.title')}</div>
-									<div className="mt-1.5 inline-flex items-center rounded-lg border bg-muted p-0.5">
+									<div className="mt-1.5 ink-seg items-stretch">
 										{([
 											{ value: 'auto', label: t('modelSection.form.vision.auto') },
 											{ value: 'on', label: t('modelSection.form.vision.on') },
@@ -651,7 +676,6 @@ export function ModelSection() {
 	return (
 		<>
 			<h3 className="text-lg font-semibold">{t('modelSection.title')}</h3>
-			<ToChatModelSource />
 			<div className="mt-3 text-sm font-medium">{t('modelSection.subtitle')}</div>
 			<div className="mt-1 text-xs text-muted-foreground">{t('modelSection.desc')}</div>
 
@@ -684,14 +708,14 @@ export function ModelSection() {
 							{items.map((it) => {
 								const def = getProvider(it.provider) ?? PROVIDERS[0];
 								return (
-									<tr key={it.id} className={`border-b border-border last:border-b-0 ${it.enabled ? '' : 'opacity-50'}`}>
+									<tr key={it.id} data-model-source={it.localOnly ? 'codex' : 'cloud'} className={`border-b border-border last:border-b-0 ${it.enabled ? '' : 'opacity-50'}`}>
 										<td className="px-4 py-3">
 											<div className="flex items-center gap-2.5">
-												<ProviderIcon p={def} model={it.model} />
+												<ProviderIcon p={def} />
 												<span className="truncate font-medium">{it.model}</span>
 											</div>
 										</td>
-										<td className="px-4 py-3 text-muted-foreground">{it.label}</td>
+										<td className="px-4 py-3 text-muted-foreground">{it.label}{it.localOnly && <span className="mt-0.5 block text-xs">{t('codex.localOnly')}</span>}</td>
 										<td className="px-4 py-3">
 											<div className="flex items-center gap-2.5">
 												<button
@@ -699,6 +723,7 @@ export function ModelSection() {
 													aria-label={t('modelSection.aria.edit')}
 													className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
 													onClick={() => openEdit(it)}
+															disabled={it.localOnly && codexBusy}
 												>
 													<Pencil className="size-3.5" />
 												</button>
@@ -707,6 +732,7 @@ export function ModelSection() {
 													aria-label={t('modelSection.aria.delete')}
 													className="rounded-md p-1 text-muted-foreground hover:bg-destructive-soft hover:text-destructive"
 													onClick={() => handleDelete(it)}
+															disabled={it.localOnly && codexBusy}
 												>
 													<Trash2 className="size-3.5" />
 												</button>
@@ -714,6 +740,7 @@ export function ModelSection() {
 													size="sm"
 													checked={it.enabled}
 													onCheckedChange={(v) => handleToggle(it, v)}
+															disabled={it.localOnly && codexBusy}
 												/>
 											</div>
 										</td>
@@ -744,12 +771,17 @@ export function ModelSection() {
 							</button>
 						</div>
 						<div className="mt-4 flex-1 overflow-y-auto pr-1">
+							<button type="button" data-testid="add-codex-subscription" className="mb-3 flex w-full items-center gap-3 rounded-xl border border-border bg-card px-4 py-3.5 text-left transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring" onClick={() => { setEditingId(null); setView('codex'); }}>
+								<ProviderIcon p={getProvider(CODEX_PROVIDER)!} size="size-9" />
+								<span className="min-w-0 flex-1"><span className="block font-semibold">{t('codex.title')}</span><span className="mt-0.5 block text-xs text-muted-foreground">{t('codex.subtitle')}</span></span>
+								<ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+							</button>
 							<button
 								type="button"
 								className="mb-3 flex w-full items-center gap-3 rounded-xl border border-border bg-card px-4 py-3.5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-border hover:bg-muted hover:shadow-md"
 								onClick={() => openForm('custom')}
 							>
-								<ProviderIcon p={PROVIDERS[0]} size="size-9" />
+								<ProviderIcon p={getProvider('custom')!} size="size-9" />
 								<span className="flex-1 font-semibold">{t('modelSection.providers.custom')}</span>
 								<ChevronRight className="size-4 text-muted-foreground" />
 							</button>
@@ -780,37 +812,9 @@ export function ModelSection() {
 /** 自定义音效文件大小上限：音效不需要高保真，10MB 足够宽松。 */
 const SOUND_FILE_MAX_BYTES = 10 * 1024 * 1024;
 
-function SystemNotificationSection() {
-	const { t } = useTranslation();
-	const [enabled, setEnabled] = useState(systemMessageNotificationsEnabled);
-	const [testing, setTesting] = useState(false);
-	const [testStatus, setTestStatus] = useState('');
-	const nativeBridge = (window as { toraWindow?: { notifyNewMessage?: () => Promise<{ status: string }>; testMessageNotification?: () => Promise<{ status: string }> } }).toraWindow;
-	if (!nativeBridge?.notifyNewMessage) return null;
-	const testNotification = async () => {
-		if (!nativeBridge.testMessageNotification || testing) return;
-		setTesting(true);
-		setTestStatus('');
-		try {
-			const result = await nativeBridge.testMessageNotification();
-			setTestStatus(t(`settings.general.systemNotifications.${['shown', 'unsupported', 'unconfirmed'].includes(result?.status) ? result.status : 'failed'}`));
-		} catch { setTestStatus(t('settings.general.systemNotifications.failed')); }
-		finally { setTesting(false); }
-	};
-	return <>
-		<Row title={t('settings.general.systemNotifications.title')} description={t('settings.general.systemNotifications.desc')}>
-			<div className="flex items-center gap-2">
-				{nativeBridge.testMessageNotification && <Button variant="outline" size="sm" disabled={!enabled || testing} onClick={() => void testNotification()}>{t(testing ? 'settings.general.systemNotifications.testing' : 'settings.general.systemNotifications.test')}</Button>}
-				<Switch aria-label={t('settings.general.systemNotifications.title')} checked={enabled} onCheckedChange={(value) => { setEnabled(value); setSystemMessageNotificationsEnabled(value); setTestStatus(''); }} />
-			</div>
-		</Row>
-		{testStatus && <p role="status" className="px-5 text-xs text-muted-foreground">{testStatus}</p>}
-	</>;
-}
-
 /**
  * 提示音设置（自包含：配置写 localStorage、自定义音频写 IndexedDB，
- * 声音设置有独立存储路径）。
+ * 不并入 runtime state —— 与高级板块同理，各自的存储路径不同）。
  * 配置结构见 lib/sound.ts；「试听」绕过开关与防抖，按当前表单值直接播。
  */
 function SoundSection() {
@@ -867,9 +871,6 @@ function SoundSection() {
 		if (s.kind === 'custom') update({ kind: 'ding' });
 	}
 
-	const volumeOptions = [...new Set([0.25, 0.5, 0.75, 1, s.volume])].sort((a, b) => a - b)
-		.map(value => ({ value: String(value), label: `${Math.round(value * 100)}%` }));
-
 	const kindLabels: Record<SoundKind, string> = {
 		ding: t('settings.general.sound.kindDing'),
 		crisp: t('settings.general.sound.kindCrisp'),
@@ -880,19 +881,18 @@ function SoundSection() {
 	return (
 		<>
 			<Row title={t('settings.general.sound.title')} description={t('settings.general.sound.desc')}>
-				<Switch aria-label={t('settings.general.sound.title')} checked={s.enabled} onCheckedChange={(v) => update({ enabled: v })} />
+				<Switch size="sm" checked={s.enabled} onCheckedChange={(v) => update({ enabled: v })} />
 			</Row>
 			<Row title={t('settings.general.sound.replyDoneTitle')} description={t('settings.general.sound.replyDoneDesc')}>
-				<Switch aria-label={t('settings.general.sound.replyDoneTitle')} checked={s.replyDone} disabled={!s.enabled} onCheckedChange={(v) => update({ replyDone: v })} />
+				<Switch size="sm" checked={s.replyDone} disabled={!s.enabled} onCheckedChange={(v) => update({ replyDone: v })} />
 			</Row>
 			<Row title={t('settings.general.sound.needConfirmTitle')} description={t('settings.general.sound.needConfirmDesc')}>
-				<Switch aria-label={t('settings.general.sound.needConfirmTitle')} checked={s.needConfirm} disabled={!s.enabled} onCheckedChange={(v) => update({ needConfirm: v })} />
+				<Switch size="sm" checked={s.needConfirm} disabled={!s.enabled} onCheckedChange={(v) => update({ needConfirm: v })} />
 			</Row>
 			<Row title={t('settings.general.sound.kindTitle')} description={t('settings.general.sound.kindDesc')}>
 				<div className="flex items-center gap-2">
 					<DropdownSelect
 						className="w-28"
-						aria-label={t('settings.general.sound.kindTitle')}
 						value={s.kind}
 						disabled={!s.enabled}
 						onChange={(v) => update({ kind: v as SoundKind })}
@@ -927,184 +927,587 @@ function SoundSection() {
 			<Row title={t('settings.general.sound.volumeTitle')} description={t('settings.general.sound.volumeDesc')}>
 				<DropdownSelect
 					className="w-28"
-					aria-label={t('settings.general.sound.volumeTitle')}
 					value={String(s.volume)}
 					disabled={!s.enabled}
 					onChange={(v) => update({ volume: Number(v) })}
-					options={volumeOptions}
+					options={[
+						{ value: '0.25', label: '25%' },
+						{ value: '0.5', label: '50%' },
+						{ value: '0.75', label: '75%' },
+						{ value: '1', label: '100%' },
+					]}
 				/>
 			</Row>
 		</>
 	);
 }
 
-// ==================== 智能体板块 ====================
-// 原聊天页侧栏的智能体选择器 + 设置入口迁入此处（Tora 定制）。
+/**
+ * 行为设置面板专用的数字输入：
+ * - 失焦或回车时回调 onCommit（值被合法化后），输入中不打扰父级
+ * - 范围限定 + 四舍五入，避免误输入小数或负数
+ * - 右侧 `suffix` 是单位提示（不参与数值）
+ */
+function NumberField({
+	value,
+	min,
+	max,
+	step = 1,
+	suffix,
+	disabled,
+	onCommit
+}: {
+	value: number;
+	min: number;
+	max: number;
+	step?: number;
+	suffix?: string;
+	disabled?: boolean;
+	onCommit: (next: number) => void;
+}) {
+	const [draft, setDraft] = useState<string>(String(value));
+	// 父级 value 变化时（如后端 PATCH 成功回填）同步刷新输入框
+	useEffect(() => { setDraft(String(value)); }, [value]);
+	const commit = () => {
+		const n = Number(draft);
+		if (!Number.isFinite(n)) { setDraft(String(value)); return; }
+		const clamped = Math.max(min, Math.min(max, Math.round(n / step) * step));
+		if (clamped !== value) onCommit(clamped);
+		else setDraft(String(clamped));
+	};
+	return (
+		<div className="inline-flex items-center gap-2">
+			<Input
+				type="number"
+				inputMode="numeric"
+				className="w-32"
+				min={min}
+				max={max}
+				step={step}
+				disabled={disabled}
+				value={draft}
+				onChange={(e) => setDraft(e.target.value)}
+				onBlur={commit}
+				onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+			/>
+			{suffix && <span className="text-xs text-muted-foreground">{suffix}</span>}
+		</div>
+	);
+}
 
-function AgentSection() {
+// ==================== 高级板块（钩子 / 轨迹 / 索引 / 语言服务） ====================
+
+/** `/admin/runtime` 里与"高级"相关的字段。 */
+interface LspServerConfig {
+	command: string;
+	args?: string[];
+	initializationOptions?: Record<string, unknown>;
+}
+
+interface McpServerConfig {
+	command?: string;
+	url?: string;
+	args?: string[];
+	env?: Record<string, string>;
+	enabled?: boolean;
+}
+
+interface McpServerStatus {
+	name: string;
+	command: string;
+	args: string[];
+	status: 'ok' | 'error' | 'disabled';
+	tools?: string[];
+	error?: string;
+	stderrTail?: string | null;
+}
+
+interface AdvancedRuntime {
+	hooksEnabled?: boolean;
+	traceEnabled?: boolean;
+	traceFullBody?: boolean;
+	changesAware?: boolean;
+	lspServers?: Record<string, LspServerConfig>;
+	mcpServers?: Record<string, McpServerConfig>;
+}
+
+interface LspEntry {
+	ext: string;
+	command: string;
+	args: string[];
+	label: string;
+	path: string;
+	/**
+	 * Server-specific init params. For typescript-language-server this carries
+	 * `tsserver.path` — without it the server looks for typescript inside the
+	 * opened project and exits when it isn't there (which is the common case).
+	 * The backend probes for a usable tsserver and fills this in.
+	 */
+	initializationOptions?: Record<string, unknown>;
+}
+
+interface LspProbe {
+	installed: LspEntry[];
+	configured: Record<string, LspServerConfig>;
+}
+
+interface IndexStats {
+	cwd: string;
+	semantic: { indexed: boolean; files?: number; tokens?: number };
+	symbols: { files?: number; count?: number };
+}
+
+/**
+ * 高级板块：钩子开关、轨迹开关、代码索引、语言服务、项目钩子信任。
+ *
+ * 自包含（自己 fetch / 自己 save），不并入上面那套 `runtime` state ——
+ * 那套只认三个数字字段，硬塞进来会让它的类型和保存路径都变形。
+ * 代价是打开设置页时多几次 GET，可接受。
+ *
+ * @returns 高级板块的行列表（无标题，标题由调用方渲染）。
+ */
+function AdvancedSection() {
 	const { t } = useTranslation();
-	const [agents, setAgents] = useState<AgentView[]>([]);
-	const [agentId, setAgentId] = useState<string>('');
-	const [name, setName] = useState('');
-	const [prompt, setPrompt] = useState('');
-	const [saving, setSaving] = useState(false);
-	const [saved, setSaved] = useState(false);
-	const [error, setError] = useState<string | null>(null);
-	// 拉取返回时不得覆盖用户已开始编辑的内容（仅首次填充表单）
-	const initialized = useRef(false);
+	const [rt, setRt] = useState<AdvancedRuntime | null>(null);
+	const [lsp, setLsp] = useState<LspProbe | null>(null);
+	const [idx, setIdx] = useState<IndexStats | null>(null);
+	// 最近工作目录 —— 索引重建与项目钩子信任都需要一个具体目录，
+	// 而设置页不属于任何会话，只能用"最近用过的那个"。
+	const [recentCwd, setRecentCwd] = useState<string | null>(null);
+	const [trusted, setTrusted] = useState<boolean | null>(null);
+	const [busy, setBusy] = useState(false);
+	const [err, setErr] = useState<string | null>(null);
+	const [note, setNote] = useState<string | null>(null);
+	// 探测失败 ≠ 没有。连不上后端时如果显示"未检测到已安装的 language server"，
+	// 用户会去装 server，而真正该做的是检查连接 —— 两句话必须分开。
+	const [loadErr, setLoadErr] = useState<string | null>(null);
 
 	useEffect(() => {
-		let alive = true;
-		agentApi
-			.list()
-			.then((res) => {
-				if (!alive) return;
-				setAgents(res.agents);
-				if (!initialized.current) {
-					initialized.current = true;
-					const first = res.agents[0];
-					if (first) {
-						setAgentId(first.id);
-						setName(first.data.name ?? '');
-						setPrompt(first.data.system_prompt ?? '');
-					}
+		let cancelled = false;
+		(async () => {
+			const failed: string[] = [];
+			const get = async (p: string) => {
+				try {
+					const r = await fetch(apiUrl(p));
+					if (!r.ok) throw new Error(`HTTP ${r.status}`);
+					return await r.json();
+				} catch (e) {
+					failed.push(`${p}（${e instanceof Error ? e.message : String(e)}）`);
+					return null;
 				}
-			})
-			.catch(() => {});
-		return () => {
-			alive = false;
-		};
+			};
+			const [a, b, d] = await Promise.all([
+				get('/admin/runtime'),
+				get('/admin/lsp'),
+				// 后端决定"现在该用哪个目录"（最近工作目录 → 最近有目录的会话），
+				// 并负责归一化 —— 前端拼接很容易在 /var 与 /private/var 上翻车。
+				get('/admin/current-workspace'),
+			]);
+			if (cancelled) return;
+			setRt(a);
+			setLsp(b);
+			const cwd: string | null = (d as { cwd?: string | null } | null)?.cwd ?? null;
+			setRecentCwd(cwd);
+			// 索引统计与钩子状态都需要一个具体目录。不带 cwd 去问 /admin/index 会
+			// 得到 422（"没有工作目录"）—— 那是预期答案，不是"读取失败"，所以这两
+			// 个请求排在拿到 cwd 之后，且没有 cwd 时干脆不问。
+			if (cwd) {
+				const [c, hk] = await Promise.all([
+					get(`/admin/index?cwd=${encodeURIComponent(cwd)}`),
+					get(`/hooks?cwd=${encodeURIComponent(cwd)}`),
+				]);
+				if (cancelled) return;
+				setIdx(c);
+				setTrusted(Boolean(hk?.projectHooksTrusted));
+			}
+			if (!cancelled && failed.length) setLoadErr(failed.join('；'));
+		})();
+		return () => { cancelled = true; };
 	}, []);
 
-	const current = agents.find((a) => a.id === agentId) ?? null;
-
-	const switchAgent = (id: string) => {
-		setAgentId(id);
-		const a = agents.find((x) => x.id === id);
-		setName(a?.data.name ?? '');
-		setPrompt(a?.data.system_prompt ?? '');
-		setSaved(false);
-		setError(null);
-	};
-
-	const handleSave = async () => {
-		if (!current) return;
-		setSaving(true);
-		setSaved(false);
-		setError(null);
+	async function save(patch: Partial<AdvancedRuntime>) {
+		setBusy(true);
+		setErr(null);
 		try {
-			const updated = await agentApi.update(current.id, {
-				name: name.trim() || current.data.name,
-				system_prompt: prompt,
+			const r = await fetch(apiUrl('/admin/runtime'), {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify(patch),
 			});
-			setAgents((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
-			setSaved(true);
+			if (!r.ok) throw new Error(await r.text().catch(() => String(r.status)));
+			setRt(await r.json());
 		} catch (e) {
-			setError(e instanceof Error ? e.message : String(e));
+			setErr(e instanceof Error ? e.message : String(e));
 		} finally {
-			setSaving(false);
+			setBusy(false);
 		}
+	}
+
+	async function rebuildIndex() {
+		if (!recentCwd) {
+			setNote(t('settings.advanced.index.noWorkspace'));
+			return;
+		}
+		setBusy(true);
+		setNote(null);
+		setErr(null);
+		try {
+			const r = await fetch(apiUrl('/admin/index'), {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ cwd: recentCwd, force: true }),
+			});
+			if (!r.ok) throw new Error(await r.text().catch(() => String(r.status)));
+			const built = await r.json();
+			setNote(
+				t('settings.advanced.index.done', {
+					files: built.symbols?.files ?? 0,
+					symbols: built.symbols?.count ?? 0,
+					tokens: built.semantic?.tokens ?? 0,
+				}),
+			);
+			const again = await fetch(apiUrl(`/admin/index?cwd=${encodeURIComponent(recentCwd)}`));
+			if (again.ok) setIdx(await again.json());
+		} catch (e) {
+			setErr(e instanceof Error ? e.message : String(e));
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	async function setTrust(next: boolean) {
+		if (!recentCwd) return;
+		setBusy(true);
+		setErr(null);
+		try {
+			const r = await fetch(apiUrl('/hooks/trust'), {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ cwd: recentCwd, trust: next }),
+			});
+			if (!r.ok) throw new Error(await r.text().catch(() => String(r.status)));
+			const body = await r.json();
+			setTrusted(Boolean(body.trusted));
+		} catch (e) {
+			setErr(e instanceof Error ? e.message : String(e));
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	// ---- MCP 服务器 ----
+	const [mcpProbe, setMcpProbe] = useState<McpServerStatus[] | null>(null);
+	const [mcpProbing, setMcpProbing] = useState(false);
+	const [mcpName, setMcpName] = useState('');
+	const [mcpCommand, setMcpCommand] = useState('');
+	const [mcpArgs, setMcpArgs] = useState('');
+
+	const probeMcp = useCallback(async () => {
+		setMcpProbing(true);
+		try {
+			const r = await fetch(apiUrl('/mcp/servers'));
+			if (!r.ok) throw new Error(await r.text().catch(() => String(r.status)));
+			const body = await r.json();
+			setMcpProbe(body.servers ?? []);
+		} catch (e) {
+			setErr(e instanceof Error ? e.message : String(e));
+		} finally {
+			setMcpProbing(false);
+		}
+	}, []);
+
+	const saveMcp = async (next: Record<string, McpServerConfig>) => {
+		await save({ mcpServers: next });
+		void probeMcp();
 	};
+
+	const addMcp = async () => {
+		const name = mcpName.trim();
+		const command = mcpCommand.trim();
+		if (!name || !command) return;
+		const args = mcpArgs.trim().split(/\s+/).filter(Boolean);
+		const next = { ...(rt?.mcpServers ?? {}), [name]: { command, args } };
+		setMcpName('');
+		setMcpCommand('');
+		setMcpArgs('');
+		await saveMcp(next);
+	};
+
+	const removeMcp = async (name: string) => {
+		const next = { ...(rt?.mcpServers ?? {}) };
+		delete next[name];
+		await saveMcp(next);
+	};
+
+	/** 把探测到的 server 写进 lspServers；写绝对路径（它可能不在 PATH 上）。 */
+	function enableLsp(entry: LspEntry) {
+		const server: LspServerConfig = { command: entry.path, args: entry.args ?? [] };
+		if (entry.initializationOptions) server.initializationOptions = entry.initializationOptions;
+		const next: Record<string, LspServerConfig> = { ...(rt?.lspServers ?? {}), [entry.ext]: server };
+		return save({ lspServers: next });
+	}
+
+	function disableLsp(ext: string) {
+		const next = { ...(rt?.lspServers ?? {}) };
+		delete next[ext];
+		return save({ lspServers: next });
+	}
+
+	const configuredExts = Object.keys(rt?.lspServers ?? {});
+	const symbolCount = idx?.symbols?.count ?? 0;
+	const symbolFiles = idx?.symbols?.files ?? 0;
 
 	return (
 		<>
-			<h3 className="text-lg font-semibold">{t('agentSection.title')}</h3>
-			<CatgirlPersonaSection />
-			<div className="mt-2 text-xs text-muted-foreground">
-				{t('agentSection.desc')}
-			</div>
-			<div className="mt-4 space-y-4">
-				{agents.length > 1 && (
-					<div>
-						<div className="text-sm font-medium">{t('agentSection.select')}</div>
-						<DropdownSelect
-							className="mt-2"
-							aria-label={t('agentSection.select')}
-							value={agentId}
-							onChange={switchAgent}
-							options={agents.map((a) => ({ value: a.id, label: a.data.name || a.id }))}
-						/>
+			{loadErr && (
+				<div className="rounded-md border border-destructive bg-destructive-soft px-3 py-2 text-xs text-destructive">
+					{t('settings.loadFailed', { error: loadErr })}
+				</div>
+			)}
+			{err && (
+				<div className="rounded-md border border-destructive bg-destructive-soft px-3 py-2 text-xs text-destructive">
+					{err}
+				</div>
+			)}
+			{note && (
+				<div className="rounded-md border border-border bg-muted px-3 py-2 text-xs">{note}</div>
+			)}
+
+			<Row title={t('settings.advanced.hooks.title')} description={t('settings.advanced.hooks.desc')}>
+				<Switch
+					size="sm"
+					checked={rt?.hooksEnabled !== false}
+					disabled={busy || rt === null}
+					onCheckedChange={(v) => void save({ hooksEnabled: v })}
+				/>
+			</Row>
+
+			<Row title={t('settings.advanced.trace.title')} description={t('settings.advanced.trace.desc')}>
+				<Switch
+					size="sm"
+					checked={rt?.traceEnabled !== false}
+					disabled={busy || rt === null}
+					onCheckedChange={(v) => void save({ traceEnabled: v })}
+				/>
+			</Row>
+
+			<Row title={t('settings.advanced.traceFull.title')} description={t('settings.advanced.traceFull.desc')}>
+				<Switch
+					size="sm"
+					checked={rt?.traceFullBody === true}
+					disabled={busy || rt === null || rt?.traceEnabled === false}
+					onCheckedChange={(v) => void save({ traceFullBody: v })}
+				/>
+			</Row>
+
+			<Row title={t('settings.advanced.changes.title')} description={t('settings.advanced.changes.desc')}>
+				<Switch
+					size="sm"
+					checked={rt?.changesAware !== false}
+					disabled={busy || rt === null}
+					onCheckedChange={(v) => void save({ changesAware: v })}
+				/>
+			</Row>
+
+			{/* ---- 语言服务 ---- */}
+			<Row title={t('settings.advanced.lsp.title')} description={t('settings.advanced.lsp.desc')}>
+				<span className="text-xs text-muted-foreground">
+					{configuredExts.length ? configuredExts.join(' · ') : '—'}
+				</span>
+			</Row>
+			<div className="rounded-xl border border-border bg-card px-5 py-3">
+				{lsp === null ? (
+					<div className="text-xs text-muted-foreground">{t('settings.advanced.lsp.probeFailed', { error: '—' })}</div>
+				) : (lsp.installed ?? []).length === 0 ? (
+					<div className="text-xs text-muted-foreground">{t('settings.advanced.lsp.none')}</div>
+				) : (
+					<div className="space-y-2">
+						{(lsp?.installed ?? []).map((entry) => {
+							const on = configuredExts.includes(entry.ext);
+							return (
+								<div key={`${entry.ext}-${entry.command}`} className="flex items-center gap-3">
+									<div className="min-w-0">
+										<div className="text-xs font-medium">
+											{entry.label} <span className="text-muted-foreground">{entry.ext}</span>
+										</div>
+										<div className="truncate font-mono text-[11px] text-muted-foreground">{entry.path}</div>
+									</div>
+									<Button
+										type="button"
+										variant={on ? 'ghost' : 'outline'}
+										size="sm"
+										className="ml-auto shrink-0"
+										disabled={busy || rt === null}
+										onClick={() => (on ? void disableLsp(entry.ext) : void enableLsp(entry))}
+									>
+										{on ? t('settings.advanced.lsp.disable') : t('settings.advanced.lsp.enable')}
+									</Button>
+								</div>
+							);
+						})}
 					</div>
 				)}
-				<div>
-					<div className="text-sm font-medium">
-						<span className="mr-1 text-destructive">*</span>{t('agentSection.name')}
-					</div>
-					<input
-						type="text"
-						aria-label={t('agentSection.name')}
-						value={name}
-						onChange={(e) => {
-							setName(e.target.value);
-							setSaved(false);
-						}}
-						placeholder={t('agentSection.namePlaceholder')}
-						className="mt-2 h-10 w-full rounded-lg border border-input bg-muted px-3 text-sm outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring"
-					/>
-				</div>
-				<div>
-					<div className="text-sm font-medium">{t('agentSection.systemPrompt')}</div>
-					<textarea
-						aria-label={t('agentSection.systemPrompt')}
-						value={prompt}
-						onChange={(e) => {
-							setPrompt(e.target.value);
-							setSaved(false);
-						}}
-						placeholder={t('agentSection.systemPromptPlaceholder')}
-						rows={8}
-						spellCheck={false}
-						className="mt-2 w-full resize-y rounded-lg border border-input bg-muted px-3 py-2 font-mono text-xs leading-relaxed outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring"
-					/>
-				</div>
-				<div className="flex items-center gap-2">
-					<Button type="button" size="sm" disabled={saving || !current} onClick={() => void handleSave()}>
-						{saving && <Loader2 className="size-3 animate-spin" />}
-						{t('agentSection.save')}
+			</div>
+
+			{/* ---- 索引 ---- */}
+			<Row
+				title={t('settings.advanced.index.title')}
+				description={t('settings.advanced.index.desc')}
+			>
+				<div className="flex items-center gap-3">
+					<span className="text-xs text-muted-foreground">
+						{idx
+							? t('settings.advanced.index.stats', { files: symbolFiles, symbols: symbolCount })
+							: '—'}
+					</span>
+					<Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void rebuildIndex()}>
+						{busy ? <Loader2 className="size-3 animate-spin" /> : null}
+						{t('settings.advanced.index.rebuild')}
 					</Button>
-					{saved && <span className="text-xs text-emerald-600">{t('agentSection.saved')}</span>}
-					{error && <span className="text-xs text-destructive">{t('agentSection.saveFailed', { error })}</span>}
 				</div>
+			</Row>
+
+			{/* ---- 项目钩子信任 ---- */}
+			<Row title={t('settings.advanced.trust.title')} description={t('settings.advanced.trust.desc')}>
+				{recentCwd === null ? (
+					<span className="text-xs text-muted-foreground">{t('settings.advanced.trust.none')}</span>
+				) : (
+					<div className="flex items-center gap-3">
+						<span className="max-w-[16rem] truncate font-mono text-[11px] text-muted-foreground">
+							{recentCwd}
+						</span>
+						<Button
+							type="button"
+							variant={trusted ? 'ghost' : 'outline'}
+							size="sm"
+							disabled={busy}
+							onClick={() => void setTrust(!trusted)}
+						>
+							{trusted ? t('settings.advanced.trust.revoke') : t('settings.advanced.trust.trust')}
+						</Button>
+					</div>
+				)}
+			</Row>
+
+			{/* ---- MCP 服务器 ---- */}
+			<Row title={t('settings.advanced.mcp.title')} description={t('settings.advanced.mcp.desc')}>
+				<div className="flex items-center gap-2">
+					<Button type="button" variant="outline" size="sm" disabled={mcpProbing} onClick={() => void probeMcp()}>
+						{mcpProbing ? t('settings.advanced.mcp.probing') : t('settings.advanced.mcp.probe')}
+					</Button>
+				</div>
+			</Row>
+			{(rt?.mcpServers && Object.keys(rt.mcpServers).length > 0) || (mcpProbe && mcpProbe.length > 0) ? (
+				<ul className="flex flex-col gap-y-1.5">
+					{Object.entries(rt?.mcpServers ?? {}).map(([name, def]) => {
+						const st = mcpProbe?.find((p) => p.name === name);
+						const endpoint = def.url ?? [def.command, ...(def.args ?? [])].filter(Boolean).join(' ');
+						return (
+							<li key={name} className="group flex items-center gap-x-2 rounded-md border px-2 py-1.5 text-xs">
+								<span className="shrink-0 font-medium">{name}</span>
+								<span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground" title={endpoint}>
+									{endpoint}
+								</span>
+								{def.enabled === false || st?.status === 'disabled' ? (
+									<Badge variant="secondary" className="shrink-0">{t('desktopPlugins.disabled')}</Badge>
+								) : st?.status === 'ok' ? (
+									<Badge variant="secondary" className="shrink-0">
+										{t('settings.advanced.mcp.toolsCount', { count: st.tools?.length ?? 0 })}
+									</Badge>
+								) : st?.status === 'error' ? (
+									<span className="shrink-0 text-destructive" title={st.error}>
+										<TriangleAlert className="size-3.5" />
+									</span>
+								) : null}
+								<Button
+									type="button"
+									variant="ghost"
+									size="icon-sm"
+									aria-label={t('settings.advanced.mcp.delete')}
+									className="ml-auto shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
+									onClick={() => void removeMcp(name)}
+								>
+									<Trash2 />
+								</Button>
+							</li>
+						);
+					})}
+				</ul>
+			) : (
+				<p className="px-1 text-xs text-muted-foreground">{t('settings.advanced.mcp.noServers')}</p>
+			)}
+			<div className="flex flex-wrap items-center gap-2">
+				<Input
+					value={mcpName}
+					onChange={(e) => setMcpName(e.target.value)}
+					placeholder={t('settings.advanced.mcp.namePlaceholder')}
+					className="h-8 w-32 font-mono text-xs"
+					spellCheck={false}
+				/>
+				<Input
+					value={mcpCommand}
+					onChange={(e) => setMcpCommand(e.target.value)}
+					placeholder={t('settings.advanced.mcp.commandPlaceholder')}
+					className="h-8 w-52 font-mono text-xs"
+					spellCheck={false}
+				/>
+				<Input
+					value={mcpArgs}
+					onChange={(e) => setMcpArgs(e.target.value)}
+					placeholder={t('settings.advanced.mcp.argsPlaceholder')}
+					className="h-8 w-52 font-mono text-xs"
+					spellCheck={false}
+				/>
+				<Button
+					type="button"
+					variant="outline"
+					size="sm"
+					disabled={!mcpName.trim() || !mcpCommand.trim() || busy}
+					onClick={() => void addMcp()}
+				>
+					{t('settings.advanced.mcp.add')}
+				</Button>
 			</div>
 		</>
 	);
 }
 
-// ==================== 设置主窗口 ====================
-
 export function SettingsDialog({ open, onOpenChange, initialTab = 'general', onImportSessions, returnFocusRef }: Props) {
 	const { t } = useTranslation();
-	const { installed: catgirlInstalled } = useCatgirlSettings();
-	const [section, setSection] = useState<Section>(()=>normalizeSettingsSection(initialTab));
+	const restoreFocus = useRef(document.activeElement as HTMLElement | null);
+	const [section, setSection] = useState<Section>(() => normalizeSettingsSection(initialTab));
+	const [navQuery, setNavQuery] = useState('');
 
-	const [lang, setLang] = useState(i18n.language);
-	const [searchEngine, setSearchEngine] = useState<SearchEngineId>(() => getSearchEngine());
+	const [languageOpen, setLanguageOpen] = useState(false);
+	const { width: chatWidth, setWidth: setChatWidth } = useChatWidth();
+	const currentLanguage = LANGUAGE_OPTIONS.find(option => option.value === normalizeLanguage(i18n.language));
 	const [confirmWipe, setConfirmWipe] = useState(false);
 	const [wiping, setWiping] = useState(false);
 	const [wipeError, setWipeError] = useState<string | null>(null);
+	// Agent 运行行为（上下文压缩预算 + 工具输出限制 + 最大迭代轮数）。
+	// 与主题一样：保存时 PATCH /admin/runtime，磁盘持久化到 ~/.vega/config.json。
+	const [runtime, setRuntime] = useState<RuntimeBehavior | null>(null);
+	const [runtimeBusy, setRuntimeBusy] = useState(false);
+	const [runtimeErr, setRuntimeErr] = useState<string | null>(null);
 	const [checkingUpdate, setCheckingUpdate] = useState(false);
 	const [updateMessage, setUpdateMessage] = useState<string | null>(null);
-	const [releaseNotes, setReleaseNotes] = useState<ReleaseNotes | null>(null);
-	const showReleaseNotes = async () => {
-		const version = getUpdateBridge()?.getAppVersion?.();
-		if (!version) return;
-		setReleaseNotes({ version, notes: '', url: '', status: 'loading' });
-		try {
-			const value = await releaseNotesBridge()?.getReleaseNotes?.(version);
-			setReleaseNotes(current => current?.version === version ? value ?? { ...current, status: 'error' } : current);
-		} catch { setReleaseNotes(current => current?.version === version ? { ...current, status: 'error' } : current); }
-	};
+	const { preference: themePref, setPreference: setThemePref } = useTheme();
+
+	// Open of an unrelated dialog would keep the user's last-chosen
+	// preference across renders, but the section resets already done
+	// below cover the rest of the dialog state. Theme is read on every
+	// render so the segmented control always shows the live value — in
+	// particular when another tab changed it via the storage event the
+	// `useTheme` hook picks that up on its own.
 
 	// 打开时重置到初始板块（外部可用 key 重挂载强制指定）
 	useEffect(() => {
 		if (!open) return;
 		setSection(normalizeSettingsSection(initialTab));
-		setLang(i18n.language);
-		setSearchEngine(getSearchEngine());
+		setLanguageOpen(false);
 		setConfirmWipe(false);
 		setWipeError(null);
 		setUpdateMessage(null);
-		setReleaseNotes(null);
 	}, [open, initialTab]);
 
 	async function handleCheckForUpdates() {
@@ -1117,14 +1520,10 @@ export function SettingsDialog({ open, onOpenChange, initialTab = 'general', onI
 		setUpdateMessage(null);
 		try {
 			const result = await bridge.checkForUpdates();
-			if (result.status === 'ui-ready') {
-				setUpdateMessage(t('settings.about.update.uiReady'));
-			} else if (result.status === 'available') {
+			if (result.status === 'available') {
 				setUpdateMessage(t('settings.about.update.available', { version: result.version || '' }));
 			} else if (result.status === 'downloading') {
 				setUpdateMessage(t('settings.about.update.downloading', { version: result.version || '' }));
-			} else if (result.status === 'ready') {
-				setUpdateMessage(t('settings.about.update.ready', { version: result.version || '' }));
 			} else if (result.status === 'up-to-date') {
 				setUpdateMessage(t('settings.about.update.upToDate'));
 			} else if (result.status === 'development') {
@@ -1144,11 +1543,9 @@ export function SettingsDialog({ open, onOpenChange, initialTab = 'general', onI
 	// 关闭动画时机接管：open→false 不立即卸载，保持 DOM 200ms 播完
 	// 退出过渡；open→true 立即恢复渲染。mounted 决定「DOM 是否存在」，
 	// closing = mounted && !open 驱动退出动画类。
-	const restoreFocus = useRef<HTMLElement | null>(null);
 	const [mounted, setMounted] = useState(open);
 	useEffect(() => {
 		if (open) {
-			restoreFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 			setMounted(true);
 			return;
 		}
@@ -1156,22 +1553,61 @@ export function SettingsDialog({ open, onOpenChange, initialTab = 'general', onI
 		return () => clearTimeout(timer);
 	}, [open]);
 
-	function handleLang(next: string) {
-		setLang(next);
-		void setAppLanguage(next);
+	// 首次打开 + 切到开发者板块：拉一次运行时配置（关闭时不再请求，避免空闲轮询）
+	const runtimeKey = open && section === 'developer' ? 'ready' : 'idle';
+	useEffect(() => {
+		if (runtimeKey !== 'ready') return;
+		let cancelled = false;
+		(async () => {
+			try {
+				const r = await fetch(apiUrl('/admin/runtime'));
+				if (!r.ok) throw new Error(t('settings.errors.backend', { status: r.status }));
+				const data = await r.json();
+				if (cancelled) return;
+				setRuntime(data);
+				setRuntimeErr(null);
+			} catch (e) {
+				if (cancelled) return;
+				setRuntimeErr(e instanceof Error ? e.message : String(e));
+			}
+		})();
+		return () => { cancelled = true; };
+	}, [runtimeKey]);
+
+	async function handleRuntimeSave(patch: Partial<RuntimeBehavior>) {
+		setRuntimeBusy(true);
+		setRuntimeErr(null);
+		try {
+			const r = await fetch(apiUrl('/admin/runtime'), {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify(patch)
+			});
+			if (!r.ok) {
+				const responseText = await r.text().catch(() => '');
+				throw new Error(t('settings.errors.runtimeSave', { status: r.status, text: responseText || r.statusText }));
+			}
+			const next = await r.json();
+			setRuntime(next);
+		} catch (e) {
+			setRuntimeErr(e instanceof Error ? e.message : String(e));
+		} finally {
+			setRuntimeBusy(false);
+		}
 	}
 
-	function handleSearchEngine(next: string) {
-		if (!isSearchEngineId(next)) return;
-		setSearchEngine(next);
-		saveSearchEngine(next);
+	function isRuntimePreset(preset: RuntimeBehavior) {
+		return runtime !== null &&
+			runtime.maxTokensBudget === preset.maxTokensBudget &&
+			runtime.toolOutputLimit === preset.toolOutputLimit &&
+			runtime.maxTurns === preset.maxTurns;
 	}
 
 	async function handleWipe() {
 		setWiping(true);
 		setWipeError(null);
 		try {
-			// Tora 扩展端点：服务端清空 sessions + credentials + agents
+			// CoCode 扩展端点：服务端清空 sessions + credentials + agents
 			const res = await fetch(apiUrl('/admin/reset'), { method: 'POST' });
 			if (!res.ok) throw new Error(t('settings.errors.backend', { status: res.status }));
 			setTimeout(() => window.location.reload(), 400);
@@ -1191,109 +1627,145 @@ export function SettingsDialog({ open, onOpenChange, initialTab = 'general', onI
 	return (
 		<SettingsPrimitive.Root open={open} onOpenChange={onOpenChange}>
 		<SettingsPrimitive.Portal forceMount>
-		<SettingsPrimitive.Content forceMount asChild aria-describedby={undefined} onCloseAutoFocus={event => {
+		<SettingsPrimitive.Content forceMount asChild aria-describedby={undefined} onCloseAutoFocus={event=>{
 			event.preventDefault();
-			// 切换到导入或其它弹窗时，由新弹窗管理焦点。
-			if (document.querySelector('[role="dialog"][data-state="open"]')) return;
-			const target = returnFocusRef?.current ?? restoreFocus.current;
-			if (target?.isConnected) target.focus();
+			if(document.querySelector('[role="dialog"][data-state="open"]'))return;
+			(returnFocusRef?.current??restoreFocus.current)?.focus({preventScroll:true});
 		}}>
 		<div
 			aria-hidden={closing}
+			onMouseDown={event => { if (event.target === event.currentTarget) onOpenChange(false); }}
 			className={
-				'app-wallpaper fixed inset-0 z-50 text-card-foreground ' +
+				'app-no-drag fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-6 text-card-foreground dark:bg-black/55 ' +
 				(closing
 					? 'animate-out fade-out-0 duration-200'
 					: 'animate-in fade-in-0 duration-200')
 			}
 		>
 			<SettingsPrimitive.Title className="sr-only">{t('settings.title')}</SettingsPrimitive.Title>
-			{/* 全屏设置：左侧导航保持上下文，右侧为集中阅读区。 */}
+			{/* Claude-style settings: a centered window with a title bar, a grouped nav on the left and hairline rows on the right. */}
 			<div
+				data-settings-panel
 				className={
-					'relative flex h-full w-full overflow-hidden bg-transparent text-card-foreground ease-out ' +
+					'relative flex h-[min(880px,100%)] w-[min(1140px,100%)] flex-col overflow-hidden rounded-2xl border border-border bg-background text-card-foreground shadow-[0_30px_80px_-20px_rgba(0,0,0,0.35)] ease-out ' +
 					(closing
-						? 'animate-out fade-out-0 duration-200'
-						: 'animate-in fade-in-0 duration-200')
+						? 'animate-out fade-out-0 zoom-out-[0.98] duration-200'
+						: 'animate-in fade-in-0 zoom-in-[0.98] duration-200')
 				}
 			>
-				{/* 左侧导航 */}
-				<nav className="app-no-drag flex w-72 shrink-0 flex-col border-r border-sidebar-border bg-sidebar px-3 pb-4 pt-14">
-					<button
-						type="button"
-						className="app-no-drag mb-5 flex items-center gap-2 rounded-rect px-2 py-2 text-sm font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-accent focus-visible:outline-2 focus-visible:outline-ring"
-						onClick={() => onOpenChange(false)}
-					>
-						<ChevronLeft className="size-4" />
-						{t('settings.backToApp')}
-					</button>
-					<div className="px-2 pb-3 text-xs font-medium uppercase tracking-wider text-muted-foreground">{t('settings.title')}</div>
-					<div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto pr-1">
-					{SECTIONS.map(({ key, label, icon: Icon }) => (
-						<button
-							key={key}
-							aria-current={section === key ? 'page' : undefined}
-							type="button"
-							className={
-								'flex items-center gap-2.5 rounded-rect px-3 py-2 text-sm transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring ' +
-								(section === key
-									? 'bg-sidebar-accent font-medium text-sidebar-accent-foreground'
-									: 'text-sidebar-foreground hover:bg-sidebar-accent')
-							}
-							onClick={() => setSection(key)}
-						>
-							<Icon className="size-4" />
-							{t(label)}
+				<header className="flex h-12 shrink-0 items-center justify-between border-b border-border pe-2.5 ps-5">
+					<h2 className="text-[15px] font-medium text-foreground">{t('settings.title')}</h2>
+					<SettingsPrimitive.Close asChild>
+						<button type="button" aria-label={t('settings.close')} className="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+							<X className="size-[18px]" />
 						</button>
-					))}
+					</SettingsPrimitive.Close>
+				</header>
+				<div className="flex min-h-0 flex-1">
+				{/* 左侧导航：搜索 + 分组 */}
+				<nav className="flex w-60 shrink-0 flex-col border-e border-border px-3 pb-3 pt-3">
+					<label className="mb-2 flex h-8 items-center gap-2 rounded-lg bg-muted px-2.5 text-muted-foreground focus-within:ring-2 focus-within:ring-ring/25">
+						<Search className="size-4 shrink-0" />
+						<input
+							value={navQuery}
+							onChange={event => setNavQuery(event.target.value)}
+							placeholder={t('settings.searchPlaceholder')}
+							aria-label={t('settings.searchPlaceholder')}
+							className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
+						/>
+					</label>
+					<div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+					{(() => {
+						const query = navQuery.trim().toLowerCase();
+						const items = SECTIONS
+							.filter(item => item.key !== 'plugins' || getDesktopPluginBridge())
+							.filter(item => !query || t(item.label).toLowerCase().includes(query) || item.key.includes(query));
+						if (!items.length) return <p className="px-2.5 py-2 text-[13px] text-muted-foreground">{t('settings.noMatches')}</p>;
+						return items.map(({ key, label, icon: Icon, group }, index) => (
+							<div key={key}>
+								{index > 0 && items[index - 1].group !== group && <div role="separator" className="mx-2.5 my-2 h-px bg-border" />}
+								<button
+									type="button"
+									className={
+										'flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors duration-150 ' +
+										(section === key
+											? 'bg-accent text-foreground'
+											: 'text-foreground/90 hover:bg-accent/70')
+									}
+									aria-current={section === key ? 'page' : undefined}
+									onClick={() => setSection(key)}
+								>
+									<Icon className="size-[18px] text-foreground/80" strokeWidth={1.75} />
+									{t(label)}
+								</button>
+							</div>
+						));
+					})()}
 					</div>
 				</nav>
 
 				{/* 右侧内容 */}
 				<div className="relative flex min-w-0 flex-1 flex-col">
-					<WindowDragRegion className="absolute inset-x-0 top-0 z-10 h-12" />
 					{/* key={section} 让板块切换时重挂载触发入场动画 */}
-					<div key={section} className="settings-section-transition min-h-0 flex-1 overflow-y-auto animate-in fade-in slide-in-from-bottom-1 duration-250">
-						<div className="mx-auto w-full max-w-4xl px-8 py-14 sm:px-12 lg:py-16">
+					<div key={section} className="min-h-0 flex-1 overflow-y-auto animate-in fade-in slide-in-from-bottom-1 duration-250">
+						<div className="settings-content w-full px-6 pb-8 pt-5">
 						{section === 'general' && (
 							<>
 								<h3 className="text-lg font-semibold">{t('settings.general.title')}</h3>
 								<div className="mt-2 text-xs text-muted-foreground">{t('settings.general.common')}</div>
 <div className="mt-3 space-y-3">
+							<Row title={t('settings.theme.modeTitle')} description={t('settings.theme.modeDesc')}>
+								<div className="ink-seg items-stretch">
+									{([
+										{ value: 'light', icon: Sun, label: 'settings.theme.light' },
+										{ value: 'dark', icon: Moon, label: 'settings.theme.dark' },
+										{ value: 'system', icon: LaptopMinimal, label: 'settings.theme.system' },
+									] as Array<{ value: ThemePreference; icon: typeof Sun; label: string }>).map(
+										({ value, icon: Icon, label }) => {
+											const active = themePref === value;
+											return (
+												<button
+													key={value}
+													type="button"
+													aria-pressed={active}
+													onClick={() => setThemePref(value)}
+													className={
+														'flex items-center gap-1 rounded-md px-2.5 py-1 text-xs transition-colors ' +
+														(active
+															? 'bg-background text-foreground shadow-sm'
+															: 'text-muted-foreground hover:text-foreground')
+													}
+												>
+													<Icon className="size-3.5" />
+													{t(label)}
+												</button>
+											);
+										},
+									)}
+								</div>
+							</Row>
+							<Row title={t('settings.general.chatWidth.title')} description={t('settings.general.chatWidth.desc')}>
+								<DropdownSelect
+									className="w-32"
+									value={chatWidth}
+									onChange={value => setChatWidth(value as ChatWidth)}
+									options={CHAT_WIDTHS.map(value => ({ value, label: t(`settings.general.chatWidth.${value}`) }))}
+								/>
+							</Row>
 							<Row title={t('settings.general.language.title')} description={t('settings.general.language.desc')}>
-										<DropdownSelect
-											className="w-64 max-w-full"
-											aria-label={t('settings.general.language.title')}
-											value={normalizeLanguage(lang) ?? 'en-US'}
-											onChange={handleLang}
-											options={availableLanguageOptions(catgirlInstalled).map((option) => ({
-												value: option.value,
-												label: t(`settings.general.language.${option.key}`, { defaultValue: option.nativeName }),
-												icon: <LanguageFlag language={option.value} />,
-											}))}
-										/>
+								<Button type="button" variant="outline" onClick={() => setLanguageOpen(true)} aria-label={t('languageDialog.title')}>
+									{currentLanguage?.nativeName ?? t('languageDialog.title')}
+								</Button>
 									</Row>
-									<Row title={t('settings.general.searchEngine.title')} description={t('settings.general.searchEngine.desc')}>
-										<DropdownSelect
-											className="w-44"
-											aria-label={t('settings.general.searchEngine.title')}
-											value={searchEngine}
-											onChange={handleSearchEngine}
-											options={SEARCH_ENGINES.map(({ id }) => ({
-												value: id,
-												label: t(`settings.general.searchEngine.engines.${id}`),
-											}))}
-										/>
-									</Row>
-									<SystemNotificationSection />
 									<SoundSection />
 								</div>
 
 								</>
 						)}
-						{section === 'theme' && <ThemeSection />}
 
-						{section === 'quota' && <QuotaSection/>}
+						{section === 'quota' && <QuotaSection onViewPlans={() => setSection('subscription')} />}
+						{section === 'subscription' && <SubscriptionSection onViewQuota={() => setSection('quota')} />}
+
 						{section === 'usage' && (
 							<>
 								<h3 className="text-lg font-semibold">{t('settings.usage.title')}</h3>
@@ -1307,16 +1779,15 @@ export function SettingsDialog({ open, onOpenChange, initialTab = 'general', onI
 						{section === 'account' && (
 							<>
 								<h3 className="text-lg font-semibold">{t('settings.account.title')}</h3>
-								<p className="mt-2 text-xs text-muted-foreground">{t('settings.account.manager.description')}</p>
 								<div className="mt-5">
-									<AccountSection />
+									<AccountSection onNavigate={setSection} />
 								</div>
 							</>
 						)}
 
 						{section === 'model' && <ModelSection />}
+						{open && section === 'plugins' && <DesktopPluginSection onClose={() => onOpenChange(false)} />}
 
-					{section === 'agent' && <AgentSection />}
 
 						{section === 'memory' && (
 							<>
@@ -1333,10 +1804,8 @@ export function SettingsDialog({ open, onOpenChange, initialTab = 'general', onI
 								<h3 className="text-lg font-semibold">{t('settings.data.title')}</h3>
 								<div className="mt-2 text-xs text-muted-foreground">{t('settings.data.subtitle')}</div>
 								<div className="mt-3 space-y-3">
-									{onImportSessions && <Row title={t('sessionImport.title')} description={t('sessionImport.description')}>
-										<Button type="button" variant="outline" size="sm" data-testid="open-session-import" onClick={onImportSessions}>
-											<Import className="size-3.5" />{t('sessionImport.title')}
-										</Button>
+									{onImportSessions&&<Row title={t('sessionImport.title')} description={t('sessionImport.description')}>
+										<Button type="button" variant="outline" size="sm" data-testid="open-session-import" onClick={onImportSessions}>{t('sessionImport.title')}</Button>
 									</Row>}
 									<Row title={t('settings.data.wipe.title')} description={t('settings.data.wipe.desc')}>
 										{!confirmWipe ? (
@@ -1375,13 +1844,7 @@ export function SettingsDialog({ open, onOpenChange, initialTab = 'general', onI
 							<>
 								<h3 className="text-lg font-semibold">{t('settings.about.title')}</h3>
 								<div className="mt-3 space-y-3">
-									<Row title="Tora" description={t('settings.about.tora', { version: getUpdateBridge()?.getAppVersion?.() ?? '1.0.0' })} />
-									<Row title={t('settings.about.websiteTitle')} description="ohfun.online">
-										<Button variant="outline" size="sm" asChild><a href="https://ohfun.online" target="_blank" rel="noopener noreferrer">{t('settings.about.website')}<ExternalLink /></a></Button>
-									</Row>
-									<Row title={t('settings.about.usagePolicy')}>
-										<Button variant="outline" size="sm" asChild><a href="https://ohfun.online/policies/agent-model-usage/" target="_blank" rel="noopener noreferrer">{t('settings.about.viewPolicy')}<ExternalLink /></a></Button>
-									</Row>
+									<Row title="Covey" description={t('settings.about.tora', { version: getUpdateBridge()?.getAppVersion?.() || '—' })} />
 									<Row title={t('settings.about.runtimeTitle')} description={t('settings.about.runtime')} />
 									<Row title={t('settings.about.update.title')} description={t('settings.about.update.desc')}>
 										<Button variant="outline" size="sm" onClick={handleCheckForUpdates} disabled={checkingUpdate}>
@@ -1390,19 +1853,112 @@ export function SettingsDialog({ open, onOpenChange, initialTab = 'general', onI
 										</Button>
 									</Row>
 									{updateMessage && <div className="px-1 text-xs text-muted-foreground">{updateMessage}</div>}
-									{releaseNotesBridge()?.getReleaseNotes && <Button variant="outline" size="sm" onClick={() => void showReleaseNotes()}>{t('releaseNotes.view')}</Button>}
-									{releaseNotes && <ReleaseNotesDialog notes={releaseNotes} onClose={() => setReleaseNotes(null)} onRetry={() => void showReleaseNotes()} />}
 								</div>
 							</>
 						)}
 
+						{section === 'developer' && (
+							<>
+								<h3 className="text-lg font-semibold">{t('settings.advanced.title')}</h3>
+								<div className="mt-1 text-xs text-muted-foreground">{t('settings.advanced.subtitle')}</div>
+
+								{/* 行为：上下文压缩 / 工具输出 / 最大迭代轮数 */}
+								<div className="mt-6 text-xs text-muted-foreground">{t('settings.general.behavior')}</div>
+								<div className="mt-3 space-y-3">
+									{runtimeErr && (
+										<div className="rounded-md border border-destructive bg-destructive-soft px-3 py-2 text-xs text-destructive">
+											{runtimeErr}
+										</div>
+									)}
+									{runtime === null ? (
+										<div className="text-xs text-muted-foreground">{t('settings.loadingRuntime')}</div>
+									) : (
+										<>
+											<div>
+												<div className="text-sm font-medium">{t('settings.behavior.presets.title')}</div>
+												<p className="mt-0.5 text-xs text-muted-foreground">{t('settings.behavior.presets.desc')}</p>
+												<div className="mt-2 grid grid-cols-3 gap-2">
+													{RUNTIME_PRESETS.map((preset) => {
+														const active = isRuntimePreset(preset.values);
+														return (
+															<Button
+																key={preset.id}
+																type="button"
+																variant="outline"
+																className={'h-auto min-h-16 flex-col items-start gap-0.5 px-3 py-2 text-left ' + (active ? 'border-foreground/50 bg-accent' : '')}
+																disabled={runtimeBusy}
+																aria-pressed={active}
+																onClick={() => void handleRuntimeSave(preset.values)}
+															>
+																<span className="text-xs font-medium">{t(`settings.behavior.presets.${preset.id}.title`)}</span>
+																<span className="text-[11px] leading-snug opacity-70">{t(`settings.behavior.presets.${preset.id}.desc`)}</span>
+															</Button>
+														);
+													})}
+												</div>
+											</div>
+											<Row
+												title={t('settings.behavior.context.title')}
+												description={t('settings.behavior.context.desc')}
+											>
+												<NumberField
+													value={runtime.maxTokensBudget}
+													min={2000}
+													max={200000}
+													step={1000}
+													suffix={t('settings.behavior.context.suffix')}
+													disabled={runtimeBusy}
+													onCommit={(n) => handleRuntimeSave({ maxTokensBudget: n })}
+												/>
+											</Row>
+											<Row
+												title={t('settings.behavior.toolOutput.title')}
+												description={t('settings.behavior.toolOutput.desc')}
+											>
+												<NumberField
+													value={runtime.toolOutputLimit}
+													min={200}
+													max={50000}
+													step={500}
+													suffix={t('settings.behavior.toolOutput.suffix')}
+													disabled={runtimeBusy}
+													onCommit={(n) => handleRuntimeSave({ toolOutputLimit: n })}
+												/>
+											</Row>
+											<Row
+												title={t('settings.behavior.maxTurns.title')}
+												description={t('settings.behavior.maxTurns.desc')}
+											>
+												<NumberField
+													value={runtime.maxTurns}
+													min={1}
+													max={200}
+													step={1}
+													suffix={t('settings.behavior.maxTurns.suffix')}
+													disabled={runtimeBusy}
+													onCommit={(n) => handleRuntimeSave({ maxTurns: n })}
+												/>
+											</Row>
+										</>
+									)}
+								</div>
+
+								{/* 高级：钩子 / 轨迹 / 索引 / 语言服务 / 项目钩子信任 */}
+								<div className="mt-6 text-xs text-muted-foreground">{t('settings.advanced.subtitle')}</div>
+								<div className="mt-3 space-y-3">
+									<AdvancedSection />
+								</div>
+							</>
+						)}
 						</div>
 					</div>
+				</div>
 				</div>
 			</div>
 		</div>
 		</SettingsPrimitive.Content>
 		</SettingsPrimitive.Portal>
+		{open && languageOpen && <LanguageDialog onClose={() => setLanguageOpen(false)} />}
 		</SettingsPrimitive.Root>
 	);
 }

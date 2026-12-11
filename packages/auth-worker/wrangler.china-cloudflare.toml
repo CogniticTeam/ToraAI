@@ -1,0 +1,11 @@
+name = "tora-cognitic-cn-api"
+main = "src/china-cloudflare.js"
+compatibility_date = "2024-09-01"
+compatibility_flags = ["cache_option_enabled"]
+workers_dev = true
+preview_urls = false
+routes = [{ pattern = "api.cogniticteam.com.cn", custom_domain = true }]
+
+[[migrations]]
+tag = "account-events-v1"
+new_sqlite_classes = ["AccountEvents"]

@@ -5,7 +5,7 @@ import './language-picker.css';
 
 export type LanguagePickerOption = { value: string; name: string };
 
-/** Shared presentation for the website, desktop app and ToChat web. */
+/** Shared presentation for the website, desktop app and Covey Chat web. */
 export function LanguagePickerContent({
   title, closeLabel, searchLabel, search, onSearch, inputRef, options,
   current, busy = false, busyLabel, error, emptyLabel, onSelect, onClose,

@@ -15,6 +15,10 @@ CREATE TABLE IF NOT EXISTS passkeys (
  label TEXT NOT NULL,created_at TEXT NOT NULL,last_used_at TEXT
 );
 CREATE INDEX IF NOT EXISTS passkeys_user ON passkeys(user_id);
+-- Domain metadata is separate so existing credentials remain unchanged.
+CREATE TABLE IF NOT EXISTS passkey_domains (
+ credential_id TEXT PRIMARY KEY REFERENCES passkeys(id) ON DELETE CASCADE,rp_id TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS passkey_handoffs (
  id TEXT PRIMARY KEY,poll_hash TEXT NOT NULL,purpose TEXT NOT NULL,user_id INTEGER,
  label TEXT NOT NULL,confirmation TEXT NOT NULL,expires_at INTEGER NOT NULL,
@@ -23,6 +27,9 @@ CREATE TABLE IF NOT EXISTS passkey_handoffs (
 CREATE TABLE IF NOT EXISTS passkey_challenges (
  id TEXT PRIMARY KEY,challenge TEXT NOT NULL,purpose TEXT NOT NULL,user_id INTEGER,
  flow_id TEXT NOT NULL,rp_id TEXT NOT NULL,origin TEXT NOT NULL,expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS passkey_flow_domains (
+ flow_id TEXT PRIMARY KEY REFERENCES passkey_handoffs(id) ON DELETE CASCADE,rp_id TEXT NOT NULL,origin TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS passkey_challenge_expiry ON passkey_challenges(expires_at);
 CREATE TABLE IF NOT EXISTS auth_password_resets (

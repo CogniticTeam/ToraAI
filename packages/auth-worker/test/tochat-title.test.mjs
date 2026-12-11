@@ -23,6 +23,14 @@ test('title route requires login and permission, bounds input, never exposes pro
  assert.equal((await handleToChat(req(body),{ACCOUNT_EVENTS:permit(false)}, {},{id:1})).status,429);
  const before=globalThis.fetch;try{globalThis.fetch=async()=>new Response('private-error-fixture',{status:500});const env={ACCOUNT_EVENTS:permit(true),SHULIUYUN_GPT_API_KEY:'private-key-fixture'};const response=await handleToChat(req(body),env,{}, {id:1});assert.equal(response.status,502);assert.ok(!(await response.text()).includes('private'));}finally{globalThis.fetch=before;}
 });
+test('title requests use Workers-compatible manual redirects and reject the redirect response',async()=>{
+ let sent;
+ const result=await generateOfficialTitle({KEY:'synthetic-title'},{model:'gpt-6-sol',userText:'test',language:'en-US'},{secret:'KEY',url:'https://fixture.invalid',protocol:'responses'},async(url,init)=>{
+  sent={url,redirect:init.redirect};return new Response('private body',{status:302,headers:{location:'https://untrusted.invalid'}});
+ });
+ assert.equal(result.status,502);assert.equal(sent.redirect,'manual');assert.equal(sent.url,'https://fixture.invalid');assert.ok(!JSON.stringify(result).includes('private'));
+});
+
 test('metadata limit rolls per minute/hour independently from work quota',async()=>{
  const values=new Map(),storage={transaction:async fn=>fn({get:async key=>values.get(key),put:async(key,value)=>values.set(key,value)})};
  for(let i=0;i<6;i++)assert.equal(await reserveTitlePermit(storage,1000),true);
@@ -63,5 +71,5 @@ test('Claude 5.5 title requests use adaptive thinking without forced tools',asyn
 });
 
 // Title tests use an active paid account; routing tests remain independent of billing schema.
-const titleDB={prepare(sql){return{bind(){return{run:async()=>({meta:{changes:1}}),first:async()=>sql.includes('FROM official_model_catalog')?{revision:1,document:JSON.stringify(defaultCatalog())}:sql.includes('FROM user_subscription')?{plan_id:'ultrax',expires_at:Date.now()+86400000,five_hour_limit:0,week_limit:0,month_limit:0}:null};}};}};
+const titleDB={prepare(sql){return{bind(){return{run:async()=>({meta:{changes:1}}),first:async()=>sql.includes('FROM official_model_catalog')?{revision:1,document:JSON.stringify(defaultCatalog())}:sql.includes('FROM account_subscription_entitlements')?{plan_id:'ultrax',expires_at:Date.now()+86400000,five_hour_limit:0,week_limit:0,month_limit:0}:null};}};}};
 const handleToChat=(request,env,ctx,user)=>realHandleToChat(request,{DB:titleDB,TURNSTILE_DEV_BYPASS:'1',...env},ctx,user);

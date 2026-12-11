@@ -1,3 +1,4 @@
+import {isRetiredDoubao} from '../../core/src/retired-doubao.js';
 import {BUILTIN_MODELS} from '../../core/src/builtin-models.js';
 import {MODEL_MINIMUM_PLAN,PLAN_RANKS} from '../../core/src/model-access.js';
 import {CREDIT_RATES} from './subscription-plans.js';
@@ -11,14 +12,14 @@ const TABLES=[
 const error=(message,status=422)=>Object.assign(Error(message),{status});
 const idPattern=/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/;
 const DEFAULT_EFFORTS=['low','medium','high','xhigh','max'];
-const defaultEfforts=id=>DEFAULT_ROUTES[id].efforts||(id.startsWith('gpt-6')?DEFAULT_EFFORTS:[id.startsWith('doubao'),id==='gemini-3.8-flash'].some(Boolean)?['low','medium','high','max']:['low','high','max']);
+const defaultEfforts=id=>DEFAULT_ROUTES[id].efforts||(id.startsWith('gpt-6')?DEFAULT_EFFORTS:(id==='gemini-3.8-flash')?['low','medium','high','max']:['low','high','max']);
 export function defaultCatalog(env={}){
  const channels=[],models=[];let overrides={};
  try{overrides=JSON.parse(env.AGENT_CREDIT_RATES||'{}');}catch{throw error('服务端 Credits 配置无效',503);}
  for(const metadata of BUILTIN_MODELS){
   const route=DEFAULT_ROUTES[metadata.id],channelId=route.secret.toLowerCase();
-  if(!channels.some(item=>item.id===channelId))channels.push({id:channelId,name:({ARK_API_KEY:'火山方舟',SHULIUYUN_GPT_API_KEY:'枢流云 GPT',SHULIUYUN_CLAUDE_API_KEY:'枢流云 Claude',SHULIUYUN_GROK_API_KEY:'枢流云 Grok',SHULIUYUN_GLM_API_KEY:'枢流云 GLM',SHULIUYUN_API_KEY:'枢流云 Gemini',DEEPSEEK_API_KEY:'DeepSeek'})[route.secret],url:route.url,protocol:route.protocol||'chat',adapter:route.adapter||'openai',secretRef:route.secret,enabled:true});
-  models.push({id:metadata.id,name:metadata.name,provider:metadata.provider,channelId,upstreamModel:metadata.id,context:metadata.context,maxOutput:16384,efforts:defaultEfforts(metadata.id),inputModalities:route.inputModalities||(route.adapter==='ark'?['text','image','audio','video']:['text','image']),modes:route.modes||['chat','work','tocode'],minimumPlan:MODEL_MINIMUM_PLAN[metadata.id],enabled:true,rates:overrides[metadata.id]||CREDIT_RATES[metadata.id],thinking:route.thinking?.type||'default',effortParameter:route.effortParameter||'reasoning_effort'});
+  if(!channels.some(item=>item.id===channelId))channels.push({id:channelId,name:({SHULIUYUN_GPT_API_KEY:'枢流云 GPT',SHULIUYUN_CLAUDE_API_KEY:'枢流云 Claude',SHULIUYUN_GROK_API_KEY:'枢流云 Grok',SHULIUYUN_GLM_API_KEY:'枢流云 GLM',SHULIUYUN_API_KEY:'枢流云 Gemini',DEEPSEEK_API_KEY:'DeepSeek'})[route.secret],url:route.url,protocol:route.protocol||'chat',adapter:route.adapter||'openai',secretRef:route.secret,enabled:true});
+  models.push({id:metadata.id,name:metadata.name,provider:metadata.provider,channelId,upstreamModel:metadata.id,context:metadata.context,maxOutput:16384,efforts:defaultEfforts(metadata.id),inputModalities:route.inputModalities||['text','image'],modes:route.modes||['chat','work','tocode'],minimumPlan:MODEL_MINIMUM_PLAN[metadata.id],enabled:true,rates:overrides[metadata.id]||CREDIT_RATES[metadata.id],thinking:route.thinking?.type||'default',effortParameter:route.effortParameter||'reasoning_effort'});
  }
  return {models,channels};
 }
@@ -34,18 +35,30 @@ export function validateRates(rates){
 }
 function text(value,label,max=120){if(typeof value!=='string'||!value.trim()||value.trim().length>max||/[\x00-\x1f]/.test(value))throw error(label+'无效');return value.trim();}
 function list(value,allowed,label){if(!Array.isArray(value)||!value.length||value.length>allowed.length||value.some(item=>!allowed.includes(item))||new Set(value).size!==value.length)throw error(label+'无效');return value;}
+function retiredChannel(channel) {
+ return channel?.adapter === 'ark' || /^ARK_/.test(channel?.secretRef ?? '') ||
+   isRetiredDoubao(channel?.id, channel?.name, channel?.url);
+}
+function retiredModel(model) {
+ return isRetiredDoubao(model.id, model.name, model.provider, model.upstreamModel);
+}
+function withoutRetiredProviders(catalog) {
+ const retiredIDs = new Set(catalog.channels.filter(retiredChannel).map(channel => channel.id));
+ return {...catalog,
+   channels: catalog.channels.filter(channel => !retiredIDs.has(channel.id)),
+   models: catalog.models.filter(model => !retiredModel(model) && !retiredIDs.has(model.channelId))};
+}
 export function validateModel(body,channels){
  if(body?.id==='claude-opus-5')throw error('Claude Opus 5 已下架，请使用新模型 ID');
  if(!body||!idPattern.test(body.id)||['__proto__','constructor','prototype'].includes(body.id))throw error('模型 ID 无效');
  const channel=channels.find(item=>item.id===body.channelId);if(!channel)throw error('API 渠道不存在');
+ if (retiredChannel(channel) || retiredModel(body)) throw error('该模型已下线');
  if(typeof body.enabled!=='boolean')throw error('启用状态无效');
  if(body.minimumPlan!==null&&!Object.hasOwn(PLAN_RANKS,body.minimumPlan))throw error('最低订阅等级无效');
  for(const key of ['context','maxOutput'])if(!Number.isSafeInteger(body[key])||body[key]<256||body[key]>10000000)throw error('上下文或输出窗口无效');
  if(body.maxOutput>body.context)throw error('输出上限不能超过上下文窗口');
- const inputModalities=list(body.inputModalities,['text','image','audio','video'],'输入能力');
+ const inputModalities=list(body.inputModalities,['text','image'],'输入能力');
  if(!inputModalities.includes('text'))throw error('必须支持文本输入');
- // Audio/video transport currently uses Ark Responses; do not advertise unsupported wire formats.
- if(inputModalities.some(type=>['audio','video'].includes(type))&&(channel.protocol!=='responses'||channel.adapter!=='ark'))throw error('音视频输入需要方舟 Responses 渠道');
  const thinking=body.thinking||'default',effortParameter=body.effortParameter||'reasoning_effort';
  if(!['default','enabled','adaptive','disabled'].includes(thinking)||!['reasoning_effort','output_config','none'].includes(effortParameter))throw error('思考参数无效');
  return {id:body.id,name:text(body.name,'模型名称'),provider:text(body.provider,'提供商',60),channelId:channel.id,upstreamModel:text(body.upstreamModel,'上游模型 ID'),enabled:body.enabled,minimumPlan:body.minimumPlan,context:body.context,maxOutput:body.maxOutput,efforts:list(body.efforts,DEFAULT_EFFORTS,'思考强度'),inputModalities,modes:list(body.modes,['chat','work','tocode'],'开放模式'),rates:validateRates(body.rates),thinking,effortParameter};
@@ -54,7 +67,8 @@ export function validateChannel(body){
  if(!body||!idPattern.test(body.id))throw error('渠道 ID 无效');
  let url;try{url=new URL(body.url);}catch{throw error('API 地址无效');}
  if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||(url.port&&url.port!=='443')||!url.hostname.includes('.')||/^[\d.]+$/.test(url.hostname)||url.hostname.includes(':')||/(^|\.)(localhost|local|internal|test|invalid)$/.test(url.hostname))throw error('API 地址必须是公网 HTTPS 完整接口地址，不含密钥或查询参数');
- if(!['chat','responses'].includes(body.protocol)||!['openai','ark','xai'].includes(body.adapter))throw error('API 协议无效');
+ if(retiredChannel(body))throw error('该 API 渠道已下线');
+ if(!['chat','responses'].includes(body.protocol)||!['openai','xai'].includes(body.adapter))throw error('API 协议无效');
  if(body.protocol==='chat'&&body.adapter!=='openai')throw error('专用适配器需要 Responses 协议');
  if(typeof body.enabled!=='boolean')throw error('渠道状态无效');
  return {id:body.id,name:text(body.name,'渠道名称'),url:url.href,protocol:body.protocol,adapter:body.adapter,enabled:body.enabled};
@@ -75,9 +89,9 @@ export async function readOfficialCatalog(env){
  const row=await db.prepare('SELECT revision,document FROM official_model_catalog WHERE id=1').bind().first();
  if(!row)throw error('模型目录暂不可用',503);
  const doc=JSON.parse(row.document);if(!Array.isArray(doc.models)||!Array.isArray(doc.channels))throw error('模型目录格式无效',503);
- return {...doc,revision:row.revision};
+ return withoutRetiredProviders({...doc,revision:row.revision});
 }
-export function resolvedModels(catalog){return Object.fromEntries(catalog.models.filter(model=>!model.deleted).map(model=>{const channel=catalog.channels.find(item=>item.id===model.channelId);return [model.id,{...model,channel,url:channel?.url,protocol:channel?.protocol,adapter:channel?.adapter,secret:channel?.secretRef,thinking:model.thinking==='default'?undefined:{type:model.thinking},inputModalities:model.inputModalities}];}));}
+export function resolvedModels(catalog){return Object.fromEntries(withoutRetiredProviders(catalog).models.filter(model=>!model.deleted).map(model=>{const channel=catalog.channels.find(item=>item.id===model.channelId);return [model.id,{...model,channel,url:channel?.url,protocol:channel?.protocol,adapter:channel?.adapter,secret:channel?.secretRef,thinking:model.thinking==='default'?undefined:{type:model.thinking},inputModalities:model.inputModalities}];}));}
 export function adminCatalog(catalog,env){return {revision:catalog.revision,models:catalog.models.map(model=>({...model})),channels:catalog.channels.map(({keyCipher,secretRef,...channel})=>({...channel,keySet:!!keyCipher||!!env[secretRef],managedSecret:!!secretRef})),encryptionReady:!!env.MODEL_CATALOG_ENCRYPTION_KEY};}
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json','cache-control':'no-store','access-control-allow-origin':'*'}});
 export async function handleAdminModels(request,env){

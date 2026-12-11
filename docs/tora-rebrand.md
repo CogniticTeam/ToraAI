@@ -1,9 +1,9 @@
 # Tora 品牌迁移
 
 项目展示名称、命令行、npm 工作区包名、界面、文档、邮件及官网均使用 Tora。
-仓库地址为 https://github.com/ToraAgent/Tora ，官网为 https://ohfun.online 。
+仓库地址为 https://github.com/ToraAgent/Tora ，官网为 https://cogniticteam.com 。
 Cloudflare Worker 为 `tora-auth`，Pages 项目为 `tora`，新客户端接口使用
-`https://tora.ohfun.online`。
+`https://api.cogniticteam.com`。
 
 ## 数据兼容
 
@@ -15,10 +15,10 @@ Cloudflare Worker 为 `tora-auth`，Pages 项目为 `tora`，新客户端接口�
 
 ## 线上兼容
 
-- 已安装版本继续使用的 `cocode.ohfun.online` 与 `cocode-ai.ohfun.online` 作为兼容域名保留，绑定到同一个 Tora Worker。
+- 新 API 使用 `api.cogniticteam.com`。已安装版本使用的 `tora.ohfun.online`、`cocode.ohfun.online` 保留 API 兼容；旧官网别名跳转到新官网。
 - 当前 D1 仍使用已有数据库 ID。数据库物理名称及 Pages 的原始 `pages.dev` 子域名在 Cloudflare 中不能直接改名。
 - 历史 v1.0.0 / v1.0.1 安装包和更新元数据保持原文件名、签名及哈希；发行说明明确标注历史构建。下一次新构建会按 `productName: Tora` 产生新文件名。
-- 发信显示名为 Tora，使用已验证的 `noreply@ohfun.online`。
+- 发信显示名为 Tora，使用 Resend 已验证的 `noreply@cogniticteam.com`（2026-12-08 起，此前为 `noreply@ohfun.online`）。
 
 ## 验证
 

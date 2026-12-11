@@ -213,11 +213,12 @@ export function UsageSection() {
         <div className="flex items-center justify-between">
           <div className="text-sm font-medium">{t('settings.usage.activity.title')}</div>
           <div className="flex items-center gap-2">
-          <div className="inline-flex items-center rounded-lg border bg-muted p-0.5">
+          <div className="ink-seg items-stretch">
             {(['daily', 'weekly', 'cumulative'] as Mode[]).map((m) => (
               <button
                 key={m}
                 type="button"
+                aria-pressed={mode === m}
                 onClick={() => setMode(m)}
                 className={
                   'rounded-md px-2.5 py-1 text-xs transition-colors ' +

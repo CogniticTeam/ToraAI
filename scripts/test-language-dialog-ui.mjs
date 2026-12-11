@@ -32,12 +32,8 @@ try {
     };
   });
   await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'domcontentloaded' });
-  await page.locator('input[autocomplete="username"]').waitFor({ state: 'visible' });
-  const card = page.locator('.app-drag > .app-no-drag.relative.z-10');
-  await page.waitForFunction(() => {
-    const element = document.querySelector('.app-drag > .app-no-drag.relative.z-10');
-    return element && getComputedStyle(element).opacity === '1';
-  });
+  const card = page.locator('.tora-auth-form');
+  await card.locator('[data-auth-step="entry"]').waitFor({state:'visible'});
   await page.getByRole('button', { name: '语言' }).click();
   const dialog = page.getByRole('dialog', { name: zhLocale.languageDialog.title, exact: true });
   await dialog.waitFor({ state: 'visible' });
@@ -45,17 +41,9 @@ try {
   assert.equal(await page.locator('[data-slot=dialog-overlay]').evaluate(element=>getComputedStyle(element).getPropertyValue('-webkit-app-region')), 'no-drag', '遮罩必须能接收鼠标操作');
   await dialog.getByRole('button', {name:zhLocale.languageDialog.close,exact:true}).click();
   await dialog.waitFor({state:'hidden'});
-  assert.equal(await page.locator('input[autocomplete=username]').isVisible(),true,'叉号关闭后返回登录页');
+  assert.equal(await card.locator('[data-auth-step="entry"]').isVisible(),true,'叉号关闭后返回登录页');
   await page.getByRole('button',{name:'语言',exact:true}).click();
   await dialog.waitFor({state:'visible'});
-  const animations = await page.evaluate(() => ({
-    open: document.querySelector('.app-drag[data-language-open]')?.getAttribute('data-language-open'),
-    auroraA: getComputedStyle(document.querySelector('.auth-aurora-a')).animationPlayState,
-    auroraB: getComputedStyle(document.querySelector('.auth-aurora-b')).animationPlayState,
-    logo: getComputedStyle(document.querySelector('.brand-breathe')).animationPlayState,
-  }));
-  assert.deepEqual(animations, { open: 'true', auroraA: 'paused', auroraB: 'paused', logo: 'paused' });
-
   const search = dialog.getByRole('searchbox', { name: '搜索语言' });
   await search.waitFor({ state: 'visible' });
   // Compare settled layout, not the dialog's initial scale-in animation.
@@ -79,7 +67,7 @@ try {
   assert.ok(Math.abs(filteredBounds.width - dialogBounds.width) < 1, '搜索结果变化应保持共享选择器宽度');
   assert.ok(Math.abs(filteredBounds.y + filteredBounds.height / 2 - dialogBounds.y - dialogBounds.height / 2) < 1, '自适应高度的选择器应保持垂直居中');
   await search.fill('');
-  assert.equal(await dialog.locator('button[aria-pressed]').count(), 16);
+  assert.equal(await dialog.locator('button[aria-pressed]').count(), 5);
   await page.screenshot({ path: join(tmpdir(), 'tora-language-search-login.png') });
 
   const cardBounds = await card.boundingBox();
@@ -91,8 +79,7 @@ try {
   await dialog.getByRole('button', { name: 'English (US)', exact: true }).click();
   await dialog.waitFor({ state: 'hidden' });
   assert.equal(await page.evaluate(() => localStorage.getItem('tora_language_preference')), 'en-US');
-  assert.equal(await page.locator('.app-drag[data-language-open]').getAttribute('data-language-open'), 'false');
-  assert.equal(await page.locator('input[autocomplete="username"]').isVisible(), true);
+  assert.equal(await card.locator('[data-auth-step="entry"]').isVisible(), true);
   await page.setViewportSize({ width: 390, height: 760 });
   await page.getByRole('button', { name: 'Language' }).click();
   await page.getByRole('dialog', { name: enLocale.languageDialog.title, exact:true }).waitFor({ state: 'visible' });

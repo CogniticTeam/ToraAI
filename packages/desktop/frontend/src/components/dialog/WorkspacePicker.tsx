@@ -1,7 +1,6 @@
 import { ChevronDown, Clock, Folder, FolderOpen } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
-import { FIRST_RUN_CLOSE_FOLDER_EVENT, FIRST_RUN_FOLDER_CLOSED_EVENT, FIRST_RUN_FOLDER_OPENED_EVENT } from '@/components/onboarding/constants';
 import { Button } from '@/components/ui/button';
 import {
 	Popover,
@@ -61,13 +60,7 @@ export function WorkspacePicker({ value, onChange, disabled, className, composer
 	}, [open, loadRecents]);
 	const closePicker = () => {
 		setOpen(false);
-		window.dispatchEvent(new Event(FIRST_RUN_FOLDER_CLOSED_EVENT));
 	};
-	useEffect(() => {
-		const close = () => closePicker();
-		window.addEventListener(FIRST_RUN_CLOSE_FOLDER_EVENT, close);
-		return () => window.removeEventListener(FIRST_RUN_CLOSE_FOLDER_EVENT, close);
-	}, []);
 
 	const handlePick = async (dir: string) => {
 		closePicker();
@@ -79,7 +72,7 @@ export function WorkspacePicker({ value, onChange, disabled, className, composer
 	return (
 		<>
 			<Popover open={open} onOpenChange={(next) => {
-				if (next) { setOpen(true); window.dispatchEvent(new Event(FIRST_RUN_FOLDER_OPENED_EVENT)); }
+				if (next) setOpen(true);
 				else closePicker();
 			}}>
 				<PopoverTrigger asChild>

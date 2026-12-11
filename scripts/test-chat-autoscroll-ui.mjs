@@ -35,6 +35,7 @@ try {
 	saveSessionRecord(record);
 
 	const page = await browser.newPage({ viewport: { width: 1280, height: 700 }, locale: 'zh-CN' });
+	page.setDefaultTimeout(15000);
 	const errors = [];
 	page.on('pageerror', error => errors.push(error.message));
 	await page.addInitScript(() => {
@@ -46,14 +47,15 @@ try {
 		};
 	});
 	await page.goto(base + '/', { waitUntil: 'commit' });
-	await page.route('https://tora.ohfun.online/auth/me', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'scroll-test', username: 'scroll-test' }) }));
-	await page.route('https://tora.ohfun.online/billing/subscription', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ subscription: null, windows: [], remainingPercent: 0, canUseAgent: false, plans: [], extraPurchasesEnabled: false }) }));
-await page.route('https://tora.ohfun.online/tochat/quota', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ enabled: false, models: [], chatRemaining: 150, remainingPercent: 100, canUseAgent: true, subscription: {planId:'plus',name:'Tora Plus',expiresAt:'2099-01-01T00:00:00Z'}, windows: [{key:'fiveHour',remainingPercent:100,resetAt:null}], workDailyRemaining: 1000000, workWeeklyRemaining: 10000000 }) }));
-await page.route('https://tora.ohfun.online/models', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ models: [] }) }));
-	await page.route('https://tora.ohfun.online/polls/config', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ enabled: true, entryVisible: true }) }));
-	await page.route('https://tora.ohfun.online/account/messages', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ messages: [], unread: 0 }) }));
-	await page.route('https://tora.ohfun.online/account/events-ticket', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ticket: 'scroll-test-ticket' }) }));
-	await page.routeWebSocket('wss://tora.ohfun.online/account/events*', socket => { socket.onMessage(message => { if (message === 'ping') socket.send('pong'); }); });
+	await page.route('https://api.cogniticteam.com/**', route => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+	await page.route('https://api.cogniticteam.com/auth/me*', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'scroll-test', username: 'scroll-test' }) }));
+	await page.route('https://api.cogniticteam.com/billing/subscription', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ subscription: null, windows: [], remainingPercent: 0, canUseAgent: false, plans: [], extraPurchasesEnabled: false }) }));
+await page.route('https://api.cogniticteam.com/tochat/quota', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ enabled: false, models: [], chatRemaining: 150, remainingPercent: 100, canUseAgent: true, subscription: {planId:'plus',name:'Tora Plus',expiresAt:'2099-01-01T00:00:00Z'}, windows: [{key:'fiveHour',remainingPercent:100,resetAt:null}], workDailyRemaining: 1000000, workWeeklyRemaining: 10000000 }) }));
+await page.route('https://api.cogniticteam.com/models', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ models: [] }) }));
+	await page.route('https://api.cogniticteam.com/polls/config', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ enabled: true, entryVisible: true }) }));
+	await page.route('https://api.cogniticteam.com/account/messages', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ messages: [], unread: 0 }) }));
+	await page.route('https://api.cogniticteam.com/account/events-ticket*', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ticket: 'scroll-test-ticket' }) }));
+	await page.routeWebSocket('wss://api.cogniticteam.com/account/events*', socket => { socket.onMessage(message => { if (message === 'ping') socket.send('pong'); }); });
 	await page.evaluate(serverUrl => {
 		localStorage.setItem('server_url', serverUrl);
 		localStorage.setItem('tora_auth_token', 'scroll-test-token');
@@ -117,19 +119,29 @@ await page.route('https://tora.ohfun.online/models', route => route.fulfill({ st
 	// 首条 SSE 在块开始后断开；第二条必须携带游标并把正文接到同一条回复。
 	const replyId = 'reply-reconnect-test';
 	const blockId = 'block-reconnect-test';
+	const rejected = '尚未通过核验的候选结论';
+	let confirmVisible;
+	const candidateVisible = new Promise(resolve => { confirmVisible = resolve; });
 	const streamRequests = [];
+	const chunks = Array.from({ length: 1024 }, (_, i) => `片${i} `);
 	const frame = (status, events) => `: connected\n\n: stream-status ${JSON.stringify(status)}\n\n${events.map(([seq, event]) => `id: mock-stream:${seq}\ndata: ${JSON.stringify(event)}\n\n`).join('')}`;
 	await page.route(/\/sessions\/[^/]+\/stream/, async route => {
 		const cursor = new URL(route.request().url()).searchParams.get('after_cursor');
 		streamRequests.push(cursor);
 		if (streamRequests.length === 1) {
 			await route.fulfill({ status: 200, contentType: 'text/event-stream', body: frame({ mode: 'initial', streamId: 'mock-stream' }, [
-				[1, E.replyStart(sessionId, replyId)], [2, E.textBlockStart(replyId, blockId)]
+				[1, E.replyStart(sessionId, replyId)], [2, E.textBlockStart(replyId, 'candidate')],
+				[3, E.textBlockDelta(replyId, 'candidate', rejected)], [4, E.textBlockEnd(replyId, 'candidate')]
 			]) });
 		} else if (streamRequests.length === 2) {
+			await candidateVisible;
 			await route.fulfill({ status: 200, contentType: 'text/event-stream', body: frame({ mode: 'resume', streamId: 'mock-stream' }, [
-				[3, E.textBlockDelta(replyId, blockId, '断线续传可见')],
-				[4, E.textBlockEnd(replyId, blockId)], [5, E.replyEnd(sessionId, replyId, 'completed')]
+				[5, E.custom('candidate_retracted', { reply_id: replyId, block_ids: ['candidate'], source: 'stop', turn: 1 })],
+				[6, E.textBlockStart(replyId, blockId)],
+				...chunks.map((text, i) => [7 + i, E.textBlockDelta(replyId, blockId, text)]),
+				[7 + chunks.length, E.textBlockDelta(replyId, blockId, '断线续传可见')],
+				[8 + chunks.length, E.textBlockEnd(replyId, blockId)],
+				[9 + chunks.length, E.replyEnd(sessionId, replyId, 'completed')]
 			]) });
 		} else {
 			await new Promise(resolve => setTimeout(resolve, 3000));
@@ -137,9 +149,15 @@ await page.route('https://tora.ohfun.online/models', route => route.fulfill({ st
 		}
 	});
 	await page.reload({ waitUntil: 'domcontentloaded' });
+	try { await page.getByText(rejected, { exact: true }).waitFor({ state: 'visible' }); }
+	finally { confirmVisible(); }
 	await page.getByText('断线续传可见').waitFor({ state: 'visible' });
+	const reply = page.locator(`[data-message-id="${replyId}"]`);
+	assert.equal(await reply.count(), 1);
+	assert.ok((await reply.innerText()).includes(chunks.join('') + '断线续传可见'), '突发增量应按序落到同一回复');
 	assert.equal(streamRequests[0], null);
-	assert.equal(streamRequests[1], 'mock-stream:2', '重连请求必须携带最后收到的事件游标');
+	assert.ok(!(await reply.innerText()).includes(rejected), '重连后应撤回被拒的候选并保留通过的结论');
+	assert.equal(streamRequests[1], 'mock-stream:4', '重连请求必须携带最后收到的事件游标');
 	assert.deepEqual(errors, []);
 	console.log('聊天自动滚动与 SSE：贴底跟随、上滑暂停、恢复、游标重连均通过');
 } finally {

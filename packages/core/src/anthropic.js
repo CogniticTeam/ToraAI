@@ -1,6 +1,6 @@
 // Claude 原生 Messages API 适配器。Agent 内部仍使用 OpenAI 风格消息，
 // 仅在边界转换输入、流式事件和工具调用；其他模型不经过此文件。
-import { modelFetch, modelConnectionError } from './model-transport.js';
+import { contextLengthError, unsupportedToolsError, modelFetch, modelConnectionError, readModelResponse } from './model-transport.js';
 
 function clean(value) {
   const text = String(value ?? '');
@@ -110,83 +110,74 @@ function nativeResult(blocks, usage, { onDelta, onThinking } = {}) {
   return { message, usage: nativeUsage(usage) };
 }
 
-function nativeStream(res, { signal, onDelta, onThinking }) {
-  return (async () => {
-    const blocks = new Map();
-    const usage = {};
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    let dataLines = [];
-    let stopped = false;
-    function handleEvent() {
-      if (!dataLines.length) return;
-      const raw = dataLines.join('\n');
-      dataLines = [];
-      let event;
-      try { event = JSON.parse(raw); }
-      catch { throw new Error('Claude 流式响应包含无法解析的事件'); }
-      if (event.type === 'error') throw new Error(`Claude 流式错误：${event.error?.message || event.error?.type || '未知错误'}`);
-      if (event.type === 'message_start') Object.assign(usage, event.message?.usage);
-      if (event.type === 'message_delta') Object.assign(usage, event.usage);
-      if (event.type === 'message_stop') stopped = true;
-      if (event.type === 'content_block_start') {
-        const block = { ...event.content_block };
-        blocks.set(event.index, block);
-        if (block.type === 'text' && block.text) onDelta?.(block.text);
-        if (block.type === 'thinking' && block.thinking) onThinking?.(block.thinking);
+function checkStopReason(reason) {
+  if (['max_tokens', 'model_context_window_exceeded', 'pause_turn'].includes(reason)) {
+    throw new Error(`Claude 回复未完成（${reason}）`);
+  }
+}
+
+async function readNativeMessage(response, { signal, onDelta, onThinking }) {
+  const blocks = new Map(), pendingTools = new Set();
+  const usage = {};
+  for await (const { format, data: event } of readModelResponse(response, signal)) {
+    if (event.type === 'error') throw new Error(`Claude 流式错误：${event.error?.message || event.error?.type || '未知错误'}`);
+    if (format === 'json') {
+      checkStopReason(event.stop_reason);
+      return nativeResult(event.content || [], event.usage, { onDelta, onThinking });
+    }
+    if (event.type === 'message_start') Object.assign(usage, event.message?.usage);
+    if (event.type === 'message_delta') {
+      checkStopReason(event.delta?.stop_reason);
+      Object.assign(usage, event.usage);
+    }
+    if (event.type === 'message_stop') {
+      if (pendingTools.size) throw new Error('Claude 工具调用不完整');
+      const ordered = [...blocks.entries()].sort(([a], [b]) => a - b).map(([, block]) => block);
+      return nativeResult(ordered, usage);
+    }
+
+    if (event.type === 'content_block_start') {
+      const block = { ...event.content_block };
+      blocks.set(event.index, block);
+      if (block.type === 'tool_use') pendingTools.add(event.index);
+      if (block.type === 'text' && block.text) onDelta?.(block.text);
+      if (block.type === 'thinking' && block.thinking) onThinking?.(block.thinking);
+    } else if (event.type === 'content_block_delta') {
+      const block = blocks.get(event.index);
+      if (!block) throw new Error('Claude 流式响应缺少内容块');
+      const delta = event.delta || {};
+      if (delta.type === 'text_delta') {
+        block.text = (block.text || '') + delta.text;
+        if (delta.text) onDelta?.(delta.text);
+      } else if (delta.type === 'thinking_delta') {
+        block.thinking = (block.thinking || '') + delta.thinking;
+        if (delta.thinking) onThinking?.(delta.thinking);
+      } else if (delta.type === 'signature_delta') {
+        block.signature = (block.signature || '') + delta.signature;
+      } else if (delta.type === 'input_json_delta' && delta.partial_json) {
+        block._partialJson = (block._partialJson || '') + delta.partial_json;
       }
-      if (event.type === 'content_block_delta') {
-        const block = blocks.get(event.index);
-        if (!block) return;
-        const delta = event.delta || {};
-        if (delta.type === 'text_delta') {
-          block.text = (block.text || '') + delta.text;
-          if (delta.text) onDelta?.(delta.text);
-        } else if (delta.type === 'thinking_delta') {
-          block.thinking = (block.thinking || '') + delta.thinking;
-          if (delta.thinking) onThinking?.(delta.thinking);
-        } else if (delta.type === 'signature_delta') {
-          block.signature = (block.signature || '') + delta.signature;
-        } else if (delta.type === 'input_json_delta') {
-          block._partialJson = (block._partialJson || '') + delta.partial_json;
-        }
-      }
-      if (event.type === 'content_block_stop') {
-        const block = blocks.get(event.index);
-        if (block?.type === 'tool_use' && block._partialJson) {
-          try { block.input = JSON.parse(block._partialJson); }
-          catch { throw new Error(`Claude 工具 ${block.name || ''} 返回了不完整的 JSON 参数`); }
-          delete block._partialJson;
-        }
+    } else if (event.type === 'content_block_stop') {
+      const block = blocks.get(event.index);
+      if (pendingTools.delete(event.index) && block._partialJson !== undefined) {
+        try { block.input = JSON.parse(block._partialJson); }
+        catch { throw new Error(`Claude 工具 ${block.name || ''} 返回了不完整的 JSON 参数`); }
+        delete block._partialJson;
       }
     }
-    function acceptLine(line) {
-      if (line.endsWith('\r')) line = line.slice(0, -1);
-      if (!line) handleEvent();
-      else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
-    }
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let index;
-        while ((index = buffer.indexOf('\n')) >= 0) {
-          acceptLine(buffer.slice(0, index));
-          buffer = buffer.slice(index + 1);
-        }
-      }
-      buffer += decoder.decode();
-      if (buffer) acceptLine(buffer);
-      handleEvent();
-    } catch (error) {
-      if (signal?.aborted) throw Object.assign(new Error('已中止'), { code: 'ABORTED' });
-      throw error;
-    } finally { reader.releaseLock(); }
-    if (!stopped) throw new Error('Claude 流式响应意外中断');
-    return nativeResult([...blocks.entries()].sort((a, b) => a[0] - b[0]).map(([, block]) => block), usage);
-  })();
+  }
+  throw new Error('Claude 流式响应意外中断');
+}
+
+export function anthropicThinkingParameters(model) {
+  const adaptive = /^claude-(?:(?:opus|sonnet)-(?:4-[6-9](?:[.-]|$)|[5-9](?:[.-]|$))|(?:fable|mythos)-)/i.test(model);
+  const alwaysThinking = /^claude-(?:opus-5-5(?:[.-]|$)|fable-|mythos-)/i.test(model);
+  if (adaptive) return {
+    ...(!alwaysThinking ? { thinking: { type: 'boolean', default: true } } : {}),
+    thinkingEffort: { type: 'string', enum: ['low', 'medium', 'high'], default: 'high' },
+  };
+  return /^claude-(?:3-7|(?:opus|sonnet|haiku)-4-[0-5])(?:[.-]|$)/i.test(model)
+    ? { thinking: { type: 'boolean', default: true } } : {};
 }
 
 export async function anthropicCompletion(client, { messages, tools, signal, onDelta, onThinking }) {
@@ -207,14 +198,12 @@ export async function anthropicCompletion(client, { messages, tools, signal, onD
     if (body.tools.length) body.tool_choice = { type: 'auto' };
     else delete body.tools;
   }
-  const adaptive = /^claude-(?:(?:opus|sonnet)-(?:4-[6-9](?:[.-]|$)|[5-9](?:[.-]|$))|(?:fable|mythos)-)/i.test(client.model);
-  const alwaysThinking = /^claude-(?:opus-5-5(?:[.-]|$)|fable-|mythos-)/i.test(client.model);
+  const thinkingParameters = anthropicThinkingParameters(client.model);
+  const adaptive = !!thinkingParameters.thinkingEffort;
   if (client.thinking) {
     if (adaptive) body.thinking = { type: 'adaptive' };
-    else if (/^claude-(?:3-7|(?:opus|sonnet|haiku)-4-[0-5])(?:[.-]|$)/i.test(client.model)) {
-      body.thinking = { type: 'enabled', budget_tokens: 2048 };
-    }
-  } else if (adaptive && !alwaysThinking) body.thinking = { type: 'disabled' };
+    else if (thinkingParameters.thinking) body.thinking = { type: 'enabled', budget_tokens: 2048 };
+  } else if (adaptive && thinkingParameters.thinking) body.thinking = { type: 'disabled' };
   if (adaptive) body.output_config = { effort: client.thinking === false ? 'low' :
     (['low', 'medium', 'high'].includes(client.thinkingEffort) ? client.thinkingEffort : 'high') };
   if (client.temperature != null && !body.thinking) body.temperature = Math.max(0, Math.min(1, Number(client.temperature)));
@@ -235,24 +224,17 @@ export async function anthropicCompletion(client, { messages, tools, signal, onD
     throw modelConnectionError(' Claude 服务', client.baseURL, error);
   }
   if (!res.ok) {
-    let detail = '';
+    let detail = '', raw = '';
     try {
-      const raw = (await res.text()).slice(0, 800);
+      raw = (await res.text()).slice(0, 800);
       try { const parsed = JSON.parse(raw); detail = String(parsed.error?.message || parsed.message || raw); }
       catch { detail = raw; }
     } catch { /* 无错误正文 */ }
-    if ((res.status === 400 || res.status === 422) && /tool/i.test(detail)) {
-      const error = new Error(`Claude 不支持当前工具调用：${detail.slice(0, 300)}`);
-      error.code = 'TOOL_UNSUPPORTED';
-      throw error;
-    }
+    const lengthError = contextLengthError(res.status, detail);
+    if (lengthError) throw lengthError;
+    const toolError = body.tools?.length && unsupportedToolsError(res.status, raw);
+    if (toolError) throw toolError;
     throw new Error(`Claude API 错误 ${res.status}${detail ? `：${detail.slice(0, 400)}` : ''}`);
   }
-  const contentType = res.headers?.get?.('content-type') || '';
-  if (/text\/event-stream/i.test(contentType)) return nativeStream(res, { signal, onDelta, onThinking });
-  // 某些代理会忽略 stream:true；保持与原适配器相同的 JSON 兜底。
-  let json;
-  try { json = await res.json(); }
-  catch { throw new Error('Claude API 返回了无法解析的响应'); }
-  return nativeResult(json.content || [], json.usage, { onDelta, onThinking });
+  return readNativeMessage(res, { signal, onDelta, onThinking });
 }

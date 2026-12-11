@@ -43,50 +43,54 @@ function tryParse(raw) {
 
 /**
  * 解析模型输出里的动作。
- * @returns {{tool:string, args:object}|{final:string}|null}
+ * @returns {{tool:string, args:unknown}|{final:string}|null}
  *   null = 没有可识别的动作（调用方按"最终答复"处理）
  */
 export function parseReactAction(content) {
-  const text = String(content ?? '');
-  if (!text.trim()) return null;
-
-  // 1) 优先 fenced code block（```json / ```）
-  const fenceRe = /```(?:json|JSON)?\s*([\s\S]*?)```/g;
-  let m;
-  while ((m = fenceRe.exec(text))) {
-    const obj = tryParse(m[1].trim());
-    if (obj) {
-      const norm = normalizeAction(obj);
-      if (norm) return norm;
-    }
+  const text = String(content ?? '').trim();
+  const fence = /^```(?:json)?\s*([\s\S]*?)```$/i.exec(text);
+  const obj = tryParse(fence ? fence[1] : text);
+  if (!obj || Array.isArray(obj)) return null;
+  const keys = Object.keys(obj);
+  if (keys.length === 1 && ['final', 'answer'].includes(keys[0]) && typeof obj[keys[0]] === 'string') {
+    return { final: obj[keys[0]] };
   }
-
-  // 2) 退化：找第一个平衡的 {...}（可能模型没加围栏）
-  let idx = text.indexOf('{');
-  while (idx >= 0) {
-    const sliced = sliceBalancedJson(text, idx);
-    if (sliced) {
-      const obj = tryParse(sliced);
-      const norm = obj ? normalizeAction(obj) : null;
-      if (norm) return norm;
-      idx = text.indexOf('{', idx + 1);
-    } else break;
-  }
-  return null;
+  const names = ['tool', 'action', 'tool_name', 'name'];
+  const parameters = ['args', 'arguments', 'input', 'parameters'];
+  const nameKey = names.find(key => Object.hasOwn(obj, key));
+  const argsKey = parameters.find(key => Object.hasOwn(obj, key));
+  if (!nameKey || (nameKey === 'name' && !argsKey) || keys.some(key => key !== nameKey && key !== argsKey)) return null;
+  const tool = obj[nameKey];
+  if (typeof tool !== 'string' || !tool.trim()) return null;
+  const args = argsKey ? obj[argsKey] : {};
+  // Keep malformed values for the common tool-argument validator. In particular,
+  // an invalid argument string must never become a successful no-argument call.
+  return { tool: tool.trim(), args: typeof args === 'string' ? tryParse(args) ?? args : args };
 }
 
-/** 把各种写法归一化成 {tool,args} / {final} */
-function normalizeAction(obj) {
-  if (typeof obj.final === 'string' || typeof obj.answer === 'string') {
-    return { final: obj.final ?? obj.answer };
-  }
-  // {"tool": "Read", "args": {...}} / {"action": "Read", "input": {...}}
-  const tool = obj.tool ?? obj.action ?? obj.name ?? obj.tool_name;
-  if (typeof tool !== 'string' || !tool.trim()) return null;
-  let args = obj.args ?? obj.arguments ?? obj.input ?? obj.parameters ?? {};
-  if (typeof args === 'string') args = tryParse(args) ?? {};
-  if (!args || typeof args !== 'object' || Array.isArray(args)) args = {};
-  return { tool: tool.trim(), args };
+// Stream ordinary prose and source code immediately. A possible standalone
+// JSON envelope must close before we know if it is a tool, a final, or just text.
+export function createReactTextStream(emitText) {
+  let mode = 'undecided';
+  let prefix = '';
+  return {
+    push(text) {
+      if (mode === 'plain') return emitText(text);
+      if (mode === 'envelope') return;
+      prefix += text;
+      const start = prefix.trimStart().toLowerCase();
+      if (!start || '```json'.startsWith(start)) return;
+      mode = start.startsWith('{') || /^```(?:json\b|[\s{])/.test(start) ? 'envelope' : 'plain';
+      if (mode === 'plain') emitText(prefix);
+      prefix = '';
+    },
+    finish(content) {
+      if (mode === 'plain') return null;
+      const action = parseReactAction(content);
+      if (!action?.tool) emitText(action?.final ?? content);
+      return action;
+    },
+  };
 }
 
 /**

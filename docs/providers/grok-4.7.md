@@ -1,6 +1,6 @@
 # Grok 4.7 官方模型
 
-通过枢流云 `https://shuliuyun.com/v1/responses` 接入 `grok-4.7`。密钥只放在 Worker Secret `SHULIUYUN_GROK_API_KEY` 中。桌面 ToChat、ToCode 及官网 ToChat 共用此路由，普通聊天不消耗 Agent 额度，工作与 ToCode 使用现有订阅池。
+通过枢流云 `https://shuliuyun.com/v1/responses` 接入 `grok-4.7`。密钥只放在 Worker Secret `SHULIUYUN_GROK_API_KEY` 中。桌面 Covey Chat、Covey Code 及官网 Covey Chat 共用此路由，普通聊天不消耗 Agent 额度，工作与 Covey Code 使用现有订阅池。
 
 模型最大上下文设为 500,000 tokens，支持文字、图片和函数调用。思考档位为 `low`、`medium`、`high`、`xhigh`，默认 `high`。这些能力依据 [xAI 模型说明](https://docs.x.ai/developers/grok-4-7)；枢流云流式接口已单独验证。
 

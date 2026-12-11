@@ -41,9 +41,10 @@ export function detectMessageLanguage(message) {
 function fail(code, status) { return { status, data: { code } }; }
 
 /** 仅翻译数据库中属于当前用户的通知；不接受任意提示词或上游 URL。 */
-export async function translateAccountMessage(env, userId, input, fetcher = fetch) {
+export async function translateAccountMessage(env, userId, input, fetcher = fetch, platform) {
   if (!input || typeof input.id !== 'string' || input.id.length > 100 || typeof input.targetLanguage !== 'string' || !Object.hasOwn(TRANSLATION_LANGUAGES, input.targetLanguage)) return fail('INVALID_REQUEST', 400);
-  const message = await env.DB.prepare('SELECT id, title, body FROM account_messages WHERE id = ? AND user_id = ? AND recalled_at IS NULL').bind(input.id, userId).first();
+  const message = await env.DB.prepare('SELECT id, title, body FROM account_messages WHERE id = ? AND user_id = ? AND recalled_at IS NULL' +
+    (platform ? " AND platform IN ('all', ?)" : '')).bind(input.id, userId, ...(platform ? [platform] : [])).first();
   if (!message) return fail('MESSAGE_NOT_FOUND', 404);
   const sourceLanguage = detectMessageLanguage(message);
   const noProse = !/\p{L}/u.test(messageProse(message.title + '\n' + message.body));

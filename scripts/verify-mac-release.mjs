@@ -23,14 +23,15 @@ let attached = false;
 try {
   run('hdiutil', ['attach', '-readonly', '-nobrowse', '-noverify', '-mountpoint', mountPoint, dmg]);
   attached = true;
-  const app = join(mountPoint, 'Tora.app');
-  if (!existsSync(app)) throw new Error('DMG 内缺少 Tora.app');
+  const productName = desktop.build.productName;
+  const app = join(mountPoint, `${productName}.app`);
+  if (!existsSync(app)) throw new Error(`DMG 内缺少 ${productName}.app`);
   run('codesign', ['--verify', '--deep', '--strict', app]);
   console.log('✓ 内层 App 签名有效');
   const assessment = run('spctl', ['--assess', '--type', 'execute', '--verbose=2', app]);
   if (assessment && !/accepted/.test(assessment)) throw new Error(`Gatekeeper 未通过：${assessment}`);
   console.log('✓ Gatekeeper 接受安装包内的 App');
-  const architectures = run('lipo', ['-archs', join(app, 'Contents', 'MacOS', 'Tora')]).split(/\s+/);
+  const architectures = run('lipo', ['-archs', join(app, 'Contents', 'MacOS', productName)]).split(/\s+/);
   if (!['arm64', 'x86_64'].every((arch) => architectures.includes(arch))) throw new Error(`缺少通用架构：${architectures.join(', ')}`);
   console.log('✓ 同时包含 arm64 和 x86_64');
   const plist = join(app, 'Contents', 'Info.plist');

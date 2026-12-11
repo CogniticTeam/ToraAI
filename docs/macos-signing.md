@@ -1,6 +1,6 @@
 # macOS 签名与公证
 
-Tora 的 macOS 应用使用 Developer ID Application 证书签名并经 Apple 公证。`packages/desktop/package.json` 同时生成 DMG（手动安装）与 ZIP（应用内自动更新）；两个文件和 `latest-mac.yml` 必须来自同一次构建，并在发布时一起上传。不要发布仅签名、尚未公证的应用。
+Covey 的 macOS 应用使用 Developer ID Application 证书签名并经 Apple 公证。`packages/desktop/package.json` 同时生成 DMG（手动安装）与 ZIP（应用内自动更新）；两个文件和 `latest-mac.yml` 必须来自同一次构建，并在发布时一起上传。不要发布仅签名、尚未公证的应用。
 
 ## 在本机生成可分发版本
 
@@ -10,7 +10,9 @@ Tora 的 macOS 应用使用 Developer ID Application 证书签名并经 Apple �
    security find-identity -v -p codesigning
    ```
 
-2. 在 [Apple 账户](https://account.apple.com/)的“登录与安全性 → App 专用密码”创建一枚专用于 Tora 公证的密码。不要把 Apple 账户密码、App 专用密码或 `.p12` 文件提交到仓库，也不要发到聊天中。
+   另把 Developer ID 描述文件放到 `packages/desktop/assets/covey-developer-id.provisionprofile`（已被 git 忽略，不提交到仓库）。应用内通行密钥依赖它提供的关联域名权限。
+
+2. 在 [Apple 账户](https://account.apple.com/)的“登录与安全性 → App 专用密码”创建一枚专用于 Covey 公证的密码。不要把 Apple 账户密码、App 专用密码或 `.p12` 文件提交到仓库，也不要发到聊天中。
 
 3. 在自己的终端运行以下命令，把公证凭据交互式存入本机钥匙串。命令会提示输入 App 专用密码；不要将密码写在命令行里。将邮箱替换为开发者账户的 Apple ID：
 

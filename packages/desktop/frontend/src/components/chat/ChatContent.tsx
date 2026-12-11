@@ -10,6 +10,7 @@ import {
 	TriangleAlert,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { toast } from 'sonner';
 
 
 import {DeletableMessage, type DeleteMessage} from './DeletableMessage';
@@ -23,13 +24,14 @@ import { Button } from '../ui/button';
 import { skillApi, type SkillView, type SkillRecord } from '@/api';
 import type { GitStatus } from '@/api';
 import type { KnowledgeBaseView, Skill, UserCommand } from '@/api';
-import { ASMessageBubble } from '@/components/chat/ASMessageBubble.tsx';
+import { getDesktopPluginBridge, isDesktopPluginSkillId, useDesktopPluginContributions } from '@/api/desktopPlugins';
+import { ASMessageBubble, AssistantThinkingMessage } from '@/components/chat/ASMessageBubble.tsx';
 import { ConfirmCard } from '@/components/chat/ConfirmCard.tsx';
+import { ContextRing } from '@/components/chat/ContextRing';
 import { FlipCard } from '@/components/chat/FlipCard.tsx';
 import { TextInput } from '@/components/chat/TextInput.tsx';
 import { WorkspacePicker } from '@/components/dialog/WorkspacePicker';
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert.tsx';
-import { Marker, MarkerContent } from '@/components/ui/marker';
 import {
 	MessageScroller,
 	MessageScrollerButton,
@@ -39,11 +41,13 @@ import {
 	MessageScrollerViewport,
 } from '@/components/ui/message-scroller.tsx';
 import { Spinner } from '@/components/ui/spinner';
+import { CHAT_WIDTH_MAX, useChatWidth } from '@/hooks/useChatWidth';
 import type { ReplyPhase } from '@/hooks/useMessages';
 import { useSkills } from '@/hooks/useSkills';
 import { useTranslation } from '@/i18n/useI18n';
 import {restoreUIScroll} from '@/lib/uiCheckpoint';
 import { cn } from '@/lib/utils';
+import { getEmail, getUsername } from '@/utils/authStore';
 
 /** How long a load may run before it is worth showing a spinner. */
 const SPINNER_DELAY_MS = 150;
@@ -53,40 +57,22 @@ const SPINNER_DELAY_MS = 150;
  * conversation resumed — long enough that it *was* resumed, rather than
  * merely paused to read the last reply.
  */
-const TIME_MARKER_GAP_MS = 10 * 60 * 1000;
 
-/**
- * Stamp for a resumed conversation. The time alone is enough while the
- * marker and the message above it share a day; once the gap crosses
- * midnight the date has to come with it. Both come from `Intl`, so
- * "Aug 13, 13:03" and "8月13日 13:03" fall out of the active language
- * rather than out of a hand-written pattern per locale.
- */
-function markerStamp(at: Date, previous: Date, language: string): string {
-	const sameDay = at.toDateString() === previous.toDateString();
-	return new Intl.DateTimeFormat(language, {
-		...(sameDay ? {} : { month: 'short', day: 'numeric' }),
-		hour: '2-digit',
-		minute: '2-digit',
-		hour12: false,
-	}).format(at);
+
+/** Claude Desktop-style salutation: the part of the day, then the account name. */
+function timeGreetingKey(hour: number) {
+	if (hour >= 5 && hour < 12) return 'chat.greetingMorning';
+	if (hour >= 12 && hour < 18) return 'chat.greetingAfternoon';
+	if (hour >= 18 && hour < 23) return 'chat.greetingEvening';
+	return 'chat.greetingNight';
 }
 
-/** 空会话标题按字依次显现；文字始终保留完整的无障碍名称。 */
-function TypewriterGreeting({ text }: { text: string }) {
-	const characters = Array.from(text);
-	const interval = Math.max(18, Math.min(58, 1200 / Math.max(1, characters.length)));
+function Greeting({ text }: { text: string }) {
 	return <h1
 		data-chat-greeting
-		className="relative mx-auto max-w-full font-sans text-[clamp(1.875rem,3vw,2.5rem)] font-normal leading-[1.18] tracking-[-0.035em] text-balance text-foreground [overflow-wrap:anywhere]"
-		aria-label={text}
+		className="relative mx-auto max-w-full text-[clamp(1.5rem,2.1vw,1.875rem)] font-semibold leading-[1.25] tracking-[-0.02em] text-balance text-foreground [overflow-wrap:anywhere] motion-safe:animate-fade-up"
 	>
-		{characters.map((character, index) => <span
-			key={index}
-			className="chat-greeting-character"
-			style={{ animationDelay: `${Math.round(index * interval)}ms` }}
-			aria-hidden="true"
-		>{character}</span>)}
+		<span>{text}</span>
 	</h1>;
 }
 
@@ -112,7 +98,7 @@ interface ChatContentProps {
 	phase: ReplyPhase;
 	disabled: boolean;
 	sendDisabled?: boolean;
-	onSend: (content: ContentBlock[], autoContext?: ContentBlock[], selectedSkills?: SlashItem[]) => void;
+	onSend: (content: ContentBlock[], autoContext?: ContentBlock[], selectedSkills?: SlashItem[]) => void | Promise<void>;
 	onUserConfirm: (
 		toolCall: ToolCallBlock,
 		confirm: boolean,
@@ -123,6 +109,7 @@ interface ChatContentProps {
 	className?: string;
 	/** Called when the user clicks the stop button. */
 	onInterrupt?: () => void;
+	onResume?: (replyId: string) => Promise<void>;
 	/**
 	 * Optional content pinned at the bottom of the chat — between the
 	 * message scroll area and the text input (e.g. pending subagent HITL
@@ -160,12 +147,14 @@ interface ChatContentProps {
 	 */
 	modelControl?: React.ReactNode;
 	permissionControl?: React.ReactNode;
+	/** Context-window usage for the ring at the end of the row under the composer. */
+	contextUsage?: { used?: number | null; total?: number | null };
 }
 
 const ChatContentComponent: React.FC<ChatContentProps> = ({
 	greetingOverride,
 	showWorkspace = true,
-	composerVariant = 'default',
+	composerVariant = 'capsule',
 	autoFocusInput = true,
 	msgs: allMessages,
 	onDeleteMessage,
@@ -178,6 +167,7 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 	autoComplete,
 	className,
 	onInterrupt,
+	onResume,
 	footerSlot,
 	composerNotice,
 	allowedInputTypes,
@@ -188,14 +178,18 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 	git,
 	modelControl,
 	permissionControl,
+	contextUsage,
 	workspaceSkills,
 	workspaceKnowledgeBases,
 	userCommands,
 }) => {
 	useEffect(()=>restoreUIScroll(),[]);
-	const { t, i18n } = useTranslation();
+	const { t } = useTranslation();
 	// Hide retired model-switch notices without modifying saved conversation history.
 	const msgs = useMemo(() => allMessages.filter(message => !(message.role === 'system' && message.metadata?.kind === 'model_switch')), [allMessages]);
+	const latestReply = msgs.at(-1);
+	const interrupted = latestReply?.finished_reason === ReplyFinishedReason.INTERRUPTED;
+	const limitReached = latestReply?.finished_reason === ReplyFinishedReason.EXCEED_MAX_ITERS;
 	// 空态没有消息视口；进入会话后跟随新消息，手动上滑时暂停。
 	const isEmpty = !loading && msgs.length === 0;
 	const { viewportRef, contentRef, onScroll, onWheel, onKeyDown, pause, resume: resumeAutoScroll } = useChatAutoScroll(!loading && !isEmpty);
@@ -210,6 +204,8 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 	// we previously exposed lived on the premise the context was shown;
 	// that premise is gone.
 	const contextBlocks = useMemo<ContentBlock[]>(() => {
+		// Ordinary Covey Chat already sends the role-preserving session history.
+		if (!showWorkspace) return [];
 		const sections: string[] = [];
 
 		// Section 1 — workspace + git. The single most useful thing the
@@ -283,22 +279,24 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 				created_at: new Date().toISOString(),
 			} as TextBlock,
 		];
-	}, [cwd, git, msgs, workspaceSkills, workspaceKnowledgeBases]);
+	}, [showWorkspace, cwd, git, msgs, workspaceSkills, workspaceKnowledgeBases]);
 
 	// ─────── Skill auto-context ───────
 	// The user's installed skills are the items the slash menu offers. We
 	// pull the library up here so TextInput stays focused on input, and so
 	// the markdown bodies resolve at send time without prop drilling.
 	const library = useSkills();
+	const plugins = useDesktopPluginContributions();
+	const allSkills = useMemo(() => [...library.skills, ...(plugins?.skills ?? [])], [library.skills, plugins?.skills]);
 	// Commands first, then skills. They read as two kinds of thing — a
 	// command fills the composer, a skill gets attached — so the order is
 	// what tells the user which is which before they hover anything.
 	const slashItems = useMemo<SlashItem[]>(
 		() => [
-			...commandsToSlashItems(userCommands ?? []),
-			...libraryToSlashItems(library.skills),
+			...commandsToSlashItems([...(userCommands ?? []), ...(plugins?.commands ?? [])]),
+			...libraryToSlashItems(allSkills),
 		],
-		[userCommands, library.skills],
+		[userCommands, plugins?.commands, allSkills],
 	);
 	const skillSpecsRef = React.useRef<Map<string, Promise<SkillView>>>(new Map());
 	const getSkillRecord = useCallback((id: string): Promise<SkillRecord | SkillView> => {
@@ -339,8 +337,10 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 	 * the model still benefits from the listing copy.
 	 */
 	const buildSkillContext = useCallback(
-		async (picked: SlashItem[] | undefined): Promise<ContentBlock[]> => {
-			if (!picked || picked.length === 0) return [];
+		async (selection: SlashItem[] | undefined): Promise<ContentBlock[]> => {
+			// Desktop plugin instructions are resolved against the active revision on the host.
+			const picked = (selection ?? []).filter(item => !isDesktopPluginSkillId(item.id));
+			if (picked.length === 0) return [];
 			const records = await Promise.all(picked.map((p) => getSkillRecord(p.id)));
 			const lines: string[] = [];
 			for (let i = 0; i < picked.length; i += 1) {
@@ -372,7 +372,6 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 	// 请求触发与 SSE 首个可见块之间存在短暂空窗。用 state 而非 ref 记录流已
 	// 开始，既让 React 生命周期可追踪，也避免异步 render 中修改 ref 的竞态。
 	const [waitingForFirstResponse, setWaitingForFirstResponse] = useState(false);
-	const [observedStreaming, setObservedStreaming] = useState(false);
 
 	// Wrap onSend so the silent context block (cwd/git/turns/tools) plus the
 	// picked-skill specs travel together as ``auto_context`` — appended to the
@@ -384,17 +383,18 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 			// 本地状态先于 SSE 生命周期：技能上下文构建、创建首个会话以及
 			// 服务端接受 trigger 都可能造成短暂空窗，不能让“思考中”漏掉。
 			setWaitingForFirstResponse(true);
-			setObservedStreaming(false);
 			try {
 				const skillCtx = await buildSkillContext(pickedSkills);
 				const fullContext = [...contextBlocks, ...skillCtx];
-				onSend(blocks, fullContext.length > 0 ? fullContext : undefined, pickedSkills);
+				await onSend(blocks, fullContext.length > 0 ? fullContext : undefined, pickedSkills);
 			} catch (error) {
+				toast.error(error instanceof Error ? error.message : t('common.error'));
+			} finally {
+				// Trigger failures can return to idle before React ever observes streaming.
 				setWaitingForFirstResponse(false);
-				throw error;
 			}
 		},
-		[onSend, contextBlocks, buildSkillContext, resumeAutoScroll],
+		[onSend, contextBlocks, buildSkillContext, resumeAutoScroll, t],
 	);
 	// Only a session that finished loading with nothing in it is empty.
 	// Treating "no messages yet" as empty would flash the greeting over
@@ -406,28 +406,14 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 	const hasFirstAssistantContent =
 		tailMessage?.role === 'assistant' && tailMessage.content.length > 0;
 	const isWaitingForFirstResponse =
-		waitingForFirstResponse ||
+		!hasFirstAssistantContent && (waitingForFirstResponse ||
 		phase === 'streaming' &&
 		(!tailMessage ||
 			tailMessage.role !== 'assistant' ||
-			tailMessage.content.length === 0);
-	// REPLY_START 会先插入一个 content 为空的 assistant 消息。占位仍应
-	// 挂在本轮用户气泡下方，而不是挂到这个尚无可见内容的 assistant 上。
-	const waitingUserMessage = isWaitingForFirstResponse
-		? [...msgs].reverse().find((message) => message.role === 'user')
-		: undefined;
-
-	// 首个内容块（文本或工具调用）到达后立即撤掉占位。请求失败不会产生
-	// 内容，因此只在已经确实进入 streaming 后再由 idle 清理本地状态。
-	useEffect(() => {
-		if (!waitingForFirstResponse) return;
-		if (hasFirstAssistantContent || (observedStreaming && phase === 'idle')) {
-			setWaitingForFirstResponse(false);
-			setObservedStreaming(false);
-			return;
-		}
-		if (phase === 'streaming') setObservedStreaming(true);
-	}, [hasFirstAssistantContent, observedStreaming, phase, waitingForFirstResponse]);
+			tailMessage.content.length === 0));
+	// REPLY_START 之前使用独立 AI 占位；之后交由本轮 assistant 气泡承接。
+	const waitingAssistantMessage = isWaitingForFirstResponse && tailMessage?.role === 'assistant'
+		? tailMessage : undefined;
 
 	// A spinner that appears and vanishes inside a couple of frames reads
 	// as a flicker, not as feedback — so hold it back until the load has
@@ -451,15 +437,20 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 			.filter((tc) => tc.state === 'asking')
 			.map((tc) => ({ replyId: lastMsg.id, toolCall: tc }));
 	}, [msgs]);
+	const accountName = getUsername() || getEmail()?.split('@')[0] || '';
+	const timeGreeting = t(timeGreetingKey(new Date().getHours()));
 	const greeting = greetingOverride ?? (projectName
 		? t('chat.greetingProject', { project: projectName })
-		: t('chat.greeting'));
+		: accountName ? t('chat.greetingWithName', { greeting: timeGreeting, name: accountName }) : timeGreeting);
 
 	// On an empty session the prompt and the input centre together, so every box
 	// down to the message list shrinks to its content instead of filling.
+	const { width: chatWidth } = useChatWidth();
 	return (
 		<div
 			data-chat-empty={isEmpty}
+			data-chat-width={chatWidth}
+			style={{ '--chat-max': CHAT_WIDTH_MAX[chatWidth] } as React.CSSProperties}
 			className={cn(
 				'flex flex-col h-full w-full items-center gap-4 [container-type:inline-size] [--chat-gutter:clamp(1rem,3cqw,2rem)]',
 				isEmpty && 'justify-center',
@@ -474,7 +465,7 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 				// 空态标题保持纯文字。Electron 对文字背景裁剪的兼容渲染曾将
 				// 渐变标题错误绘制成整块白色矩形，因此不再依赖 background-clip。
 				<div className="relative flex w-full max-w-[46rem] flex-col items-center gap-3 px-4 text-center">
-					<TypewriterGreeting key={greeting} text={greeting} />
+					<Greeting key={greeting} text={greeting} />
 				</div>
 			) : (
 				<MessageScrollerProvider autoScroll={false} defaultScrollPosition={'end'}>
@@ -486,13 +477,8 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 							onTouchMove={pause}
 							onKeyDown={onKeyDown}
 						>
-							<MessageScrollerContent ref={contentRef} className="pt-6 pb-2 px-[var(--chat-gutter)]">
+							<MessageScrollerContent ref={contentRef} className="mx-auto w-full max-w-[calc(var(--chat-max)+var(--chat-gutter)*2)] pt-6 pb-2 px-[var(--chat-gutter)]">
 								{msgs.map((message, index) => {
-									const previous = msgs[index - 1];
-									const at = new Date(message.created_at);
-									const previousAt = previous
-										? new Date(previous.finished_at ?? previous.created_at)
-										: at;
 									return (
 										<MessageScrollerItem
 											key={message.id}
@@ -500,24 +486,13 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 										>
 											<DeletableMessage id={message.id} onDelete={onDeleteMessage} enabled={phase === 'idle' && !loading && message.role !== 'system'} hasNext={index < msgs.length - 1}>
 											{deleteAction => <>
-											{at.getTime() - previousAt.getTime() >
-												TIME_MARKER_GAP_MS && (
-												<Marker
-													variant="separator"
-													className="mb-6 font-mono text-xs"
-												>
-													<MarkerContent>
-														{markerStamp(at, previousAt, i18n.language)}
-													</MarkerContent>
-												</Marker>
-											)}
 										<ASMessageBubble
 											message={message}
 												deleteAction={deleteAction}
 												isGenerating={phase !== 'idle' && message.role === 'assistant' && index === msgs.length - 1}
-											skillLibrary={library.skills}
+											skillLibrary={allSkills}
 											onUserConfirm={onUserConfirm}
-											showThinking={message === waitingUserMessage}
+											showThinking={message === waitingAssistantMessage}
 											showTimestamp
 										/>
 									</>}
@@ -525,25 +500,33 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 										</MessageScrollerItem>
 									);
 								})}
-								{msgs.length > 0 &&
-									msgs[msgs.length - 1].finished_reason ===
-										ReplyFinishedReason.EXCEED_MAX_ITERS &&
-									phase === 'idle' && (
+								{isWaitingForFirstResponse && !waitingAssistantMessage && (
+									<MessageScrollerItem messageId="pending-assistant">
+										<AssistantThinkingMessage />
+									</MessageScrollerItem>
+								)}
+								{latestReply && (limitReached || (interrupted && onResume)) && phase === 'idle' && (
 										<Alert
 											variant={'default'}
 											className="border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-50"
 										>
 											<TriangleAlert />
 											<AlertTitle>
-												{t('chat.maxItersExceeded.title')}
+												{t(interrupted ? 'chat.runInterrupted.title' : 'chat.maxItersExceeded.title')}
 											</AlertTitle>
 											<AlertDescription>
-												{t('chat.maxItersExceeded.description')}
+												{t(interrupted ? 'chat.runInterrupted.description' : 'chat.maxItersExceeded.description')}
 											</AlertDescription>
 											<AlertAction>
 												<Button
 													size={'xs'}
+													data-testid="resume-task"
+													disabled={disabled || sendDisabled}
 													onClick={() => {
+														if (onResume) {
+															void onResume(latestReply.id);
+															return;
+														}
 														onSend([
 															{
 																id: crypto.randomUUID(),
@@ -566,7 +549,7 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 									)}
 							</MessageScrollerContent>
 						</MessageScrollerViewport>
-						<MessageScrollerButton className="rounded-rect" />
+						<MessageScrollerButton className="rounded-rect" behavior="instant" onClick={resumeAutoScroll} />
 					</MessageScroller>
 				</MessageScrollerProvider>
 			)}
@@ -576,10 +559,11 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 			    点击全部落空，用户视角就是"选不了文件夹、选不了模型、点不动"。
 			    loading 只影响上方消息区（spinner 有 SPINNER_DELAY_MS 延迟，
 			    短窗几乎无感），输入区始终可用。 */}
-			<div className="relative mx-auto w-[calc(100%-var(--chat-gutter)*2)] max-w-[46rem] pb-4">
+			{/* In a conversation the composer and the messages share the width chosen in settings; the new-chat page keeps it centered. */}
+			<div className={cn('relative mx-auto w-[calc(100%-var(--chat-gutter)*2)] pb-1.5', isEmpty ? 'max-w-[46rem]' : 'max-w-(--chat-max)')}>
 					<FlipCard
 						visible={toConfirmedToolCalls.length > 0 || footerSlot !== null}
-						className="absolute bottom-full left-0 right-0 mb-2 z-50"
+						className="absolute bottom-full left-0 right-0 z-50 mx-auto mb-2 max-w-[46rem]"
 					>
 						{toConfirmedToolCalls.length > 0 ? (
 							<ConfirmCard
@@ -606,6 +590,7 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 						className="w-full"
 						onSend={handleSend}
 						commandItems={slashItems}
+						skillCatalogReady={!library.loading && !library.error && (!getDesktopPluginBridge() || plugins !== undefined)}
 						disabled={disabled}
 						sendDisabled={sendDisabled}
 						autoComplete={autoComplete}
@@ -613,15 +598,15 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 						fileProcessor={fileProcessor}
 						phase={phase}
 						onInterrupt={onInterrupt}
-						footerLeft={permissionControl}
+						footerLeft={contextUsage ? <>{permissionControl}<ContextRing {...contextUsage} /></> : permissionControl}
 						footerRight={modelControl}
-						headerSlot={isEmpty && showWorkspace ? (
-							<div className="composer-context mx-4 flex min-w-0 items-center rounded-t-[24px] bg-muted px-5 pb-6 pt-2">
+						metaLeft={isEmpty && showWorkspace ? (
+							<div className="composer-context flex min-w-0 items-center">
 								<WorkspacePicker
 									value={cwd}
 									onChange={onCwdChange}
 									composer
-									className="max-w-full shrink-0 bg-transparent px-1 text-sm font-normal hover:bg-transparent"
+									className="max-w-full shrink-0 bg-transparent px-2 text-[13px] font-normal text-foreground hover:bg-accent"
 								/>
 							</div>
 						) : undefined}

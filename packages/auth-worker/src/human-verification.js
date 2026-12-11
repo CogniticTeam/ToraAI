@@ -1,4 +1,4 @@
-const DEFAULT_TURNSTILE_HOSTNAMES = '127.0.0.1,localhost,ohfun.online';
+const DEFAULT_TURNSTILE_HOSTNAMES = '127.0.0.1,localhost,cogniticteam.com,www.cogniticteam.com,api.cogniticteam.com,ohfun.online';
 
 /** 校验 Turnstile token；返回 false 一律 403。未配置 secret 时拒绝；只有显式本地测试开关可跳过。 */
 export async function verifyTurnstile(env, request, token, expectedAction) {

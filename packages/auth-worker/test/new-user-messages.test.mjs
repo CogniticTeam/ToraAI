@@ -94,7 +94,7 @@ test('兼容旧消息撤回，定向消息不会补发给新用户', async () =>
   const f = await fixture();
   try {
     f.add(1);
-    f.sqlite.exec("INSERT INTO account_messages VALUES ('legacy',1,'旧通知','正文','2026-09-21',NULL,NULL)");
+    f.sqlite.exec("INSERT INTO account_messages (id,user_id,title,body,created_at) VALUES ('legacy',1,'旧通知','正文','2026-09-21')");
     assert.equal((await editMessage(f.env, 'legacy', '旧通知已改', '改后的正文')).data.updated, 1);
     assert.equal(f.inbox(1)[0].title, '旧通知已改');
     await sendMessage(f.env, { target: 1, title: '私人通知', body: '仅本人可见', includeNewUsers: false });
@@ -102,4 +102,22 @@ test('兼容旧消息撤回，定向消息不会补发给新用户', async () =>
     assert.equal((await recallMessage(f.env, 'legacy')).data.recalled, 1);
     f.add(2); assert.equal(f.inbox(2).length, 0);
   } finally { f.sqlite.close(); }
+});
+
+test('platform stays with the dispatch, future recipients, history and realtime events', async t => {
+  const f = await fixture();
+  t.after(() => f.sqlite.close());
+  f.add(1);
+  const send = (platform, includeNewUsers) => sendMessage(f.env, {target:null,title:platform,body:'fixture',includeNewUsers,platform});
+  const app = await send('app', true);
+  const desktop = await send('desktop', false);
+  const legacy = await f.send(false);
+  f.add(2);
+  assert.deepEqual(f.inbox(2).map(row => row.platform), ['app']);
+  const ids = (await listSentMessages(f.env, 0, 'desktop')).messages.map(row => row.dispatch_id);
+  assert.deepEqual(new Set(ids), new Set([desktop.data.dispatchId, legacy.data.dispatchId]));
+  assert.deepEqual(new Set((await listSentMessages(f.env, 0, 'app')).messages.map(row => row.dispatch_id)), new Set([app.data.dispatchId, legacy.data.dispatchId]));
+  await editMessage(f.env, app.data.dispatchId, '更新后的 App 通知', '更新后的正文');
+  await recallMessage(f.env, desktop.data.dispatchId);
+  assert.deepEqual(f.pushes.map(push => push.event.platform), ['app','desktop','all','app','desktop']);
 });

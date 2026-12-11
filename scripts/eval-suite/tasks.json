@@ -8,7 +8,7 @@
   },
   {
     "id": "inventory-receipt",
-    "prompt": "完成两个模块：src/inventory.mjs 的 reserve(items, sku, quantity) 返回扣减库存后的新数组，不修改输入；数量必须是正整数，库存不足抛 RangeError，SKU 不存在抛 Error。src/receipt.mjs 的 buildReceipt(lines) 返回 {lines,total}，每行保留 name、unitPrice、quantity 并增加 amount=unitPrice*quantity，总价为各行 amount 之和。",
+    "prompt": "完成两个模块：src/inventory.mjs 的 reserve(items, sku, quantity) 接收由 {sku,stock} 对象组成的 items 数组，返回扣减库存后的新数组，不修改输入；数量必须是正整数，库存不足抛 RangeError，SKU 不存在抛 Error。src/receipt.mjs 的 buildReceipt(lines) 返回 {lines,total}，每行保留 name、unitPrice、quantity 并增加 amount=unitPrice*quantity，总价为各行 amount 之和。",
     "files": {
       "src/inventory.mjs": "export function reserve(items, sku, quantity) { return items; }\n",
       "src/receipt.mjs": "export function buildReceipt(lines) { return { lines: [], total: 0 }; }\n"

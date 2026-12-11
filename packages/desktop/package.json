@@ -1,28 +1,30 @@
 {
   "name": "@tora/desktop",
-  "version": "1.1.1",
+  "version": "1.1.3",
   "type": "module",
-  "description": "Tora 桌面版（Electron 壳：启动本地 ASAPI 服务并托管 agentscope 风格前端）",
+  "description": "Covey 桌面版（Electron 壳：启动本地 ASAPI 服务并托管 agentscope 风格前端）",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "build:ui": "cd frontend && npm run build",
-    "dist:mac": "npm run build:ui && electron-builder --mac dmg zip --universal --publish never",
+    "build:ui": "npm run build --prefix frontend",
+    "build:native": "sh native/build.sh",
+    "dist:mac": "npm run build:ui && npm run build:native && electron-builder --mac dmg zip --universal --publish never",
     "dist:win": "npm run build:ui && electron-builder --win nsis --x64 --publish never",
-    "release:mac": "npm run build:ui && electron-builder --mac dmg zip --universal --publish always",
+    "release:mac": "npm run build:ui && npm run build:native && electron-builder --mac dmg zip --universal --publish always",
     "release:win": "npm run build:ui && electron-builder --win nsis --x64 --publish always"
   },
   "devDependencies": {
-    "electron": "44.4.3",
+    "electron": "44.11.5",
     "electron-builder": "^26.15.3"
   },
   "dependencies": {
     "electron-updater": "^6.8.9"
   },
   "build": {
+    "electronLanguages": ["en", "en-US", "en-GB", "en_US", "en_GB", "zh", "zh-CN", "zh-TW", "zh-HK", "zh_CN", "zh_TW", "zh_HK", "zh-Hans", "zh-Hant", "Base"],
     "appId": "com.cocode.desktop",
-    "productName": "Tora",
-    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
+    "productName": "Covey",
+    "artifactName": "Tora-${version}-${os}-${arch}.${ext}",
     "directories": {
       "output": "release"
     },
@@ -30,7 +32,8 @@
       "*.js",
       "*.cjs",
       "*.json",
-      "assets/**/*"
+      "assets/**/*",
+      "native/build/*.node"
     ],
     "extraResources": [
       {
@@ -46,8 +49,16 @@
         "to": "desktop/frontend/dist"
       }
     ],
+    "protocols": [
+      {
+        "name": "Covey",
+        "schemes": [
+          "covey"
+        ]
+      }
+    ],
     "mac": {
-      "artifactName": "${productName}-${version}-mac.${ext}",
+      "artifactName": "Tora-${version}-mac.${ext}",
       "target": [
         "dmg",
         "zip"
@@ -57,7 +68,9 @@
       "hardenedRuntime": true,
       "entitlements": "assets/entitlements.mac.plist",
       "entitlementsInherit": "assets/entitlements.mac.inherit.plist",
-      "notarize": true
+      "notarize": true,
+      "provisioningProfile": "assets/covey-developer-id.provisionprofile",
+      "x64ArchFiles": "**/native/build/*.node"
     },
     "win": {
       "target": [
@@ -74,6 +87,9 @@
       "owner": "CogniticTeam",
       "repo": "ToraAI",
       "releaseType": "release"
-    }
+    },
+    "asarUnpack": [
+      "native/build/*.node"
+    ]
   }
 }

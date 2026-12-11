@@ -1,6 +1,6 @@
 # Tora 消息与账户管理
 
-后台页面地址：<https://ohfun.online/admin>，由独立维护的官网托管，页面源码不包含在本开源仓库中。页面通过跨域请求调用 `https://tora.ohfun.online/admin/*` 的 Worker 接口；旧 Worker 页面地址自动跳转到官网。管理员输入 Worker 的 `ADMIN_TOKEN` 管理密钥登录。密钥只保留在当前页面内存中，刷新或退出后需重新输入；不要放入客户端、仓库或分享给普通用户。
+后台页面地址：<https://cogniticteam.com/admin>，由独立维护的官网托管，页面源码不包含在本开源仓库中。页面通过跨域请求调用 `https://api.cogniticteam.com/admin/*` 的 Worker 接口；旧 Worker 页面地址自动跳转到官网。管理员输入 Worker 的 `ADMIN_TOKEN` 管理密钥登录。密钥只保留在当前页面内存中，刷新或退出后需重新输入；不要放入客户端、仓库或分享给普通用户。
 
 后台支持按用户名/邮箱搜索、定向/全体消息、封禁原因、封禁和解封。消息存入 D1，用户从账户菜单的「消息」查看，打开单条消息后标为已读。`admin_audit` 保存管理操作记录。
 
@@ -53,7 +53,7 @@ npx wrangler secret put AFD_TOKEN --config packages/auth-worker/wrangler.toml
 
 ## 更新与客户端发布
 
-正式安装包启动时立即检查 GitHub 最新正式 Release。确认新版后显示不可跳过的更新界面，并阻止新任务；无新版或检查暂时不可用时不弹窗。macOS 打开官网 `https://ohfun.online/#download`，用户下载 DMG 并替换；Windows 使用 electron-updater 下载，完成后要求重启安装，失败可重试。开发模式不执行版本检查。
+正式安装包启动时立即检查 GitHub 最新正式 Release。确认新版后显示不可跳过的更新界面，并阻止新任务；无新版或检查暂时不可用时不弹窗。macOS 打开官网 `https://cogniticteam.com/#download`，用户下载 DMG 并替换；Windows 使用 electron-updater 下载，完成后要求重启安装，失败可重试。开发模式不执行版本检查。
 
 后端发布不会改变用户已安装的客户端。消息入口、实时封禁、原生菜单和强制更新界面需要使用本次客户端代码重新构建并发布后生效。
 

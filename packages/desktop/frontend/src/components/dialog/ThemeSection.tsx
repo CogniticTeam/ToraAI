@@ -4,7 +4,7 @@ import { useRef, useState, type ChangeEvent } from 'react';
 import { FontSection } from '@/components/dialog/FontSection';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
-import { BACKGROUND_OPTIONS, normalizeBackgroundFile, useBackground, type BackgroundPreference } from '@/hooks/useBackground';
+import { normalizeBackgroundFile, useBackground, type BackgroundPreference } from '@/hooks/useBackground';
 import { useMotionSettings, type MotionMode } from '@/hooks/useMotionSettings';
 import { useTheme, type ThemePreference } from '@/hooks/useTheme';
 import { useTranslation } from '@/i18n/useI18n';
@@ -55,7 +55,6 @@ export function ThemeSection() {
 	};
 
 	const options: Array<{ id: BackgroundPreference; src: string | null }> = [
-		...BACKGROUND_OPTIONS.map(option => ({ id: option.id, src: option.src })),
 		{ id: 'none', src: null },
 		{ id: 'custom', src: background.customImage },
 	];

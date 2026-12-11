@@ -54,7 +54,7 @@ export function createReleaseNotesService({ currentVersion, fetchRelease, readSt
     if (version !== currentVersion()) latestRequestedUpdate = version;
     const cached = saved().releases?.[version];
     if (validCache(cached, version)) return cached;
-    return remember(version, { version, title: `Tora ${version}`, notes, url: releasePage(version), status: 'ready' });
+    return remember(version, { version, title: `Covey ${version}`, notes, url: releasePage(version), status: 'ready' });
   }
 
   async function get(versionValue, info = {}, { refresh = false } = {}) {
@@ -73,12 +73,12 @@ export function createReleaseNotesService({ currentVersion, fetchRelease, readSt
         const release = await response.json();
         if (release.draft || releaseVersion(release.tag_name) !== version) throw Error('Release version mismatch');
         const notes = typeof release.body === 'string' ? release.body.trim().slice(0, 100_000) : '';
-        const result = { version, title: typeof release.name === 'string' ? release.name.slice(0, 300) : `Tora ${version}`,
+        const result = { version, title: typeof release.name === 'string' ? release.name.slice(0, 300) : `Covey ${version}`,
           notes, url: releasePage(version, release.tag_name), status: notes ? 'ready' : 'empty' };
         return remember(version, result);
       } catch {
         const notes = updaterNotes({ ...info, version });
-        const result = { version, title: `Tora ${version}`, notes, url: releasePage(version), status: notes ? 'ready' : 'error' };
+        const result = { version, title: `Covey ${version}`, notes, url: releasePage(version), status: notes ? 'ready' : 'error' };
         return notes ? remember(version, result) : result;
       }
     })();

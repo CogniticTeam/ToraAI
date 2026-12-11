@@ -121,14 +121,20 @@ const SECRET_NAME_RE = /(^|[_-])(API[_-]?KEY|KEY|SECRET|TOKEN|PASSWORD|PASSWD|CR
 /** 不看值、只看名字：反正子进程不需要这些 */
 const EXPLICIT_DENY = new Set([
   'NODE_OPTIONS',        // 注入 shim / --require 的入口，不该传给工具
+  'NODE_TEST_CONTEXT', // A workspace test command starts its own Node test runner.
   'ELECTRON_RUN_AS_NODE'
 ]);
 
 /** 各家模型/云厂商的凭证前缀，整组剥离 */
 const PROVIDER_PREFIX_RE = /^(TORA|COCODE|OPENAI|ANTHROPIC|DASHSCOPE|MOONSHOT|ZHIPU|GEMINI|GOOGLE|AZURE|BEDROCK|DEEPSEEK|GROQ|MISTRAL|OPENROUTER|SILICONFLOW|MINIMAX|XIAOMI)_/i;
 
+// Git transmits per-process config as an inseparable set. Values can contain
+// authorization headers or credential helpers, even when their names are generic.
+const GIT_INLINE_CONFIG_RE = /^GIT_CONFIG_(?:COUNT|(?:KEY|VALUE)_\d+|PARAMETERS)$/i;
+
 export function isSecretEnvName(name) {
-  return SECRET_NAME_RE.test(name) || PROVIDER_PREFIX_RE.test(name) || name.toUpperCase().startsWith(`${LEGACY_ENV_PREFIX}_`);
+  return SECRET_NAME_RE.test(name) || GIT_INLINE_CONFIG_RE.test(name) ||
+    PROVIDER_PREFIX_RE.test(name) || name.toUpperCase().startsWith(`${LEGACY_ENV_PREFIX}_`);
 }
 
 /**

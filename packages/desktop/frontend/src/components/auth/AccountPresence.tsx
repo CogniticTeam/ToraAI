@@ -7,7 +7,17 @@ import { systemMessageNotificationsEnabled } from '@/lib/systemNotifications';
 import { clearAll, getToken } from '@/utils/authStore';
 import { cloudApi, cloudFetch } from '@/utils/modelSync';
 
-const AccountContext = createContext({ unread: 0, revision: 0 });
+export type AccountSubscriptionStatus = {
+  accountKey: string;
+  planId: string | null;
+  source: string | null;
+};
+
+const AccountContext = createContext({
+  unread: 0,
+  revision: 0,
+  subscription: null as AccountSubscriptionStatus | null,
+});
 export const useAccountPresence = () => useContext(AccountContext);
 
 export function AccountPresence({ children,pollOnly=false }: { children: React.ReactNode;pollOnly?:boolean }) {
@@ -17,6 +27,7 @@ export function AccountPresence({ children,pollOnly=false }: { children: React.R
   const [reason, setReason] = useState('');
   const [unread, setUnread] = useState(0);
   const [revision, setRevision] = useState(0);
+  const [subscription, setSubscription] = useState<AccountSubscriptionStatus | null>(null);
   const [manual,setManual]=useState(false);
   const [enforcement,setEnforcement]=useState<EnforcementState|undefined>();
   useEffect(()=>{
@@ -40,24 +51,36 @@ export function AccountPresence({ children,pollOnly=false }: { children: React.R
     let attempt = 0;
     const controller = new AbortController();
     setBlocked(false); setReason(''); setUnread(0);setEnforcement(undefined);
+    setSubscription(null);
     if (!token) return;
     const desktop = (window as unknown as { toraWindow?: { refreshAccount?: () => Promise<unknown>; notifyNewMessage?: () => Promise<{ status: string }> } }).toraWindow;
     async function refresh() {
       if (checking) { checkAgain = true; return; }
       checking = true;
       try {
-        const response = await cloudFetch('/auth/me', { signal: controller.signal });
+        const response = await cloudFetch(pollOnly ? '/auth/me' : '/auth/me?platform=desktop', { signal: controller.signal });
         if (!alive) return;
         if (response.status === 401 && response.headers.get('content-type')?.includes('application/json') && token === getToken()) { await clearAll(); return; }
         if (!response.ok) return;
         const account = await response.json();
-        if (!alive) return;
+        if (!alive || token !== getToken()) return;
+        if (!pollOnly && !account.banned && Number.isSafeInteger(account.id) && Object.hasOwn(account, 'subscription')) {
+          const next = {
+            accountKey: cloudApi() + '|' + account.id,
+            planId: typeof account.subscription?.planId === 'string' ? account.subscription.planId : null,
+            source: typeof account.subscription?.source === 'string' ? account.subscription.source : null,
+          };
+          setSubscription(current => current?.accountKey === next.accountKey &&
+            current.planId === next.planId && current.source === next.source ? current : next);
+        } else {
+          setSubscription(null);
+        }
         setBlocked(!!account.banned); setReason(account.banReason || '');
         setEnforcement(account.enforcement);setManual(account.manualBanned??(!!account.banned&&!account.enforcement?.banned));
         // 主进程独立向服务器确认，暂停正在运行的任务并阻止新任务。
         void desktop?.refreshAccount?.();
         if(pollOnly)return;
-        const messages = await cloudFetch('/account/messages', { signal: controller.signal });
+        const messages = await cloudFetch('/account/messages?platform=desktop', { signal: controller.signal });
         if (messages.ok) {
           const data = await messages.json();
           if (alive) { setUnread(data.unread || 0); setRevision(value => value + 1); }
@@ -71,7 +94,7 @@ export function AccountPresence({ children,pollOnly=false }: { children: React.R
     async function connect() {
       if (!alive) return;
       try {
-        const response = await cloudFetch('/account/events-ticket', { method: 'POST', signal: controller.signal });
+        const response = await cloudFetch('/account/events-ticket?platform=desktop', { method: 'POST', signal: controller.signal });
         if (!alive || token !== getToken()) return;
         if (response.status === 401 && response.headers.get('content-type')?.includes('application/json')) { await clearAll(); return; }
         if (!response.ok) throw new Error('Realtime unavailable');
@@ -83,11 +106,13 @@ export function AccountPresence({ children,pollOnly=false }: { children: React.R
         socket = new WebSocket(url);
         socket.onopen = () => { attempt = 0; lastPong = Date.now(); void refresh(); };
         socket.onmessage = (message) => {
+          if (!alive || token !== getToken()) return;
           lastPong = Date.now();
           if (message.data === 'pong') return;
           try {
             const event = JSON.parse(message.data);
             if (event.type === 'messages-changed') setRevision(value => value + 1);
+            if (event.type === 'subscription-changed') window.dispatchEvent(new Event('tora-subscription-changed'));
             if (event.type === 'message-received') {
               setRevision(value => value + 1);
               // 保留原有的应用内提示；系统横幅是额外提醒，不应取代它。
@@ -124,7 +149,7 @@ export function AccountPresence({ children,pollOnly=false }: { children: React.R
     const refreshEvent=()=>void refresh();window.addEventListener('tora-enforcement-refresh',refreshEvent);
     return () => { alive = false; controller.abort(); clearTimeout(reconnect); clearInterval(interval); clearInterval(validation); socket?.close(); window.removeEventListener('focus', focus);window.removeEventListener('tora-enforcement-refresh',refreshEvent); };
   }, [token, t,pollOnly]);
-  return <AccountContext.Provider value={{ unread, revision }}>
+  return <AccountContext.Provider value={{ unread, revision, subscription }}>
     {!blocked && children}
     {blocked && <div role="alertdialog" aria-modal="true" aria-labelledby="account-blocked-title" className="fixed inset-0 z-[250] grid place-items-center bg-background p-8">
       <div className="max-w-md space-y-5 text-center">

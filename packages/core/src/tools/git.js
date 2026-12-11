@@ -83,49 +83,40 @@ export function runGit(args, cwd, { timeout = GIT_TIMEOUT, maxBuffer = 400000, s
   });
 }
 
-/**
- * 轻量仓库状态：给 /workspace/status 与 system 上下文用。
- * 刻意只跑 2 条命令（rev-parse 合批 + status），避免大仓库卡顿。
- */
-export async function readGitInfo(cwd) {
+/** Workspace status, with an optional inexpensive projection for the model prompt. */
+export async function readGitInfo(cwd, { forPrompt = false } = {}) {
   if (!cwd) return { is_repo: false, reason: 'no-cwd' };
-  // 只问「在不在工作树里、根在哪」。**不要**在这里一起取 `--abbrev-ref HEAD`：
-  // 刚 git init 的仓库还没有提交，`rev-parse HEAD` 会 exit 128，整条命令直接失败，
-  // 于是新建仓库被误判成"不是仓库"（分支信息从下面的 status --branch 拿，
-  // 它天然兼容 "No commits yet on main" 这种状态）。
   const rp = await runGit(['rev-parse', '--is-inside-work-tree', '--show-toplevel'], cwd, { timeout: 6000 });
-  if (!rp.ok) return { is_repo: false };
-  const [inside, root] = rp.stdout.split('\n').map((s) => s.trim());
-  if (inside !== 'true') return { is_repo: false };
-  const st = await runGit(['status', '--porcelain=v1', '--branch'], cwd, { timeout: 8000 });
-  const lines = st.stdout.split('\n').filter((l) => l.trim());
-  let ahead = 0, behind = 0, branch = null, detached = false;
-  // `## main...origin/main` 里出现了 `...` 才说明配了 upstream；
-  // 没配的话 ahead/behind 无从谈起，报 0 会让界面显示"与远端齐平"这种假事实。
-  let hasUpstream = false;
+  if (!rp.ok || !/^true\r?\n/.test(rp.stdout)) return { is_repo: false };
+  const root = rp.stdout.replace(/^true\r?\n/, '').replace(/\r?\n$/, '');
+  const st = await runGit(['--no-optional-locks', 'status', '--porcelain=v1', '--branch', '-z'], cwd, { timeout: 8000 });
+  // NUL records preserve literal UTF-8, leading spaces and embedded newlines.
+  // For a rename/copy, Git sends the destination followed by a separate source record.
+  const records = st.stdout.split('\0');
+  records.pop(); // Empty terminator, or an incomplete record when output was capped.
+  const header = (records.shift() ?? '').replace(/^## /, '');
+  const tracking = header.match(/ \[([^\]]*)\]$/)?.[1] ?? '';
+  const branchSpec = header.replace(/ \[[^\]]*\]$/, '').replace(/^(?:No commits yet|Initial commit) on /, '');
+  const hasTracking = branchSpec.includes('...') && tracking !== 'gone';
+  const detached = branchSpec === 'HEAD (no branch)';
+  const branch = detached ? null : (branchSpec.split('...')[0] || null);
+  const ahead = hasTracking ? Number(/\bahead (\d+)/.exec(tracking)?.[1] ?? 0) : null;
+  const behind = hasTracking ? Number(/\bbehind (\d+)/.exec(tracking)?.[1] ?? 0) : null;
   const files = { staged: 0, unstaged: 0, untracked: 0, conflicted: 0 };
   const dirtyFiles = [];
-  for (const line of lines) {
-    if (line.startsWith('## ')) {
-      // "main...origin/main [ahead 1, behind 2]" / "No commits yet on main" /
-      // "main" / "HEAD (no branch)"
-      let head = line.slice(3).trim();
-      hasUpstream = head.includes('...');
-      const m = /\[ahead (\d+)(?:, behind (\d+))?\]/.exec(head);
-      if (m) { ahead = Number(m[1]) || 0; behind = Number(m[2]) || 0; }
-      head = head.replace(/\s*\[.*\]$/, '').replace(/^No commits yet on\s+/, '').trim();
-      if (head.startsWith('HEAD (no branch)')) { detached = true; branch = null; }
-      else { branch = head.split('...')[0].trim() || null; }
-      continue;
-    }
-    const x = line[0], y = line[1];
-    const p = line.slice(3).trim();
-    if (p) dirtyFiles.push(p);
+  for (let index = 0; index < records.length; index++) {
+    const entry = records[index];
+    const x = entry[0], y = entry[1];
+    dirtyFiles.push(entry.slice(3));
+    if (x === 'R' || x === 'C' || y === 'R' || y === 'C') index++;
     if (x === '?' && y === '?') { files.untracked++; continue; }
     if (x === 'U' || y === 'U' || (x === 'A' && y === 'A') || (x === 'D' && y === 'D')) { files.conflicted++; continue; }
     if (x !== ' ' && x !== '?') files.staged++;
     if (y !== ' ' && y !== '?') files.unstaged++;
   }
+  const status = { is_repo: true, root, branch, detached, ahead, behind, dirty: dirtyFiles.length };
+  if (forPrompt) return { ...status, dirty_files: dirtyFiles };
+
   // 行级增删：`diff HEAD` 含已 staged 的改动；刚 init 的仓库还没有 HEAD，
   // 退回工作区 vs index（否则整条命令失败，统计会永远是 0）。
   let shortstat = await runGit(['diff', 'HEAD', '--shortstat'], cwd, { timeout: 8000 });
@@ -139,23 +130,10 @@ export async function readGitInfo(cwd) {
   const headRes = await runGit(['rev-parse', '--short', 'HEAD'], cwd, { timeout: 5000 });
 
   return {
-    is_repo: true,
-    root,
-    branch,
+    ...status,
     head: headRes.ok ? (headRes.stdout.trim() || null) : null,
-    detached,
-    // 没配 upstream 时是 null（"不知道"），而不是 0（"一样多"）
-    ahead: hasUpstream ? ahead : null,
-    behind: hasUpstream ? behind : null,
-    insertions,
-    deletions,
-    // 扁平字段：前端 GitStatus 读的是 staged/unstaged/untracked/conflicted
-    staged: files.staged,
-    unstaged: files.unstaged,
-    untracked: files.untracked,
-    conflicted: files.conflicted,
-    dirty: dirtyFiles.length,
-    files,
+    insertions, deletions,
+    ...files, files,
     dirty_files: dirtyFiles.slice(0, 30),
     truncated: dirtyFiles.length > 30
   };
@@ -204,7 +182,9 @@ export const gitTool = {
     let body = res.stdout || '';
     if (res.stderr) body += (body ? '\n' : '') + `[stderr]\n${res.stderr}`;
     if (!body) body = '(无输出)';
-    if (body.length > limit) body = body.slice(0, Math.floor(limit * 0.8)) + `\n…[输出过长，已截断 ${body.length - Math.floor(limit * 0.8)} 字符]…`;
+    if ((!ctx?.archiveToolOutput || Number.isFinite(max_chars)) && body.length > limit) {
+      body = body.slice(0, Math.floor(limit * 0.8)) + `\n…[输出过长，已截断 ${body.length - Math.floor(limit * 0.8)} 字符]…`;
+    }
     return redact(head + body);
   }
 };

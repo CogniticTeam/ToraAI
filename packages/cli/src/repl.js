@@ -2,15 +2,16 @@
 import readline from 'node:readline';
 import { join } from 'node:path';
 import { runAgent } from '../../core/src/agent.js';
-import { createSession, listSessions, loadSession, saveSession } from '../../core/src/session.js';
+import { createSession, listSessions, saveSession } from '../../core/src/session.js';
 import { builtinTools, canonicalToolName } from '../../core/src/tools/builtin.js';
 import { loadConfig, saveConfig } from '../../core/src/config.js';
 import { matchCommand, loadCommands } from '../../core/src/commands.js';
 import { realpathAllowMissing } from '../../core/src/security.js';
 import { createAgentRenderer, C } from './render.js';
+import { resolveSession, formatSessionExport } from './sessions.js';
 
 /** 5 档权限模式（与 agent.js decidePermission 一一对应） */
-const PERMISSION_MODES = ['default', 'accept_edits', 'explore', 'bypass', 'dont_ask'];
+export const PERMISSION_MODES = ['default', 'accept_edits', 'explore', 'bypass', 'dont_ask'];
 
 const BANNER = `${C.cyan}${C.bold}
   ██████╗ ██████╗  ██████╗ ██████╗ ██████╗ ███████╗
@@ -20,19 +21,28 @@ const BANNER = `${C.cyan}${C.bold}
  ╚██████╗╚██████╔╝╚██████╗╚██████╔╝██████╔╝███████╗
   ╚═════╝ ╚═════╝  ╚═════╝ ╚═════╝ ╚═════╝ ╚══════╝  ${C.reset}${C.dim}Agent CLI${C.reset}`;
 
-export async function runRepl(cfg) {
+export async function runRepl(cfg, { sessionId } = {}) {
   console.log(BANNER);
   console.log(C.dim + `模型: ${cfg.model} @ ${cfg.baseURL}  ·  /help 查看命令  ·  Ctrl+C 中止当前任务` + C.reset + '\n');
 
+  let session = sessionId ? resolveSession(sessionId) : createSession();
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: `${C.cyan}❯${C.reset} ` });
-  let session = createSession();
   let running = null; // { ac }
   let sigintCount = 0;
+  let closed = false;
+  const closedPromise = new Promise((resolve) => {
+    rl.once('close', () => {
+      closed = true;
+      if (running) running.ac.abort();
+      resolve();
+    });
+  });
   // 权限确认问答期间，主 line 处理器让位（否则会把回答当成新消息）
   let awaitingConfirm = false;
   // 持久 shell 需要稳定的工作目录：CLI 就用启动时的 cwd
   const cwd = realpathAllowMissing(process.cwd());
   console.log(C.dim + `工作目录: ${cwd}（工具只能读写这里；默认权限模式下写入/执行会先问你）` + C.reset);
+  if (sessionId) console.log(C.dim + `已恢复会话: ${session.id} · ${session.title}（${session.messages.length} 条消息）` + C.reset);
 
   /** HITL 问答：agent.js 在 ask 处 await 它 */
   function askPermission({ name, args, suggestedRules }) {
@@ -107,9 +117,13 @@ export async function runRepl(cfg) {
       console.log(C.yellow + '\n（正在中止…）' + C.reset);
     } else {
       sigintCount++;
-      if (sigintCount >= 2) { console.log('\n再见'); process.exit(0); }
-      console.log(C.dim + '（再按一次 Ctrl+C 退出）' + C.reset);
-      rl.prompt();
+      if (sigintCount >= 2) {
+        console.log('\n再见');
+        rl.close();
+      } else {
+        console.log(C.dim + '（再按一次 Ctrl+C 退出）' + C.reset);
+        rl.prompt();
+      }
     }
   });
   rl.on('line', async (line) => {
@@ -121,7 +135,7 @@ export async function runRepl(cfg) {
     } else {
       console.log(C.dim + '（任务进行中，Ctrl+C 中止）' + C.reset);
     }
-    rl.prompt();
+    if (!closed) rl.prompt();
   });
   rl.prompt();
 
@@ -167,7 +181,11 @@ export async function runRepl(cfg) {
         disposeShellOnEnd: false // REPL 里保留 shell 会话，跨轮次 cd 依然有效
       })) {
         renderer.feed(ev);
-        if (ev.type === 'done') break;
+        if (ev.type === 'done') {
+          session.lastRun = { reason: ev.reason, metrics: ev.metrics ?? null,
+            totalUsage: ev.metrics?.usageReportedCalls > 0 ? ev.totalUsage : null };
+          break;
+        }
       }
     } catch (e) {
       renderer.feed({ type: 'error', error: e.message });
@@ -182,7 +200,10 @@ export async function runRepl(cfg) {
     const arg = rest.join(' ').trim();
     switch (cmd) {
       case 'exit': case 'quit': case 'q':
-        console.log('再见'); process.exit(0);
+        saveSession(session);
+        console.log('再见');
+        rl.close();
+        break;
       case 'help':
         console.log(`${C.bold}命令${C.reset}
   /new                   新会话
@@ -359,13 +380,12 @@ markdown 会变成 /<文件名> 提示词模板，例如 /review、/commit-msg�
         break;
       }
       case 'export': {
-        const { exportSession } = await import('../../core/src/asapi/store.js');
-        const fmt = arg === 'json' ? 'json' : 'md';
-        const r = exportSession(session.id, fmt);
-        if (!r) { console.log(C.red + '导出失败' + C.reset); break; }
+        const fmt = arg || 'md';
+        if (!['md', 'json'].includes(fmt)) { console.log(C.red + '用法: /export [md|json]' + C.reset); break; }
+        saveSession(session);
         const out = `tora-session-${session.id}.${fmt}`;
         const { writeFileSync } = await import('node:fs');
-        writeFileSync(out, r.body);
+        writeFileSync(out, formatSessionExport(session, fmt), { flag: 'wx' });
         console.log(C.green + `✓ 已导出到 ${out}` + C.reset);
         break;
       }
@@ -385,9 +405,7 @@ markdown 会变成 /<文件名> 提示词模板，例如 /review、/commit-msg�
       }
       case 'load': {
         if (!arg) { console.log('用法: /load <id前缀>'); break; }
-        const found = listSessions().find((s) => s.id.startsWith(arg));
-        if (!found) { console.log(C.red + '未找到该会话' + C.reset); break; }
-        session = loadSession(found.id);
+        session = resolveSession(arg);
         console.log(C.green + `✓ 已加载「${session.title}」(${session.messages.length} 条消息)` + C.reset);
         break;
       }
@@ -434,26 +452,33 @@ markdown 会变成 /<文件名> 提示词模板，例如 /review、/commit-msg�
       default: {
         // 也允许 /<自定义命令> 直接执行
         const hit = matchCommand(`/${raw}`, cwd);
-        if (hit) return void doRun(hit.prompt);
+        if (hit) return doRun(hit.prompt);
         console.log(C.dim + `未知命令 /${cmd}，/help 查看可用命令` + C.reset);
       }
     }
   }
+
+  await closedPromise;
+  const { disposeAllShells } = await import('../../core/src/tools/shell.js');
+  disposeAllShells();
 }
 
 /** 一次性任务模式：tora "做某事" */
-export async function runOneShot(cfg, content) {
+export async function runOneShot(cfg, content, { sessionId } = {}) {
   if (String(cfg.baseURL || '').includes('/official/v1')) {
     throw new Error('当前配置为桌面会话的官方模型网关；CLI 请先运行 `tora config` 配置自接入模型');
   }
   if (!cfg.apiKey && !/localhost|127\.0\.0\.1/.test(cfg.baseURL)) {
     throw new Error('未配置 apiKey：运行 `tora config` 或设置环境变量 TORA_API_KEY');
   }
-  const session = createSession('oneshot');
-  session.messages.push({ role: 'user', content: String(content) });
+  const task = String(content ?? '');
+  if (!task.trim()) throw new Error('任务内容不能为空；请传入任务描述，或用 `tora -` 从标准输入读取');
+  const session = sessionId ? resolveSession(sessionId) : createSession();
+  session.messages.push({ role: 'user', content: task });
   const renderer = createAgentRenderer();
   const ac = new AbortController();
-  process.on('SIGINT', () => { ac.abort(); });
+  const onInterrupt = () => ac.abort();
+  process.on('SIGINT', onInterrupt);
   let last = null;
   try {
     for await (const ev of runAgent({
@@ -475,7 +500,11 @@ export async function runOneShot(cfg, content) {
   } catch (e) {
     renderer.feed({ type: 'error', error: e.message });
     process.exitCode = 1;
+  } finally {
+    process.removeListener('SIGINT', onInterrupt);
   }
+  session.lastRun = { reason: last?.reason ?? 'error', metrics: last?.metrics ?? null,
+    totalUsage: last?.metrics?.usageReportedCalls > 0 ? last.totalUsage : null };
   saveSession(session);
-  if (last && last.reason === 'error') process.exitCode = 1;
+  if (last && last.reason !== 'completed') process.exitCode = last.reason === 'aborted' ? 130 : 1;
 }

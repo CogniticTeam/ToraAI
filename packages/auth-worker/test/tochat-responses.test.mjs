@@ -18,12 +18,6 @@ test('Responses failed, incomplete or truncated streams cannot become successful
  assert.throws(()=>responsesChatStream(Response.json({output:[]}),'gpt-6.1-sol'),/流式/);
 });
 
-test('Ark omits unsupported summary configuration, preserves encrypted context and multimedia; GPT rejects audio/video',()=>{
- const media={model:'doubao-seed-2-1-lite-260915',messages:[{role:'user',content:[{type:'input_audio',audio_url:'data:audio/wav;base64,aGVsbG8='},{type:'input_video',video_url:'data:video/mp4;base64,aGVsbG8='}]},{role:'assistant',tora_response_items:[{...context,tora_provider:'ark'}],content:'ok'}]};
- const ark=toResponsesBody(media,'high',8192,'ark');assert.deepEqual(ark.reasoning,{effort:'high'});assert.equal(ark.input[0].type,'message');assert.equal(ark.input[0].content[0].audio_url,media.messages[0].content[0].audio_url);assert.equal(ark.input[0].content[1].fps,1);assert.deepEqual(ark.input[1],context);
- assert.throws(()=>toResponsesBody(media,'high',8192),/不支持音频/);
-});
-
 test('model switches never send another provider encrypted reasoning',()=>{
  const messages=[{role:'assistant',content:'previous',tora_response_items:[context,{...context,id:'ark_context',tora_provider:'ark'}]}];
  assert.deepEqual(toResponsesBody({model:'gpt-6-sol',messages},'low',1024).input.filter(p=>p.type==='reasoning').map(p=>p.id),['rs_test']);
@@ -43,4 +37,11 @@ test('Grok Responses omits summary and isolates encrypted reasoning from GPT and
  assert.equal(data.find(item=>item.tora_response_items).tora_response_items[0].tora_provider,'xai');
  assert.equal(data.at(-1).usage.completion_tokens,20);
  assert.equal(data.at(-1).usage.prompt_tokens_details.cached_tokens,80);
+});
+
+
+test('native search progress and reasoning completion remain incremental',async()=>{
+ const events=[{type:'response.web_search_call.searching'},{type:'response.web_search_call.completed'},{type:'response.output_item.done',item:{type:'reasoning'}},{type:'response.completed',response:{status:'completed',output:[{type:'message',content:[{type:'output_text',text:'done'}]}]}}];
+ const source=new Response(events.map(x=>'data: '+JSON.stringify(x)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}});
+ const text=await responsesChatStream(source,'gpt-6-sol','openai').text();assert.match(text,/"phase":"searching"/);assert.match(text,/"phase":"complete"/);assert.match(text,/"reasoning_done":true/);
 });

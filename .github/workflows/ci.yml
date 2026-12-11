@@ -59,7 +59,7 @@ jobs:
         run: npm run test:review
       - name: Verify recorded changes in non-Git workspaces
         run: node --test packages/core/test/session-diff.test.mjs packages/core/test/builtin-quota.test.mjs packages/core/test/shared-work-history.test.mjs packages/core/test/web-preview.test.mjs
-      - name: Verify ToChat built-in models and reasoning transport
+      - name: Verify Covey Chat built-in models and reasoning transport
         run: npm run test:tochat
       - name: Verify localized first-message naming
         run: node --test packages/core/test/title-languages.test.mjs
@@ -123,7 +123,7 @@ jobs:
         env:
           TORA_CHROME_PATH: /usr/bin/google-chrome
         run: npm run test:ui
-      - name: Verify ToCode built-in model selection and first-message routing
+      - name: Verify Covey Code built-in model selection and first-message routing
         env:
           TORA_CHROME_PATH: /usr/bin/google-chrome
         run: node scripts/test-tocode-builtin-ui.mjs

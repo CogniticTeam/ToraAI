@@ -2,7 +2,8 @@
 // 有意不用 node-pty：原生模块需要编译链且破坏 core 零依赖策略。
 // 非 TTY 下 shell 自动走逐行模式（无 curses 全屏），TERM=dumb 让输出干净可渲染，
 // 覆盖"看输出、敲命令、跑构建"的日常场景；job control / 全屏 TUI 不在此承诺内。
-import { spawn } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
+import { spawnOwnedProcess, signalOwnedProcessTree } from '../process-tree.js';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 
@@ -12,22 +13,6 @@ const IDLE_MS = 30 * 60 * 1000; // 无订阅者空闲多久后回收
 const EXIT_TTL = 60_000; // 已退出终端保留多久，让订阅者能收到 exit 事件
 
 const terminals = new Map(); // id -> terminal 记录
-
-function signalTerminal(t, signal) {
-  if (process.platform === 'win32' && t.proc.pid) {
-    // taskkill /T 递归停止 cmd.exe 的子命令；单独 proc.kill 可能留下后台进程。
-    try {
-      const killer = spawn('taskkill', ['/PID', String(t.proc.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
-      killer.on('error', () => { try { t.proc.kill(signal); } catch { /* gone */ } });
-      killer.unref();
-      return true;
-    } catch { /* 回退到进程句柄 */ }
-  }
-  if (process.platform !== 'win32' && t.proc.pid) {
-    try { process.kill(-t.proc.pid, signal); return true; } catch { /* shell 已退出时回退到进程句柄 */ }
-  }
-  try { return t.proc.kill(signal); } catch { return false; }
-}
 
 function pushHistory(t, chunk) {
   t.history.push(chunk);
@@ -53,19 +38,16 @@ export function createTerminal({ cwd, shell } = {}) {
   const sh = String(shell || defaultShell);
   // 未选择项目时仍可打开终端；落在用户主目录，而非打包应用的 resources 目录。
   const dir = cwd || homedir();
-  const proc = spawn(sh, process.platform === 'win32' ? ['/Q'] : ['-i'], {
+  const proc = spawnOwnedProcess(sh, process.platform === 'win32' ? ['/Q'] : ['-i'], {
     cwd: dir,
     env: { ...process.env, TERM: 'dumb' },
     stdio: ['pipe', 'pipe', 'pipe'],
-    // 独立进程组：Ctrl+C 与关闭终端都必须作用于正在执行的子命令，
-    // 不能只结束 shell 而留下 sleep/build 等孤儿进程。
-    detached: process.platform !== 'win32',
   });
   const t = {
     id: randomUUID(), proc, shell: sh, cwd: dir,
     subs: new Set(), history: [],
     created_at: Date.now(), last_active: Date.now(),
-    exited: false, code: null, exit_at: 0,
+    exited: false, closing: false, code: null, exit_at: 0,
   };
   proc.stdout?.on('data', (d) => {
     t.last_active = Date.now();
@@ -94,9 +76,10 @@ export function createTerminal({ cwd, shell } = {}) {
     t.subs.clear();
   });
   terminals.set(t.id, t);
-  if (terminals.size > MAX_TERMINALS) {
-    const idle = [...terminals.values()]
-      .filter((x) => !x.exited && x.subs.size === 0)
+  const active = [...terminals.values()].filter((entry) => !entry.exited && !entry.closing);
+  if (active.length > MAX_TERMINALS) {
+    const idle = active
+      .filter((entry) => entry.subs.size === 0)
       .sort((a, b) => a.last_active - b.last_active)[0];
     if (idle) killTerminal(idle.id, '超出并发上限，回收最旧空闲终端');
   }
@@ -105,7 +88,7 @@ export function createTerminal({ cwd, shell } = {}) {
 
 export function writeTerminal(id, data) {
   const t = terminals.get(id);
-  if (!t || t.exited) return false;
+  if (!t || t.exited || t.closing) return false;
   if (typeof data !== 'string') return false;
   if (!t.proc.stdin?.writable) return false;
   t.last_active = Date.now();
@@ -117,17 +100,34 @@ export function writeTerminal(id, data) {
 
 export function interruptTerminal(id) {
   const t = terminals.get(id);
-  if (!t || t.exited || process.platform === 'win32') return false;
+  if (!t || t.exited || t.closing || process.platform === 'win32') return false;
   t.last_active = Date.now();
-  return signalTerminal(t, 'SIGINT');
+  const shellPid = t.proc.pid;
+  if (shellPid) {
+    // A group signal also interrupts the shell's input reader, which can discard
+    // commands written immediately after Ctrl+C. Leave the reader alone when a
+    // foreground command is running in this terminal's process group.
+    const processes = spawnSync('/bin/ps', ['-A', '-o', 'pid=', '-o', 'pgid='], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 1000,
+    });
+    let interrupted = false;
+    for (const line of processes.stdout?.split('\n') ?? []) {
+      const [pid, group] = line.trim().split(/\s+/).map(Number);
+      if (!Number.isInteger(pid) || pid <= 0 || pid === shellPid || group !== shellPid) continue;
+      try { process.kill(pid, 'SIGINT'); interrupted = true; } catch { /* The command already ended. */ }
+    }
+    if (interrupted) return true;
+  }
+  return signalOwnedProcessTree(t.proc, 'SIGINT');
 }
 
 export function killTerminal(id, reason) {
   const t = terminals.get(id);
-  if (!t || t.exited) return false;
+  if (!t || t.exited || t.closing) return false;
+  t.closing = true;
   t.kill_reason = reason || null;
-  signalTerminal(t, 'SIGTERM');
-  const hard = setTimeout(() => { if (!t.exited) signalTerminal(t, 'SIGKILL'); }, 2000);
+  signalOwnedProcessTree(t.proc, 'SIGTERM');
+  const hard = setTimeout(() => { if (!t.exited) signalOwnedProcessTree(t.proc, 'SIGKILL'); }, 2000);
   hard.unref?.();
   return true;
 }
@@ -158,7 +158,7 @@ function sweep() {
     if (t.exited) {
       if (t.exit_at && now - t.exit_at > EXIT_TTL) terminals.delete(id);
     } else if (t.subs.size === 0 && now - t.last_active > IDLE_MS) {
-      signalTerminal(t, 'SIGKILL');
+      signalOwnedProcessTree(t.proc, 'SIGKILL');
       t.exited = true; t.exit_at = now;
       terminals.delete(id);
     }

@@ -1,0 +1,334 @@
+/* ============================================================================
+   Covey desktop design layer: neutral productivity look
+   ----------------------------------------------------------------------------
+   Cool neutral grays, one confident brand blue, 8px corners, compact 32px
+   controls, sans-serif type throughout, hairline borders and very light
+   shadows. Closer to Feishu / Microsoft / Apple productivity apps than to a
+   chat toy: nothing decorative, everything aligned to a 4px grid.
+
+   Imported right after index.css, so these tokens win.
+   ========================================================================== */
+
+:root {
+	--background: #ffffff;
+	--bg: #ffffff;
+	--foreground: #1f2329;
+	--card: #ffffff;
+	--card-foreground: #1f2329;
+	--popover: #ffffff;
+	--popover-foreground: #1f2329;
+	--primary: #2563eb;
+	--primary-foreground: #ffffff;
+	--secondary: #f2f3f5;
+	--secondary-foreground: #1f2329;
+	--muted: #f2f3f5;
+	--muted-foreground: #646a73;
+	--accent: #f0f1f4;
+	--accent-foreground: #1f2329;
+	--border: #e5e6eb;
+	--input: #d0d3d9;
+	--ring: #2563eb;
+	--text-secondary: #3c4048;
+	--text-tertiary: #8a8f99;
+	--surface-muted: #f2f3f5;
+	--row-hover: #eef0f3;
+
+	--sidebar: #f7f8fa;
+	--sidebar-foreground: #1f2329;
+	--sidebar-accent: #e6e9ef;
+	--sidebar-accent-foreground: #1f2329;
+	--sidebar-border: #e5e6eb;
+	--sidebar-hairline: #e5e6eb;
+	--nav-active-shadow: none;
+
+	--bubble-user: #eaf1ff;
+	--bubble-user-hover: #dfe9ff;
+
+	--clay: #2563eb;
+	--toggle: #2563eb;
+	--toggle-off: #c9cdd4;
+	--tooltip: #1f2329;
+	--tooltip-foreground: #ffffff;
+	--destructive: #d92d20;
+	--destructive-soft: #fef3f2;
+
+	--brand: #2563eb;
+	--radius: 0.5rem;
+	--radius-rect: 12px;
+	--radius-rect-sm: 8px;
+}
+
+.dark {
+	--background: #17181a;
+	--bg: #17181a;
+	--foreground: #ebecee;
+	--card: #1f2023;
+	--card-foreground: #ebecee;
+	--popover: #232427;
+	--popover-foreground: #ebecee;
+	--primary: #3b82f6;
+	--primary-foreground: #ffffff;
+	--secondary: #2a2b2f;
+	--secondary-foreground: #ebecee;
+	--muted: #26272b;
+	--muted-foreground: #9a9fa7;
+	--accent: #2c2d32;
+	--accent-foreground: #ebecee;
+	--border: #2e3034;
+	--input: #3a3c41;
+	--ring: #3b82f6;
+	--text-secondary: #c4c7cc;
+	--text-tertiary: #80858e;
+	--surface-muted: #26272b;
+	--row-hover: #25262a;
+
+	--sidebar: #111214;
+	--sidebar-foreground: #ebecee;
+	--sidebar-accent: #26282c;
+	--sidebar-accent-foreground: #ffffff;
+	--sidebar-border: #24262a;
+	--sidebar-hairline: #24262a;
+
+	--bubble-user: #1c2a45;
+	--bubble-user-hover: #213253;
+
+	--toggle: #3b82f6;
+	--toggle-off: #45474d;
+	--tooltip: #3a3c41;
+	--tooltip-foreground: #ffffff;
+	--destructive: #f97066;
+	--destructive-soft: #3a1d1b;
+}
+
+::selection { background: color-mix(in oklab, var(--ring) 28%, transparent); }
+
+/* ---------------------------------------------------------------------------
+   Apple-style continuous corners
+   Every rounded box gets a superellipse ("squircle") corner like macOS and
+   iOS: the curve eases into the straight edge instead of meeting it as a
+   circular arc. Circles stay circles (avatars, toggle knobs, round buttons),
+   as they do on Apple platforms. :where() keeps specificity at zero so any
+   component can still opt out.
+   ------------------------------------------------------------------------- */
+:where(*, *::before, *::after) { corner-shape: superellipse(1.6); }
+:where(.rounded-full, [data-slot="avatar"], [data-slot="avatar"] *, [data-slot="switch-thumb"]) { corner-shape: round; }
+
+/* ---------------------------------------------------------------------------
+   Shell: sidebar and canvas meet at a hairline, no floating stage
+   ------------------------------------------------------------------------- */
+.app-wallpaper { background-color: var(--sidebar); }
+.app-stage {
+	border-radius: 0 !important;
+	box-shadow: none !important;
+	border: 0 !important;
+	border-inline-start: 1px solid var(--sidebar-hairline) !important;
+	background: var(--background) !important;
+}
+html[data-app-background='custom'] .app-stage {
+	background: color-mix(in oklab, var(--background) 92%, transparent) !important;
+}
+
+/* Sidebar rows: compact 32px list, 2px apart, 13px text, blue icon when active */
+[data-sidebar="menu"] { row-gap: 2px; }
+[data-sidebar="menu-button"] {
+	min-height: 2rem;
+	border-radius: 6px;
+	font-size: 13px;
+}
+[data-sidebar="menu-button"][data-active="true"] { font-weight: 500; }
+[data-sidebar="menu-button"][data-active="true"] > svg { color: var(--primary); }
+[data-sidebar="menu"] [data-sidebar="menu-button"] { height: 2rem; padding-block: 0; }
+.nav-highlight-host > [data-sidebar="menu-button"]:hover { background: var(--row-hover); }
+[data-sidebar="menu-button"] > svg { width: 16px; height: 16px; stroke-width: 1.8; }
+[data-sidebar="group-label"] {
+	font-size: 12px;
+	font-weight: 500;
+	letter-spacing: 0;
+	text-transform: none;
+	color: var(--text-tertiary);
+}
+
+/* Segmented controls (appearance, vision mode, usage range): soft pill tabs */
+.ink-seg {
+	display: inline-flex;
+	align-items: stretch;
+	gap: 2px;
+	padding: 2px;
+	border-radius: 8px;
+	background: var(--muted);
+}
+.ink-seg > button {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	min-height: 28px;
+	padding: 0 10px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--muted-foreground);
+	font-size: 12px;
+	font-weight: 500;
+	box-shadow: none;
+}
+.ink-seg > button:hover { color: var(--foreground); }
+.ink-seg > button[aria-pressed="true"] {
+	background: var(--background);
+	color: var(--foreground);
+	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.dark .ink-seg > button[aria-pressed="true"] { background: var(--accent); }
+
+/* ---------------------------------------------------------------------------
+   Composer: soft rounded card; options sit on the row below it
+   ------------------------------------------------------------------------- */
+.composer-shell,
+.composer-shell:not(:hover):not(:focus-within),
+.composer-shell:hover:not(:focus-within) {
+	border-color: var(--border);
+	background: var(--card);
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.dark .composer-shell,
+.dark .composer-shell:not(:hover):not(:focus-within),
+.dark .composer-shell:hover:not(:focus-within) {
+	border-color: var(--input);
+	box-shadow: none;
+}
+.composer-shell:hover:not(:focus-within) { border-color: var(--input); }
+.composer-shell:focus-within,
+.dark .composer-shell:focus-within {
+	border-color: var(--primary);
+	box-shadow: 0 0 0 3px color-mix(in oklab, var(--primary) 14%, transparent);
+}
+.dark .composer-shell:focus-within { box-shadow: 0 0 0 3px color-mix(in oklab, var(--primary) 22%, transparent); }
+.composer-shell:not([data-composer-variant="capsule"]) { border-radius: 12px; }
+/* Composer: one line that grows into a card for long text. */
+.composer-shell[data-composer-variant="capsule"],
+.composer-shell[data-composer-variant="capsule"][data-notice-layout="inline"] { border-radius: 12px; padding: 5px 6px; }
+.composer-shell[data-composer-variant="capsule"][data-multiline="true"],
+.composer-shell[data-composer-variant="capsule"][data-has-attachments="true"],
+.composer-shell[data-composer-variant="capsule"][data-notice-layout="stacked"] { border-radius: 12px; padding: 8px 8px 6px; }
+
+/* Send: a solid brand-blue square once there is something to send */
+.composer-shell .btn-brand,
+.dark .composer-shell .btn-brand {
+	width: 32px !important;
+	height: 32px !important;
+	border: 0;
+	border-radius: 8px !important;
+	background: var(--primary);
+	color: var(--primary-foreground);
+	box-shadow: none;
+}
+.composer-shell .btn-brand:hover:not(:disabled) { background: color-mix(in oklab, var(--primary) 88%, #000); filter: none; }
+/* Compact line: attach and mic match the 32px send button. */
+.composer-shell[data-composer-variant="capsule"] .composer-leading-controls > button,
+.composer-shell[data-composer-variant="capsule"] .composer-trailing-controls > button:not(.btn-brand) { width: 32px; height: 32px; }
+
+/* Nothing to send: a quiet gray square. */
+.composer-shell .btn-brand:disabled,
+.dark .composer-shell .btn-brand:disabled {
+	background: var(--muted);
+	color: var(--text-tertiary);
+	opacity: 1;
+}
+
+/* Row under the card: plain text buttons, gray on hover */
+.composer-meta { color: var(--text-secondary); font-size: 13px; }
+.composer-meta button { font-size: 13px; }
+.composer-context { background: transparent !important; }
+
+/* Brand buttons elsewhere (login, install, upgrade): solid brand blue */
+.btn-brand {
+	background: var(--primary);
+	color: var(--primary-foreground);
+	border: 0;
+	box-shadow: none;
+}
+.btn-brand:hover { filter: none; background: color-mix(in oklab, var(--primary) 88%, #000); }
+
+/* ---------------------------------------------------------------------------
+   Greeting and messages
+   ------------------------------------------------------------------------- */
+[data-chat-greeting] {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.32em;
+	font-family: var(--font-sans) !important;
+	font-weight: 600 !important;
+	letter-spacing: -0.02em !important;
+}
+
+[data-streamdown="link"] {
+	color: inherit;
+	text-decoration: underline;
+	text-decoration-color: color-mix(in oklab, currentColor 40%, transparent);
+	text-underline-offset: 0.2em;
+}
+[data-streamdown="link"]:hover { text-decoration-color: currentColor; }
+[data-streamdown="inline-code"] {
+	padding: 0.1em 0.35em;
+	border: 1px solid var(--border);
+	border-radius: 5px;
+	background: var(--muted);
+	font-size: 0.86em;
+}
+[data-streamdown="blockquote"] {
+	border-inline-start: 3px solid var(--border) !important;
+	padding-inline-start: 0.9em !important;
+	font-style: normal !important;
+	color: var(--text-secondary) !important;
+}
+[data-streamdown="code-block"] {
+	gap: 0 !important;
+	padding: 0 !important;
+	overflow: hidden;
+	border: 1px solid var(--border) !important;
+	border-radius: 8px !important;
+	background: var(--muted) !important;
+}
+[data-streamdown="code-block-header"] {
+	margin: 0 !important;
+	padding: 6px 12px !important;
+	color: var(--muted-foreground) !important;
+	font-size: 12px;
+}
+[data-streamdown="code-block-body"] {
+	border: 0 !important;
+	border-radius: 0 !important;
+	background: transparent !important;
+}
+
+/* ---------------------------------------------------------------------------
+   Overlays and focus
+   ------------------------------------------------------------------------- */
+:where(button, a[href], [role="button"], [role="tab"], [role="menuitem"], [role="switch"], [role="checkbox"]):focus-visible {
+	outline: 2px solid color-mix(in oklab, var(--ring) 70%, transparent);
+	outline-offset: 1px;
+}
+[data-slot="dialog-overlay"] { background: rgba(15, 23, 42, 0.36); backdrop-filter: none; }
+.dark [data-slot="dialog-overlay"] { background: rgba(0, 0, 0, 0.55); }
+
+/* Frosted surfaces become plain popovers */
+.glass,
+.glass-strong,
+.dark .glass,
+.dark .glass-strong {
+	background: var(--popover);
+	border: 1px solid var(--border);
+	backdrop-filter: none;
+	-webkit-backdrop-filter: none;
+	box-shadow: 0 8px 24px -8px rgba(15, 23, 42, 0.16), 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+.dark .glass,
+.dark .glass-strong { box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.6); }
+
+/* ---------------------------------------------------------------------------
+   Settings window: flush hairline rows, quiet headings
+   ------------------------------------------------------------------------- */
+.settings-content > h3:first-child,
+.settings-content > div > h3:first-child { font-size: 15px; font-weight: 500; }
+.settings-content [class*="space-y-"] > [data-settings-row] { margin-block: 0 !important; }
+.settings-content [data-settings-row] + :not([data-settings-row]) { margin-top: 0.75rem; }

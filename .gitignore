@@ -15,6 +15,7 @@ Afadian-QRCode.jpg
 minimind/
 minimind_cloud.zip
 *.zip
+/ToraVideo.wav
 
 # 独立的开源代码副本，避免被主仓库重复提交
 Github/
@@ -43,6 +44,14 @@ packages/desktop/release/
 .DS_Store
 Thumbs.db
 
+# Xcode / Swift 个人状态与本机编译缓存
+xcuserdata/
+*.xcuserstate
+*.xcresult
+DerivedData/
+.build/
+.swiftpm/
+
 # 临时
 *.log
 .tmp/
@@ -63,3 +72,7 @@ output/
 /scripts/test-message-recall.mjs
 /scripts/test-new-user-messages.mjs
 /scripts/test-polls-admin-ui.mjs
+/ios/.qq-sdk/
+
+# Developer ID provisioning profile: kept on the release machine only
+packages/desktop/assets/*.provisionprofile
