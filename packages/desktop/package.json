@@ -18,7 +18,7 @@
     "electron-builder": "^26.15.3"
   },
   "dependencies": {
-    "electron-updater": "^6.8.9"
+    "electron-updater": "^6.8.11"
   },
   "build": {
     "electronLanguages": ["en", "en-US", "en-GB", "en_US", "en_GB", "zh", "zh-CN", "zh-TW", "zh-HK", "zh_CN", "zh_TW", "zh_HK", "zh-Hans", "zh-Hant", "Base"],
