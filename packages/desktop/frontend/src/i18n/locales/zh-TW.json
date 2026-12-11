@@ -311,7 +311,7 @@
     "disabled": "投票功能已由管理員關閉。"
   },
   "common": {
-    "toraModels": "Covey 模型",
+    "coveyModels": "Covey 模型",
     "add": "新增",
     "agent": "智慧體",
     "cancel": "取消",

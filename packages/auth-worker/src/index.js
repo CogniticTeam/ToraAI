@@ -18,7 +18,7 @@ import {handleHumanVerification} from './human-verification.js';
 import {handleDeepSeekSpeech} from './deepseek-speech.js';
 import {handleDeepSeekDirect} from './deepseek-direct.js';
 import {handleReplyFeedback,handleAdminReplyFeedback} from './reply-feedback.js';
-// Tora 登录/注册服务（Cloudflare Worker + D1 + Resend 邮件）。
+// Covey 登录/注册服务（Cloudflare Worker + D1 + Resend 邮件）。
 //
 // 端点：
 //   POST /auth/check     {account: 用户名或邮箱}          -> {registered, email?, username?}
@@ -372,7 +372,7 @@ async function userFromRequest(db, req, allowBanned = false) {
   return row;
 }
 
-/** 免费 Tora 语音识别网关：仅接受登录用户的 GLM-ASR 转写请求。 */
+/** 免费 Covey 语音识别网关：仅接受登录用户的 GLM-ASR 转写请求。 */
 async function handleAsrGateway(env, request, pathSuffix) {
   const user = await userFromRequest(env.DB, request);
   if (!user) return json({ detail: { message: '未登录或会话已过期' } }, 401);

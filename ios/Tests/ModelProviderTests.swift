@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import ToraChatCore
+@testable import CoveyChatCore
 
 final class ModelProviderTests: XCTestCase {
     private var directories: [URL] = []
@@ -294,7 +294,7 @@ final class ModelProviderTests: XCTestCase {
     func testCustomAndOllamaAllowExplicitHTTPSAddressesButOnlyOllamaCanOmitKey() async throws {
         TestURLProtocol.installAccountResponses { request in
             XCTAssertEqual(request.url?.absoluteString, "https://ollama.fixture.invalid/v1/chat/completions")
-            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"), "Ollama must not receive the Tora account token")
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"), "Ollama must not receive the Covey account token")
             return .stream([try fixtureDelta(text: "显式 TLS Ollama 地址", finish: "stop"), "[DONE]"])
         }
         let fixture = try await makeModel()
@@ -583,7 +583,7 @@ final class ModelProviderTests: XCTestCase {
             }
             XCTAssertEqual(TestURLProtocol.requests.count, 1)
             XCTAssertTrue(fixture.model.customModels.isEmpty)
-            XCTAssertTrue(fixture.model.isAuthenticated, "A provider 401 is not a Tora login failure")
+            XCTAssertTrue(fixture.model.isAuthenticated, "A provider 401 is not a Covey login failure")
             XCTAssertTrue(TestURLProtocol.inferenceRequests.isEmpty)
         }
         try fixture.model.saveProviderModels(providerID: "custom", baseURL: "https://custom.fixture.invalid/v1", modelIDs: ["manual-deployment"], apiKey: "manual-key-fixture")
@@ -593,7 +593,7 @@ final class ModelProviderTests: XCTestCase {
 
     @MainActor
     func testUnauthenticatedProviderDiscoveryAndBothSavePathsHaveNoSideEffects() async throws {
-        TestURLProtocol.install { _ in XCTFail("Every provider requires real Tora authentication"); throw URLError(.unsupportedURL) }
+        TestURLProtocol.install { _ in XCTFail("Every provider requires real Covey authentication"); throw URLError(.unsupportedURL) }
         let fixture = try await makeModel(verifiedSession: false)
         let originalCredentials = fixture.credentials.storedEntries
         for provider in ModelProvider.all {
@@ -606,7 +606,7 @@ final class ModelProviderTests: XCTestCase {
             XCTAssertThrowsError(try fixture.model.removeCustomModel(candidate)) { XCTAssertTrue(($0 as? ChatError)?.requiresLogin == true) }
             do {
                 _ = try await fixture.model.fetchModelIDs(candidate, apiKey: "guest-key-fixture")
-                XCTFail("A provider must not bypass Tora authentication")
+                XCTFail("A provider must not bypass Covey authentication")
             } catch { XCTAssertTrue((error as? ChatError)?.requiresLogin == true) }
         }
         XCTAssertEqual(fixture.credentials.storedEntries, originalCredentials)

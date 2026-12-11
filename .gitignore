@@ -15,7 +15,7 @@ Afadian-QRCode.jpg
 minimind/
 minimind_cloud.zip
 *.zip
-/ToraVideo.wav
+/CoveyVideo.wav
 
 # 独立的开源代码副本，避免被主仓库重复提交
 Github/

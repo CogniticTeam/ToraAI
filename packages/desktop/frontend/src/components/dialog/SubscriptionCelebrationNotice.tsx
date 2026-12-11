@@ -2,13 +2,13 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowUpRight, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
+import { SubscriptionCelebrationArtwork } from './SubscriptionCelebrationArtwork';
 import { PLAN_RANKS } from '../../../../../core/src/model-access.js';
 import { useAccountPresence, type AccountSubscriptionStatus } from '@/components/auth/AccountPresence';
 import { useMotionSettings } from '@/hooks/useMotionSettings';
 import { useTranslation } from '@/i18n/useI18n';
+import { subscriptionTiers } from '@/lib/coveySubscriptions';
 import { openSettings } from '@/lib/openSettings';
-import { subscriptionTiers } from '@/lib/toraSubscriptions';
-import { SubscriptionCelebrationArtwork } from './SubscriptionCelebrationArtwork';
 import './subscription-celebration.css';
 
 type Summary = Pick<AccountSubscriptionStatus, 'planId' | 'source'>;

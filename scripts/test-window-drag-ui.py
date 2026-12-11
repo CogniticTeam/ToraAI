@@ -41,10 +41,10 @@ with sync_playwright() as p:
     expect(page.locator('#tour-workspace-picker')).to_be_visible()
     page.get_by_role('button', name='drag-test', exact=False).click()
     page.get_by_role('menuitem', name='设置', exact=True).click()
-    expect(page.get_by_role('button',name='返回 Tora',exact=True)).to_be_visible()
+    expect(page.get_by_role('button',name='返回 Covey',exact=True)).to_be_visible()
     assert page.locator('[data-window-drag-region]').count() >= 2
     page.get_by_role('button', name='模型', exact=True).click()
     expect(page.locator('#tochat-model-source')).to_be_visible()
-    page.get_by_role('button', name='返回 Tora', exact=True).click()
+    page.get_by_role('button', name='返回 Covey', exact=True).click()
     print('PASS: top drag areas across 10 routes plus settings; controls excluded; mode/settings navigation still clickable.', json.dumps(regions))
     browser.close()

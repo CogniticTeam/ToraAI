@@ -1,6 +1,6 @@
 import CoreGraphics
 import XCTest
-@testable import ToraChatCore
+@testable import CoveyChatCore
 
 final class NativeStatusLayoutTests: XCTestCase {
     func testTrailingStatusRegionRetainsHeaderClearance() {

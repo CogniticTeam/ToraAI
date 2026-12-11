@@ -202,7 +202,7 @@ Native SwiftUI client (iOS 26+, Xcode 26 toolchain) for iPhone and iPad:
 
 ```bash
 bash ios/prepare-qq-sdk.sh     # install the pinned Tencent QQ login SDK
-open ios/Tora.xcodeproj        # run in the simulator or on a device from Xcode
+open ios/Covey.xcodeproj        # run in the simulator or on a device from Xcode
 bash ios/test-core.sh          # Foundation core tests (no simulator required)
 python3 ios/test-interactions.py   # simulator touch regressions (needs an iOS runtime)
 ```
@@ -368,7 +368,7 @@ Without configuration, the `Lsp` tool falls back to the local symbol index (go-t
 }
 ```
 
-**Desktop Settings → General → Advanced** can configure this in one click: it probes locally installed servers (including `~/.workbuddy`-managed workspaces, `~/.local/bin`, Homebrew and other non-PATH locations), auto-adds `tsserver.path`, and writes the config on "Enable". The CLI exposes the same probe results via `tora lsp` or REPL `/lsp`.
+**Desktop Settings → General → Advanced** can configure this in one click: it probes locally installed servers (including `~/.workbuddy`-managed workspaces, `~/.local/bin`, Homebrew and other non-PATH locations), auto-adds `tsserver.path`, and writes the config on "Enable". The CLI exposes the same probe results via `covey lsp` or REPL `/lsp`.
 
 Any failure (not installed, handshake timeout, process crash) falls back to the local index, **and the failure reason is stated in the result** — otherwise "configured but not working" and "never configured" look identical.
 

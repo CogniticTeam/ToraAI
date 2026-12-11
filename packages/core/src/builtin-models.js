@@ -1,5 +1,5 @@
 import {IMAGE_MIME_TYPES,AUDIO_MIME_TYPES,VIDEO_MIME_TYPES} from './chat-media.js';
-// Public metadata; upstream API keys remain in the Tora service.
+// Public metadata; upstream API keys remain in the Covey service.
 export const BUILTIN_CREDENTIAL_ID = 'tora-official';
 export const BUILTIN_PROVIDER_TYPE = 'tora_official';
 export const PUBLIC_OFFICIAL_MODEL = 'deepseek-flash';

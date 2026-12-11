@@ -1,5 +1,5 @@
 import {SignedDataVerifier, VerificationException, VerificationStatus} from '@apple/app-store-server-library';
-import {appleStoreRoots, toraStoreAppID, toraStoreBundleID} from './apple-store-roots.js';
+import {appleStoreRoots, coveyStoreAppID, coveyStoreBundleID} from './apple-store-roots.js';
 
 const endpoint = 'https://app-store.internal/verify';
 const operations = {
@@ -11,7 +11,7 @@ const allowedEnvironments = new Set(['Production', 'Sandbox']);
 
 export function createNativeAppStoreVerifier(bindings) {
   const verifiers = new Map();
-  const appID = Number(bindings.APP_STORE_APPLE_ID ?? toraStoreAppID);
+  const appID = Number(bindings.APP_STORE_APPLE_ID ?? coveyStoreAppID);
   const roots = appleStoreRoots.map(certificate => Buffer.from(certificate, 'base64'));
 
   return async request => {
@@ -30,7 +30,7 @@ export function createNativeAppStoreVerifier(bindings) {
 
     try {
       if (!verifiers.has(environment)) {
-        verifiers.set(environment, new SignedDataVerifier(roots, true, environment, toraStoreBundleID, appID));
+        verifiers.set(environment, new SignedDataVerifier(roots, true, environment, coveyStoreBundleID, appID));
       }
       const claims = await verifiers.get(environment)[operations[kind]](signed);
       return Response.json(claims);

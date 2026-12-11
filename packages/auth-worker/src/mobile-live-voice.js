@@ -1,7 +1,7 @@
 import { authError, authLimit, digest } from './auth-security.js';
 import { mobileEdition, overseasEnrollmentAllowed } from './mobile-official-models.js';
 
-const instructions = 'You are Tora, a conversational voice assistant. Speak naturally, keep answers concise, and use the language spoken by the user.';
+const instructions = 'You are Covey, a conversational voice assistant. Speak naturally, keep answers concise, and use the language spoken by the user.';
 const outputRate = 24_000;
 
 function openAIProvider(env) {

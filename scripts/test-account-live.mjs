@@ -23,7 +23,7 @@ try {
   assert.equal(legacy.status, 302);
   assert.equal(legacy.headers.get('location'), 'https://cogniticteam.com/admin');
   const panel = await fetch('https://cogniticteam.com/admin');
-  assert.equal(panel.status, 200); assert.ok((await panel.text()).includes('Tora 管理后台'));
+  assert.equal(panel.status, 200); assert.ok((await panel.text()).includes('Covey 管理后台'));
   assert.equal((await request('/admin/users', 'invalid')).status, 401);
   sql(`INSERT INTO users (email,username,salt,hash,created_at) VALUES ('${email}','qa-${id.slice(0,20)}','${randomBytes(16).toString('hex')}','${randomBytes(32).toString('hex')}','${new Date().toISOString()}'); INSERT INTO sessions(token,user_id,expires_at) SELECT '${token}',id,${Date.now()+600000} FROM users WHERE email='${email}';`);
   const users = await request('/admin/users?q=' + encodeURIComponent(email), key);
@@ -44,7 +44,7 @@ try {
     assert.ok(events.some(event=>event.type===type), '未收到实时事件');
     return Date.now()-start;
   }
-  await mutation('/admin/messages',{userId,title:'Tora 部署验收',body:'仅测试账户可见，测试完成后删除。'},'message-received');
+  await mutation('/admin/messages',{userId,title:'Covey 部署验收',body:'仅测试账户可见，测试完成后删除。'},'message-received');
   const inbox=await request('/account/messages',token);assert.equal(inbox.data.unread,1);
   await request('/account/messages/read',token,{ids:[inbox.data.messages[0].id]});
   assert.equal((await request('/account/messages',token)).data.unread,0);

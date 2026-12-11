@@ -9,7 +9,8 @@
  *
  * 网络异常时保留凭据，显示独立的重试状态；不渲染账户设置或放行工作区。
  */
-import { authBaseURL as authApi } from '@/lib/toraService';
+import { authBaseURL as authApi } from '@/lib/coveyService';
+
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import './login-surface.css';
 
@@ -17,8 +18,8 @@ import { BrandLogo, LogoLoader, SuccessCheck } from '@/components/auth/LoginAnim
 import { PasskeyPrompt } from '@/components/auth/PasskeyPrompt';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n/useI18n';
-import { getToken, delToken, delEmail } from '@/utils/authStore';
 import { signOutAccount } from '@/utils/authLogout';
+import { getToken, delToken, delEmail } from '@/utils/authStore';
 import { syncModelsFromCloud } from '@/utils/modelSync';
 
 

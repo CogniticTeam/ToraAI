@@ -407,7 +407,7 @@ export function LlmSelect({
 								<div key={`${entry.credential.id}:${entry.model.name}`}>
 									{(index === 0 || rest[index - 1].credential.id !== entry.credential.id) && (
 										<div className="px-2.5 pb-1 pt-2 text-[12px] text-muted-foreground first:pt-1">
-											{isBuiltinCredential(entry.credential.id) ? t('llm-select.builtinModels') : credentialLabel(entry.credential, t('common.toraModels'))}
+											{isBuiltinCredential(entry.credential.id) ? t('llm-select.builtinModels') : credentialLabel(entry.credential, t('common.coveyModels'))}
 										</div>
 									)}
 									{modelRow(entry)}

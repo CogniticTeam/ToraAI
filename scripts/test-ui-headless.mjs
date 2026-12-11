@@ -1,4 +1,4 @@
-// headless 浏览器冒烟测试：加载 Tora 前端，预置 localStorage，验证聊天页渲染
+// headless 浏览器冒烟测试：加载 Covey 前端，预置 localStorage，验证聊天页渲染
 // 运行：node scripts/test-ui-headless.mjs
 import { createRequire } from 'node:module';
 import { strict as assert } from 'node:assert';
@@ -87,7 +87,7 @@ async function main() {
       body: JSON.stringify({ id: 'ui-smoke', username: 'ui-smoke' })
     }));
     await page.route('https://api.cogniticteam.com/billing/subscription', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ subscription: null, windows: [], remainingPercent: 0, canUseAgent: false, plans: [], extraPurchasesEnabled: false }) }));
-await page.route('https://api.cogniticteam.com/tochat/quota', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ enabled: false, models: [], chatRemaining: 150, remainingPercent: 100, canUseAgent: true, subscription: {planId:'plus',name:'Tora Plus',expiresAt:'2099-01-01T00:00:00Z'}, windows: [{key:'fiveHour',remainingPercent:100,resetAt:null}], workDailyRemaining: 1000000, workWeeklyRemaining: 10000000 }) }));
+await page.route('https://api.cogniticteam.com/tochat/quota', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ enabled: false, models: [], chatRemaining: 150, remainingPercent: 100, canUseAgent: true, subscription: {planId:'plus',name:'Covey Plus',expiresAt:'2099-01-01T00:00:00Z'}, windows: [{key:'fiveHour',remainingPercent:100,resetAt:null}], workDailyRemaining: 1000000, workWeeklyRemaining: 10000000 }) }));
 await page.route('https://api.cogniticteam.com/models', (route) => route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -232,7 +232,7 @@ await page.route('https://api.cogniticteam.com/models', (route) => route.fulfill
     await languageRow.getByRole('combobox').click();
     assert.equal(await page.getByRole('listbox').getByRole('option').count(), 16, '设置页应列出包含英语和繁体地区变体的全部常规语言');
     await page.keyboard.press('Escape');
-    await page.getByText(/^(返回 Tora|Back to Tora)$/).click({ timeout: 5000 });
+    await page.getByText(/^(返回 Covey|Back to Covey)$/).click({ timeout: 5000 });
     await page.waitForTimeout(300);
 
     console.log(out.join('\n'));

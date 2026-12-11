@@ -44,7 +44,7 @@ npm run lint && npm test
 See the [style guide](https://example.com/style) for spacing rules.`;
 
 const seed = (name, turns, minutesAgo) => {
-	const session = createSessionRecord({ agent_id: agent.id, name, toraCfg: loadConfig(), chat_model_config: { type: 'openai_compatible', credential_id: 'cocode-models', model: models[0].model, parameters: { thinking: false } } });
+	const session = createSessionRecord({ agent_id: agent.id, name, coveyCfg: loadConfig(), chat_model_config: { type: 'openai_compatible', credential_id: 'cocode-models', model: models[0].model, parameters: { thinking: false } } });
 	Object.assign(session.config, { naming: { auto: false } });
 	const at = new Date(Date.now() - minutesAgo * 60000).toISOString();
 	session.display = turns.flatMap(([question, answer], index) => {

@@ -13,7 +13,7 @@ test('发行说明按准确版本获取、并发去重，升级后离线展示�
  const options={currentVersion:()=> '1.0.3',readState:()=>structuredClone(stored),writeState:value=>{stored=structuredClone(value);},fetchRelease:async url=>{calls.push(url);return response.promise;}};
  const service=createReleaseNotesService(options);
  const first=service.get('1.0.4'),second=service.get('v1.0.4');
- response.resolve(json({tag_name:'v1.0.4',name:'Tora 1.0.4',body:'## Changes\n- Fix navigation.'}));
+ response.resolve(json({tag_name:'v1.0.4',name:'Covey 1.0.4',body:'## Changes\n- Fix navigation.'}));
  assert.equal((await first).notes,'## Changes\n- Fix navigation.');assert.deepEqual(await second,await first);
  assert.equal(calls.length,1);assert.ok(calls[0].endsWith('/tags/v1.0.4'));assert.ok(!calls[0].includes('/latest'));
  assert.equal(service.acknowledge('1.0.4'),false);assert.equal(service.acknowledge('1.0.3'),true);

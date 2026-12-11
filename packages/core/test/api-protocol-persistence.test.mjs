@@ -16,7 +16,7 @@ after(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-test('协议与端点独立选择，Tora 显式端点优先于兼容环境变量', t => {
+test('协议与端点独立选择，Covey 显式端点优先于兼容环境变量', t => {
   const keys = ['OPENAI_BASE_URL', 'TORA_BASE_URL', 'TORA_PROTOCOL'];
   const saved = keys.map(key => process.env[key]);
   t.after(() => keys.forEach((key, index) => {

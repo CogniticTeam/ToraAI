@@ -1,5 +1,5 @@
 import XCTest
-@testable import ToraChatCore
+@testable import CoveyChatCore
 
 final class MessageScrollMotionTests: XCTestCase {
     func testTravelSettlesWithoutOvershootingInEitherDirection() {

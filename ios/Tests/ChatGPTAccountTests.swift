@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import ToraChatCore
+@testable import CoveyChatCore
 
 final class ChatGPTAccountTests: XCTestCase {
     private let owner = "tora-owner-42"
@@ -229,7 +229,7 @@ final class ChatGPTAccountTests: XCTestCase {
         XCTAssertEqual(ChatGPTFixtureProtocol.requests.count, 1)
     }
 
-    func testSuspendAndToraOwnerSwitchKeepCachesIsolatedAndInvalidatePendingLogin() async throws {
+    func testSuspendAndCoveyOwnerSwitchKeepCachesIsolatedAndInvalidatePendingLogin() async throws {
         installDefault()
         let storage = ChatGPTMemoryCredentials()
         let service = ChatGPTAccountService(client: ChatGPTFixtureProtocol.client(), credentials: storage)
@@ -782,7 +782,7 @@ final class ChatGPTAccountTests: XCTestCase {
         XCTAssertEqual(ChatGPTFixtureProtocol.requests.count, 1)
     }
 
-    func testSecond401IsTypedReauthenticationNotToraLoginAndNeverRetriesAgain() async throws {
+    func testSecond401IsTypedReauthenticationNotCoveyLoginAndNeverRetriesAgain() async throws {
         installDefault()
         let service = ChatGPTAccountService(client: ChatGPTFixtureProtocol.client(), credentials: ChatGPTMemoryCredentials())
         try await connect(service)
@@ -989,7 +989,7 @@ final class ChatGPTAccountTests: XCTestCase {
         do { _ = try await operation(); XCTFail("Expected \(expected)", file: file, line: line) }
         catch {
             XCTAssertEqual(error as? ChatGPTAccountError, expected, file: file, line: line)
-            XCTAssertNil(error as? ChatError, "Subscription errors must never be Tora authentication errors", file: file, line: line)
+            XCTAssertNil(error as? ChatError, "Subscription errors must never be Covey authentication errors", file: file, line: line)
             for secret in ["synthetic-access", "synthetic-refresh", "private-oauth-value", "unsaved-access", "private-device-id"] {
                 XCTAssertFalse(error.localizedDescription.contains(secret), file: file, line: line)
             }

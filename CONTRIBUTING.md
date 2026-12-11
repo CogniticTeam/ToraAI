@@ -1,17 +1,17 @@
-# 贡献指南 / Contributing to Tora
+# 贡献指南 / Contributing to Covey
 
 [简体中文](#简体中文) · [English](#english)
 
 ## 简体中文
 
-感谢你愿意帮助改进 Tora！无论是报告问题、改进文档，还是提交代码，我们都欢迎。
+感谢你愿意帮助改进 Covey！无论是报告问题、改进文档，还是提交代码，我们都欢迎。
 
 ### 开始之前
 
 提交议题前请阅读 [Issues 提交注意事项](.github/ISSUE_GUIDELINES.md)，并通过 [议题表单](https://github.com/CognitictTeam/ToraAI/issues/new/choose) 选择对应类别。一般使用求助请前往 Discussions。
 
 - 请先搜索现有 Issue 和 Pull Request，避免重复工作。对于较大的功能或架构调整，建议先开 Issue 讨论方案。
-- 报告问题时，请提供 Tora 版本、操作系统、复现步骤、预期与实际结果。可以附截图或日志，但请先删除其中的密钥、令牌、邮箱等个人信息。
+- 报告问题时，请提供 Covey 版本、操作系统、复现步骤、预期与实际结果。可以附截图或日志，但请先删除其中的密钥、令牌、邮箱等个人信息。
 - 安全问题或泄露的凭据不要放在公开 Issue 中；请通过私下渠道联系维护者。
 
 ### 开发与验证
@@ -44,14 +44,14 @@ npm run build:ui -w @tora/desktop
 
 ## English
 
-Thank you for helping improve Tora! Bug reports, documentation updates, and code contributions are all welcome.
+Thank you for helping improve Covey! Bug reports, documentation updates, and code contributions are all welcome.
 
 ### Before you start
 
 Read the [issue submission guidelines](.github/ISSUE_GUIDELINES.md) and use the [issue forms](https://github.com/CognitictTeam/ToraAI/issues/new/choose). General usage questions belong in Discussions.
 
 - Search existing issues and pull requests first. For substantial features or architectural changes, open an issue to discuss the approach before implementation.
-- For bug reports, include the Tora version, operating system, reproduction steps, expected behavior, and actual behavior. Redact keys, tokens, email addresses, and other personal information from screenshots and logs.
+- For bug reports, include the Covey version, operating system, reproduction steps, expected behavior, and actual behavior. Redact keys, tokens, email addresses, and other personal information from screenshots and logs.
 - Do not disclose security issues or exposed credentials in a public issue; contact the maintainers privately.
 
 ### Development and checks

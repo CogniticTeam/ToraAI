@@ -1,4 +1,4 @@
-// 仅用于读取旧版本数据与保护旧凭证；所有新命名统一使用 Tora。
+// 仅用于读取旧版本数据与保护旧凭证；所有新命名统一使用 Covey。
 import { cpSync, existsSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';

@@ -208,7 +208,7 @@ try {
   await page.getByRole('button', { name: '账号', exact: true }).click();
   await page.getByTestId('subscription-quota').getByRole('button', { name: '查看额度' }).click();
   await panel.getByText('可用 2,310 / 5,500 Credits').waitFor();
-  await page.getByRole('button', { name: '返回 Tora', exact: true }).click();
+  await page.getByRole('button', { name: '返回 Covey', exact: true }).click();
 
   const receiveSubscription = async (tier, expiry) => {
     planId = tier;

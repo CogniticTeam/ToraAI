@@ -1,8 +1,8 @@
 import { useIsPresent } from 'framer-motion';
 import { useEffect, useRef } from 'react';
 
+import artwork from '../../../../../../ios/Covey/Resources/CoveySubscriptionStrokes.json';
 import type { MotionMode } from '@/hooks/useMotionSettings';
-import artwork from '../../../../../../ios/Tora/Resources/ToraSubscriptionStrokes.json';
 
 type EffectiveMotion = Exclude<MotionMode, 'system'>;
 type Track = typeof artwork.mark;

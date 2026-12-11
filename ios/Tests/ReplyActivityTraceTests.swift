@@ -1,5 +1,5 @@
 import XCTest
-@testable import ToraChatCore
+@testable import CoveyChatCore
 
 final class ReplyActivityTraceTests: XCTestCase {
     private func source(_ name: String) -> ChatCitation { .init(url: "https://example.com/" + name, title: name, startIndex: 0, endIndex: 0) }

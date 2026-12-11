@@ -1,7 +1,7 @@
 import { Button } from '@/components/ui/button';
 import { useAccountQuota } from '@/hooks/useAccountQuota';
 import { useTranslation } from '@/i18n/useI18n';
-import { subscriptionName, subscriptionTiers } from '@/lib/toraSubscriptions';
+import { subscriptionName, subscriptionTiers } from '@/lib/coveySubscriptions';
 
 export function SubscriptionSection({ onViewQuota }: { onViewQuota: () => void }) {
 	const { t, i18n } = useTranslation();

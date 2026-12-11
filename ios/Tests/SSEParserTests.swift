@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import ToraChatCore
+@testable import CoveyChatCore
 
 final class SSEParserTests: XCTestCase {
     func testChineseAndEmojiUTF8OneByteAtATime() throws {

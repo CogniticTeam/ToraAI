@@ -9,7 +9,7 @@ const server = await startASAPIServer({ port: 0 });
 const base = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true });
 const title = '关于关闭官方模型的通知';
-const body = '由于不可抗力因素，Tora暂不接受任何充值与订阅，官方模型已全部下架。感谢你的支持与理解，我们未来可能会在2027年上半年重新开放。'.repeat(12) + '\n\n' + 'https://example.invalid/' + 'a'.repeat(900);
+const body = '由于不可抗力因素，Covey暂不接受任何充值与订阅，官方模型已全部下架。感谢你的支持与理解，我们未来可能会在2027年上半年重新开放。'.repeat(12) + '\n\n' + 'https://example.invalid/' + 'a'.repeat(900);
 try {
   for (const width of [1230,390]) {
     const page=await browser.newPage({viewport:{width:1230,height:850},locale:'zh-CN',colorScheme:'dark'});

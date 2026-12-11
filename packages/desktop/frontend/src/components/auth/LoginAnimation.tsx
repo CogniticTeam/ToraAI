@@ -1,17 +1,17 @@
 /**
- * 登录/注册动效套件（Tora 自有品牌风，纯 CSS + SVG，零外部资源）：
- *   · BrandLogo    —— Tora 品牌标（logo.PNG 圆角图标，login/gate/账号页共用）
+ * 登录/注册动效套件（Covey 自有品牌风，纯 CSS + SVG，零外部资源）：
+ *   · BrandLogo    —— Covey 品牌标（logo.PNG 圆角图标，login/gate/账号页共用）
  *   · AuthBackdrop —— 极光背景：两团缓漂的渐变光斑 + 细网格（铺在表单底下）
- *   · LogoLoader   —— 启动校验：毛玻璃背景 + 透明 Tora 标志
+ *   · LogoLoader   —— 启动校验：毛玻璃背景 + 透明 Covey 标志
  *   · SuccessCheck —— 登录成功：圆圈 + 对勾 stroke 描边
  *   · DotPulse     —— 单色三点跳动（提交按钮 busy 态）
  * keyframes 统一在 index.css。
  */
 
-import { toraEdition } from '@/lib/toraService';
+import { coveyEdition } from '@/lib/coveyService';
 
 export function EditionBadge() {
-	return toraEdition ? <span className="inline-flex items-center self-center rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium leading-tight text-muted-foreground whitespace-nowrap">{toraEdition}</span> : null;
+	return coveyEdition ? <span className="inline-flex items-center self-center rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium leading-tight text-muted-foreground whitespace-nowrap">{coveyEdition}</span> : null;
 }
 
 export function BrandLogo({ size = 48 }: { size?: number }) {

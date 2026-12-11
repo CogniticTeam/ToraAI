@@ -9,7 +9,7 @@ export const TRANSLATION_LANGUAGES = Object.freeze({
 
 function messageProse(text) {
   return text.replace(/```[\s\S]*?```|`[^`]*`|https?:\/\/\S+|\b[\w.+-]+@[\w.-]+\b/gu, ' ')
-    .replace(/\b(?:Tora|GLM[\w.-]*|API|Windows|macOS|GitHub)\b/giu, ' ');
+    .replace(/\b(?:Covey|GLM[\w.-]*|API|Windows|macOS|GitHub)\b/giu, ' ');
 }
 
 // 仅明确的中英文做本地短路。其他文字交给翻译模型判断，不能把所有拉丁文字

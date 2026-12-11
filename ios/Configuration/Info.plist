@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>ToraCloudKitContainerIdentifier</key>
+	<key>CoveyCloudKitContainerIdentifier</key>
 	<string>$(TORA_CLOUDKIT_CONTAINER_IDENTIFIER)</string>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
@@ -42,9 +42,9 @@
 	</array>
 	<key>GIDClientID</key>
 	<string>317703780625-ff2m44u3kt6g02k65ngonlpe9afs1atv.apps.googleusercontent.com</string>
-	<key>ToraQQAppID</key>
+	<key>CoveyQQAppID</key>
 	<string>1906477145</string>
-	<key>ToraQQUniversalLink</key>
+	<key>CoveyQQUniversalLink</key>
 	<string>https://cogniticteam.com/qq_conn/1906477145/</string>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>

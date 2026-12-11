@@ -23,7 +23,7 @@ function callbackResponse(url) {
   const validCode = codes.length === 1 && errors.length === 0 && oauthCode.test(code ?? '');
   const cancelled = codes.length === 0 && errors.length === 1 && errors[0] === 'access_denied';
   if (!validState || (!validCode && !cancelled)) {
-    return authError('github_callback_invalid', 'GitHub 回调参数无效，请从 Tora 重新发起登录。', 400);
+    return authError('github_callback_invalid', 'GitHub 回调参数无效，请从 Covey 重新发起登录。', 400);
   }
   // The initiating iOS app completes the exchange against its own regional service.
   // Only that app has the handoff token, which never passes through the browser.
@@ -92,7 +92,7 @@ async function exchangeAuthorization(env, clientID, flow, code, createSession) {
     const githubAPIOptions = {
       headers: {
         authorization: 'Bearer ' + token, accept: 'application/vnd.github+json',
-        'user-agent': 'Tora', 'x-github-api-version': '2026-03-10',
+        'user-agent': 'Covey', 'x-github-api-version': '2026-03-10',
       },
     };
     const account = await githubJSON(fetcher, 'https://api.github.com/user', githubAPIOptions);

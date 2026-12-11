@@ -65,7 +65,7 @@ export async function handleDesktopQR(request, env, user, sessionTTL) {
 
   if (!['inspect', 'approve', 'poll'].includes(action)) return authError('not_found', '接口不存在。', 404);
   if (action !== 'poll') {
-    if (!user) return authError('auth_required', '请先登录 Tora。', 401);
+    if (!user) return authError('auth_required', '请先登录 Covey。', 401);
     if (user.banned) return authError('account_banned', '此账号无法登录。', 403);
   }
 
@@ -102,7 +102,7 @@ export async function handleDesktopQR(request, env, user, sessionTTL) {
   if (flow.user_id != null && flow.user_id !== user.id) return authError('qr_used', '二维码已使用。', 409);
   const canApprove = await hasProviderAccount(db, flow.provider, user.id);
   if (action === 'inspect') return authJSON({code:flow.display_code, expiresAt:flow.expires_at, provider:flow.provider, canApprove});
-  if (!canApprove) return authError('provider_account_required', '请使用所选登录方式登录 Tora 后确认。', 403);
+  if (!canApprove) return authError('provider_account_required', '请使用所选登录方式登录 Covey 后确认。', 403);
   if (flow.user_id === user.id) return authJSON({ok:true});
   const result = await db.prepare('UPDATE desktop_qr_logins SET user_id=? WHERE scan_hash=? AND user_id IS NULL AND expires_at>?')
     .bind(user.id, hash, now).run();

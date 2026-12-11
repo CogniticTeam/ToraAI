@@ -237,7 +237,7 @@ export const workspaceApi = {
 	},
 
 	/**
-	 * Tora extensions that the agent's own runtime backs: checkpoints,
+	 * Covey extensions that the agent's own runtime backs: checkpoints,
 	 * change preview, hooks and slash commands.
 	 *
 	 * Everything here is `silent` — these are panels and menus, and a

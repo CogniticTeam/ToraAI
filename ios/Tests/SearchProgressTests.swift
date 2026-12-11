@@ -1,5 +1,5 @@
 import XCTest
-@testable import ToraChatCore
+@testable import CoveyChatCore
 final class SearchProgressTests: XCTestCase {
     func testActualSearchEventsTrackQueryAndCompletedSources() {
         var tracker = DeepSeekSearchTracker()

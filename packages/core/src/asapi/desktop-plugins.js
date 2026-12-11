@@ -20,7 +20,7 @@ const demo = {
   id: 'workspace-handoff',
   name: 'Workspace Handoff',
   version: '1.0.0',
-  author: 'Tora',
+  author: 'Covey',
   description: 'Turn the conversation into a handoff with decisions, completed work and follow-up tasks.',
   skills: [{
     name: 'handoff',

@@ -1,4 +1,4 @@
-// Tora 交互式 REPL：流式输出、工具调用展示、权限确认、会话管理、中止
+// Covey 交互式 REPL：流式输出、工具调用展示、权限确认、会话管理、中止
 import readline from 'node:readline';
 import { join } from 'node:path';
 import { runAgent } from '../../core/src/agent.js';
@@ -149,11 +149,11 @@ export async function runRepl(cfg, { sessionId } = {}) {
 
   async function doRun(content) {
     if (String(cfg.baseURL || '').includes('/official/v1')) {
-      console.log(C.yellow + '当前配置为桌面会话的官方模型网关；CLI 请先运行 `tora config` 配置自接入模型。' + C.reset);
+      console.log(C.yellow + '当前配置为桌面会话的官方模型网关；CLI 请先运行 `covey config` 配置自接入模型。' + C.reset);
       return;
     }
     if (!cfg.apiKey && !/localhost|127\.0\.0\.1/.test(cfg.baseURL)) {
-      console.log(C.yellow + '未配置 apiKey：运行 `tora config` 或设置环境变量 TORA_API_KEY' + C.reset);
+      console.log(C.yellow + '未配置 apiKey：运行 `covey config` 或设置环境变量 TORA_API_KEY' + C.reset);
       return;
     }
     const renderer = createAgentRenderer();
@@ -463,16 +463,16 @@ markdown 会变成 /<文件名> 提示词模板，例如 /review、/commit-msg�
   disposeAllShells();
 }
 
-/** 一次性任务模式：tora "做某事" */
+/** 一次性任务模式：covey "做某事" */
 export async function runOneShot(cfg, content, { sessionId } = {}) {
   if (String(cfg.baseURL || '').includes('/official/v1')) {
-    throw new Error('当前配置为桌面会话的官方模型网关；CLI 请先运行 `tora config` 配置自接入模型');
+    throw new Error('当前配置为桌面会话的官方模型网关；CLI 请先运行 `covey config` 配置自接入模型');
   }
   if (!cfg.apiKey && !/localhost|127\.0\.0\.1/.test(cfg.baseURL)) {
-    throw new Error('未配置 apiKey：运行 `tora config` 或设置环境变量 TORA_API_KEY');
+    throw new Error('未配置 apiKey：运行 `covey config` 或设置环境变量 TORA_API_KEY');
   }
   const task = String(content ?? '');
-  if (!task.trim()) throw new Error('任务内容不能为空；请传入任务描述，或用 `tora -` 从标准输入读取');
+  if (!task.trim()) throw new Error('任务内容不能为空；请传入任务描述，或用 `covey -` 从标准输入读取');
   const session = sessionId ? resolveSession(sessionId) : createSession();
   session.messages.push({ role: 'user', content: task });
   const renderer = createAgentRenderer();

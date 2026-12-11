@@ -1,4 +1,4 @@
-// Tora 配置管理：~/.tora/config.json + 环境变量覆盖
+// Covey 配置管理：~/.tora/config.json + 环境变量覆盖
 import { readFileSync, writeFileSync, mkdirSync, existsSync, renameSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';

@@ -459,7 +459,7 @@ export function defaultModelConfig(cfg) {
   };
 }
 
-export function createSessionRecord({ agent_id, chat_model_config, fallback_chat_model_config, toraCfg, workspace_id, cwd, origin, team_id }) {
+export function createSessionRecord({ agent_id, chat_model_config, fallback_chat_model_config, coveyCfg, workspace_id, cwd, origin, team_id }) {
   mkdirSync(SESSIONS_DIR, { recursive: true });
   const id = uid();
   const t = now();
@@ -471,7 +471,7 @@ export function createSessionRecord({ agent_id, chat_model_config, fallback_chat
     config: {
       name: '',
       naming: { auto: true },
-      chat_model_config: structuredClone(chat_model_config || getAgent(agent_id)?.data.chat_model_config || defaultModelConfig(toraCfg)),
+      chat_model_config: structuredClone(chat_model_config || getAgent(agent_id)?.data.chat_model_config || defaultModelConfig(coveyCfg)),
       fallback_chat_model_config: fallback_chat_model_config || null,
       tts_model_config: null,
       knowledge_config: null,
@@ -483,7 +483,7 @@ export function createSessionRecord({ agent_id, chat_model_config, fallback_chat
     // 于是干脆默认放行。现在确认卡片链路已经打通，default 才是合理默认值
     // —— 用户在模式选择器里随时可以放宽到 accept_edits / bypass。
     state: { permission_mode: 'default' },
-    // tora 内部：OpenAI 格式消息（供 runAgent），display 为 agentscope Msg[]
+    // covey 内部：OpenAI 格式消息（供 runAgent），display 为 agentscope Msg[]
     internal: [],
     display: []
   };
@@ -664,7 +664,7 @@ export function forkSession(id, { upto, name } = {}) {
     agent_id: src.agent_id,
     chat_model_config: sourceConfig?.chat_model_config || null,
     fallback_chat_model_config: sourceConfig?.fallback_chat_model_config || null,
-    toraCfg: loadConfig(),
+    coveyCfg: loadConfig(),
     cwd: sourceConfig?.cwd || null,
   });
   record.config.name = name || `${src.config?.name || '会话'}（分支）`;

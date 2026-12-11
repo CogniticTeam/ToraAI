@@ -55,7 +55,7 @@ test('geo returns a fresh country independently of the account database', async 
   assert.equal((await failed.json()).country, null);
 });
 
-test('an old mobile plugin OAuth callback no longer redirects into Tora', async t => {
+test('an old mobile plugin OAuth callback no longer redirects into Covey', async t => {
   const { sqlite, DB } = database();
   t.after(() => sqlite.close());
   const { default: worker } = await import('../src/index.js?retired-mobile-plugins');

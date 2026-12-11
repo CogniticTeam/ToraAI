@@ -230,7 +230,7 @@ for (const [label, code] of [
   ['摘要 JSON 损坏', sessionFile('{"lastRun":')],
   ['多个 session 不猜测取哪一个', sessionFile({ lastRun: { reason: 'completed' } }) + sessionFile({ lastRun: { reason: 'max-turns' } }, 'second.json')],
 ]) {
-  test(`Tora ${label}时保留未知，不影响独立验收评分`, t => {
+  test(`Covey ${label}时保留未知，不影响独立验收评分`, t => {
     const run = evaluate(t, repairPort + code + `console.log('completed');`);
     expectOutcome(run, 'passed', 100);
     assert.equal(run.result.finishReason, null);
@@ -241,13 +241,13 @@ for (const [label, code] of [
   });
 }
 
-test('dsh 无 Tora 摘要仍可评分，状态目录和 Git 根保持隔离', t => {
+test('dsh 无 Covey 摘要仍可评分，状态目录和 Git 根保持隔离', t => {
   const run = evaluate(t, repairPort + `
     import { execFileSync } from 'node:child_process';
     let gitRoot = null;
     try { gitRoot = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch {}
     writeFileSync('runner-env.json', JSON.stringify({
-      home: process.env.DSH_HOME, toraHome: process.env.TORA_HOME,
+      home: process.env.DSH_HOME, coveyHome: process.env.TORA_HOME,
       mode: process.env.DSH_PERMISSION_MODE, telemetry: process.env.DSH_TELEMETRY_DISABLED,
       gitRoot, cwd: process.cwd(),
     }));
@@ -259,14 +259,14 @@ test('dsh 无 Tora 摘要仍可评分，状态目录和 Git 根保持隔离', t 
   assert.equal(run.result.totalUsage, null);
   const env = JSON.parse(readFileSync(join(run.taskDir, 'workspace', 'runner-env.json'), 'utf8'));
   assert.equal(env.home, join(run.taskDir, 'dsh-home'));
-  assert.equal(env.toraHome, join(run.taskDir, 'agent-state'));
+  assert.equal(env.coveyHome, join(run.taskDir, 'agent-state'));
   assert.equal(env.mode, 'danger-full-access');
   assert.equal(env.telemetry, '1');
   assert.equal(env.gitRoot, null, '评测工作区不得继承父项目 Git 仓库');
   assert.ok(env.cwd.includes('tora-eval-strict-port-'));
 });
 
-test('dsh 不读取其他协议的 Tora session 摘要', t => {
+test('dsh 不读取其他协议的 Covey session 摘要', t => {
   const run = evaluate(t, repairPort + sessionFile({ lastRun: { reason: 'max-turns', metrics, totalUsage } }), { runnerKind: 'dsh' });
   expectOutcome(run, 'passed', 100);
   assert.equal(run.result.finishReason, null);

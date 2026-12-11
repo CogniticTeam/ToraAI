@@ -47,7 +47,7 @@ export function handleMobileVerification(request, env, url = new URL(request.url
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tora 人机验证</title>
+<title>Covey 人机验证</title>
 <style nonce="${nonce}">
   html { color-scheme: light; background: #fff; color: #171717; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
   html[data-theme="dark"] { color-scheme: dark; background: #171717; color: #fafafa; }
@@ -78,7 +78,7 @@ export function handleMobileVerification(request, env, url = new URL(request.url
   let token = '', attempt = 0, widgetId = null, apiScript = null, loadTimer = null;
 
   function notify(state) {
-    const bridge = window.webkit?.messageHandlers?.toraVerification;
+    const bridge = window.webkit?.messageHandlers?.coveyVerification;
     if (typeof bridge?.postMessage !== 'function') return;
     try {
       bridge.postMessage(state === 'verified' ? { status: 'verified', token } : { status: state });

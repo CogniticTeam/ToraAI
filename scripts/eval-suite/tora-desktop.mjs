@@ -57,7 +57,7 @@ const agent = reviewEnabled ? createAgent({
   review_config: { ...defaultAgent.data.review_config, enabled: true },
 }) : defaultAgent;
 const record = createSessionRecord({
-  agent_id: agent.id, toraCfg: cfg, cwd: process.cwd(),
+  agent_id: agent.id, coveyCfg: cfg, cwd: process.cwd(),
   chat_model_config: { type: 'openai_compatible', credential_id: '', model: cfg.model, parameters: {} },
 });
 record.config.naming = { auto: false };

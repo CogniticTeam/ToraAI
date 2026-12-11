@@ -4,7 +4,7 @@ export const TORA_REGIONS = Object.freeze({
   global: DEFAULT_TORA_SERVICE,
 });
 
-export async function detectToraCountry(fetcher = fetch) {
+export async function detectCoveyCountry(fetcher = fetch) {
   async function lookup(origin) {
     const response = await fetcher(origin + '/geo', {
       credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(2800),
@@ -24,7 +24,7 @@ export async function detectToraCountry(fetcher = fetch) {
 }
 
 /** Runs before any account state or network client is loaded. */
-export async function approveToraRegion({ detect, state, save, prompt }) {
+export async function approveCoveyRegion({ detect, state, save, prompt }) {
   let country = await detect();
   while (!country) {
     if (await prompt('unverified') !== 0) return null;

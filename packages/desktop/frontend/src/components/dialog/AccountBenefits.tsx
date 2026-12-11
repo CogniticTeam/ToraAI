@@ -3,7 +3,7 @@ import { lazy, Suspense, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useAccountQuota } from '@/hooks/useAccountQuota';
 import { useTranslation } from '@/i18n/useI18n';
-import { subscriptionName } from '@/lib/toraSubscriptions';
+import { subscriptionName } from '@/lib/coveySubscriptions';
 import { openSettings } from '@/lib/openSettings';
 
 const SponsorsDialog = lazy(async () => ({ default: (await import('./SponsorsDialog')).SponsorsDialog }));

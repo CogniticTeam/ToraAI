@@ -33,7 +33,7 @@ try {
   });
   await page.route('https://api.cogniticteam.com/auth/me', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 1, username: 'notice-test', banned: false }) }));
   await page.route('https://api.cogniticteam.com/billing/subscription', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ subscription: null, windows: [], remainingPercent: 0, canUseAgent: false, plans: [], extraPurchasesEnabled: false }) }));
-await page.route('https://api.cogniticteam.com/tochat/quota', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ enabled: false, models: [], chatRemaining: 150, remainingPercent: 100, canUseAgent: true, subscription: {planId:'plus',name:'Tora Plus',expiresAt:'2099-01-01T00:00:00Z'}, windows: [{key:'fiveHour',remainingPercent:100,resetAt:null}], workDailyRemaining: 1000000, workWeeklyRemaining: 10000000 }) }));
+await page.route('https://api.cogniticteam.com/tochat/quota', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ enabled: false, models: [], chatRemaining: 150, remainingPercent: 100, canUseAgent: true, subscription: {planId:'plus',name:'Covey Plus',expiresAt:'2099-01-01T00:00:00Z'}, windows: [{key:'fiveHour',remainingPercent:100,resetAt:null}], workDailyRemaining: 1000000, workWeeklyRemaining: 10000000 }) }));
 await page.route('https://api.cogniticteam.com/models', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ models: [] }) }));
   await page.route('https://api.cogniticteam.com/polls/config', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ enabled: true, entryVisible: true }) }));
   await page.route('https://api.cogniticteam.com/account/messages', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ messages: [], unread: 0 }) }));
@@ -69,15 +69,15 @@ await page.route('https://api.cogniticteam.com/models', route => route.fulfill({
   assert.equal(await page.evaluate(() => window.__nativeTestCalls), 1, '测试按钮只请求本地通知，不发送账户消息');
   await toggle.click();
   assert.equal(await page.evaluate(() => localStorage.getItem('tora:system-message-notifications:v1')), '0');
-  await page.getByText('返回 Tora').click();
+  await page.getByText('返回 Covey').click();
   socket.send(JSON.stringify({ type: 'message-received' }));
-  await page.getByText('收到一条 Tora 消息').waitFor({ state: 'visible' });
+  await page.getByText('收到一条 Covey 消息').waitFor({ state: 'visible' });
   assert.equal(await page.evaluate(() => window.__nativeMessageCalls), 0, '关闭开关后不得请求原生通知');
 
   toggle = await openSettings();
   await toggle.click();
   assert.equal(await page.evaluate(() => localStorage.getItem('tora:system-message-notifications:v1')), '1');
-  await page.getByText('返回 Tora').click();
+  await page.getByText('返回 Covey').click();
   socket.send(JSON.stringify({ type: 'message-received' }));
   await page.waitForFunction(() => window.__nativeMessageCalls === 1);
   socket.send(JSON.stringify({ type: 'messages-changed' }));

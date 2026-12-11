@@ -52,7 +52,7 @@ export async function signInOrBeginRegistration(db, { provider, subject, email, 
   if (user) {
     if (user.banned) return authError('account_unavailable', '此账号目前不可用', 403);
     if (isQQ && legacyQQClient && !user.provider_email) {
-      return authError('qq_update_required', '请更新 Tora 后登录此 QQ 账号。', 409);
+      return authError('qq_update_required', '请更新 Covey 后登录此 QQ 账号。', 409);
     }
     return authJSON({ token: await createSession(db, user.id) });
   }

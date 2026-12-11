@@ -9,7 +9,7 @@
 - 思考开关使用 `thinking.type`，关闭时不发送强度。开关、强度和搜索状态按会话保存。
 - 搜索声明 `deepseek_web_search` 与 `deepseek_read_url`，由 DeepSeek 服务端执行。接收引用并显示可打开的来源链接，保存完整 `server_tool_calls`，后续对话原样回传阅读签名。客户端不执行服务端工具事件。
 - 原生 DeepSeek 聊天请求开启 `safety_check.level = high`。以 `content_filter` 结束时清空已经发布的正文、思考和引用，持久化拒答文案；不为该回答提供朗读入口。
-- 每条用户消息保存发送当时的 `latest_reminder`，包括日期、星期、平台 App、设备首选语言。所在地为空，不请求定位权限，不发送账号邮箱或 Tora 账号 ID。
+- 每条用户消息保存发送当时的 `latest_reminder`，包括日期、星期、平台 App、设备首选语言。所在地为空，不请求定位权限，不发送账号邮箱或 Covey 账号 ID。
 - 首轮请求开启原生标题返回，从 `delta.title` 读取，无需额外标题请求。标题经过长度校验；用户手动命名优先。旧数据缺少新字段时正常恢复。
 
 协议依据：[思考模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)、[搜索 API](https://api-docs.deepseek.com/zh-cn/guides/search/)、[联网工具](https://api-docs.deepseek.com/zh-cn/guides/web_tools/)、[内容安全](https://api-docs.deepseek.com/zh-cn/guides/safety/)、[元信息](https://api-docs.deepseek.com/zh-cn/guides/latest_reminder/)、[标题](https://api-docs.deepseek.com/zh-cn/guides/conversation_title/)。
@@ -26,9 +26,9 @@
 | 语音识别 | `https://api.deepseek.com/v1/tools/asr` |
 | 语音合成 | `https://api.deepseek.com/v1/tools/tts` |
 
-App 首次使用时通过 Tora 的 `GET /tochat/deepseek/direct` 获取官方模型渠道的实际 API Key（包括管理后台配置的加密渠道密钥），此接口不处理录音或聊天内容。按本次明确确认的产品策略，完整共享 Key 下发到已登录、未停用的账号设备；这允许持有 Key 的用户提取并在 App 外使用官方额度。接口不设置请求预算，不扣除 Tora Credits 或试用次数；上游仍可能返回其自身限额或服务错误。
+App 首次使用时通过 Covey 的 `GET /tochat/deepseek/direct` 获取官方模型渠道的实际 API Key（包括管理后台配置的加密渠道密钥），此接口不处理录音或聊天内容。按本次明确确认的产品策略，完整共享 Key 下发到已登录、未停用的账号设备；这允许持有 Key 的用户提取并在 App 外使用官方额度。接口不设置请求预算，不扣除 Covey Credits 或试用次数；上游仍可能返回其自身限额或服务错误。
 
-响应禁止缓存；Key 仅留在当前身份的内存中，不写入源码、UserDefaults、聊天数据库或 Keychain。退出或切换身份取消待完成的凭证请求并清空内存；同一会话复用凭证，避免每个音频请求重复获取。服务凭证失效清除缓存，用户重试时重新获取；DeepSeek 的 401 不会使 Tora 登录失效。凭证接口的 Tora 401 仍触发正常退出。ASR/TTS 固定 DeepSeek 地址且拒绝重定向，Tora 登录令牌不发送给 DeepSeek。
+响应禁止缓存；Key 仅留在当前身份的内存中，不写入源码、UserDefaults、聊天数据库或 Keychain。退出或切换身份取消待完成的凭证请求并清空内存；同一会话复用凭证，避免每个音频请求重复获取。服务凭证失效清除缓存，用户重试时重新获取；DeepSeek 的 401 不会使 Covey 登录失效。凭证接口的 Covey 401 仍触发正常退出。ASR/TTS 固定 DeepSeek 地址且拒绝重定向，Covey 登录令牌不发送给 DeepSeek。
 
 旧 `/tochat/audio/*` 和桌面 ASR 保留兼容，新 App 不使用它们。语音协议：[ASR](https://api-docs.deepseek.com/zh-cn/guides/asr/)、[TTS](https://api-docs.deepseek.com/zh-cn/guides/tts/)。
 

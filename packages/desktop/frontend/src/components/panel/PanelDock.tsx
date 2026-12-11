@@ -20,7 +20,7 @@ export type PanelKey =
 	| 'permission'
 	| 'knowledge'
 	| 'team'
-	// Tora 独有：改动前快照 / 未提交改动 / 项目钩子
+	// Covey 独有：改动前快照 / 未提交改动 / 项目钩子
 	| 'checkpoint'
 	| 'diff'
 	| 'hooks'

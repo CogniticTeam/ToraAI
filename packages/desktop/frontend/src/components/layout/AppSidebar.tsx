@@ -47,7 +47,7 @@ const MessagesDialog = lazy(async () => ({ default: (await import('@/components/
 const LanguageDialog = lazy(async () => ({ default: (await import('@/components/dialog/LanguageDialog')).LanguageDialog }));
 const SessionImportDialog = lazy(async () => ({ default: (await import('@/components/dialog/SessionImportDialog')).SessionImportDialog }));
 
-interface ToraWindowBridge {
+interface CoveyWindowBridge {
 	platform?: string;
 	hasNativeTitlebar?: boolean;
 	isMaximized(): boolean;
@@ -56,8 +56,8 @@ interface ToraWindowBridge {
 	onOpenMessagesFromNotification?: (cb: () => void) => () => void;
 }
 
-function getWindowBridge(): ToraWindowBridge | undefined {
-	return (window as unknown as { toraWindow?: ToraWindowBridge }).toraWindow;
+function getWindowBridge(): CoveyWindowBridge | undefined {
+	return (window as unknown as { toraWindow?: CoveyWindowBridge }).toraWindow;
 }
 
 // 设置是用户触发的模态层；首屏任务页不预载它，缩短已登录用户的可交互时间。
@@ -227,7 +227,7 @@ export function AppSidebar() {
 						</SidebarMenu>
 					</SidebarGroupContent>
 				</SidebarGroup>
-				{/* 历史会话：菜单项之下（Tora 定制，自聊天页侧栏迁入） */}
+				{/* 历史会话：菜单项之下（Covey 定制，自聊天页侧栏迁入） */}
 				<SessionListSection />
 			</SidebarContent>
 			<SidebarFooter className="border-t border-(--sidebar-hairline) px-2 py-1.5">

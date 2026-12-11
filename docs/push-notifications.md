@@ -9,8 +9,8 @@ iOS 通过 Apple 推送服务接收服务端通知，目前用于两类场景：
 
 | 位置 | 作用 |
 |---|---|
-| `ios/Tora/PushNotifications.swift` | 请求通知权限、获取设备令牌、处理通知点击；“设置 → 通知”页面 |
-| `ios/Configuration/Tora.entitlements` | `aps-environment`（开发版为 development，Archive 后 Xcode 会按描述文件改成 production） |
+| `ios/Covey/PushNotifications.swift` | 请求通知权限、获取设备令牌、处理通知点击；“设置 → 通知”页面 |
+| `ios/Configuration/Covey.entitlements` | `aps-environment`（开发版为 development，Archive 后 Xcode 会按描述文件改成 production） |
 | `packages/auth-worker/src/push-notifications.js` | 保存与清除令牌、选择接收人、定时推送、清理失效令牌 |
 | `packages/auth-worker/self-host/apns.mjs` | 在 Node 宿主里用 HTTP/2 和 .p8 密钥发送到 APNs；Worker 通过 `APNS` 服务绑定调用 |
 

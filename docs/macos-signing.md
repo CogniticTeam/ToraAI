@@ -41,9 +41,9 @@ Covey 的 macOS 应用使用 Developer ID Application 证书签名并经 Apple �
 6. 发布前检查应用、ZIP 与最终 DMG：
 
    ```sh
-   codesign --verify --deep --strict --verbose=2 packages/desktop/release/mac-universal/Tora.app
-   spctl --assess --verbose --type exec packages/desktop/release/mac-universal/Tora.app
-   xcrun stapler validate packages/desktop/release/mac-universal/Tora.app
+   codesign --verify --deep --strict --verbose=2 packages/desktop/release/mac-universal/Covey.app
+   spctl --assess --verbose --type exec packages/desktop/release/mac-universal/Covey.app
+   xcrun stapler validate packages/desktop/release/mac-universal/Covey.app
    unzip -t packages/desktop/release/CoCode-1.0.0-mac.zip
    codesign --verify --verbose=2 packages/desktop/release/CoCode-1.0.0-mac.dmg
    spctl --assess --verbose --type open --context context:primary-signature packages/desktop/release/CoCode-1.0.0-mac.dmg

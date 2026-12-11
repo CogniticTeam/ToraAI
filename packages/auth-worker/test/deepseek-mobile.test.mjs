@@ -64,7 +64,7 @@ test('authentication, bans, missing keys and invalid inputs never call upstream'
  }finally{globalThis.fetch=previous;}
 });
 
-test('upstream key errors cannot expire Tora identity or expose secrets; truncated WAV fails',async()=>{
+test('upstream key errors cannot expire Covey identity or expose secrets; truncated WAV fails',async()=>{
  const previous=globalThis.fetch;
  try{
   globalThis.fetch=async()=>new Response(env.DEEPSEEK_API_KEY,{status:401});

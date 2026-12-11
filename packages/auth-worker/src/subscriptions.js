@@ -12,7 +12,7 @@ export async function applyVerifiedOrder(db,order,now=Date.now()){
  const intent=await db.prepare('SELECT * FROM subscription_checkout WHERE id=?').bind(order.custom_order_id).first();if(!intent)return false;
  if(intent.status==='paid')return true;
  const plan=PLANS.find(plan=>plan.id===intent.plan_id);if(!plan||plan.afdianId!==order.plan_id)return false;
- // Server-generated checkout binds the buyer to a Tora account. Never trust a username/remark.
+ // Server-generated checkout binds the buyer to a Covey account. Never trust a username/remark.
  const units=order.product_type===1?(order.sku_detail||[]).reduce((n,item)=>n+Number(item.count||0),0):Number(order.month);
  const months=Math.floor(units||Number(order.month)||1);if(months<1||months>36||!Number.isFinite(Number(order.total_amount))||Number(order.total_amount)<=0)return false;
  if(Number(order.show_amount)<plan.price*months||Number(order.total_amount)<plan.price*months*0.8)return false;

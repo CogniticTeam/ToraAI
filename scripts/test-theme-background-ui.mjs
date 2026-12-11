@@ -165,7 +165,7 @@ try {
 	await page.getByRole('button', { name: '移除自定义背景' }).click();
 	assert.equal(await page.evaluate(() => localStorage.getItem('tora.background.custom')), null);
 	assert.equal(await page.evaluate(() => document.documentElement.dataset.appBackground), 'none');
-	await page.getByRole('button', { name: '返回 Tora' }).click();
+	await page.getByRole('button', { name: '返回 Covey' }).click();
 	assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.app-wallpaper')).backgroundImage), 'none', '返回工作区后仍应无背景');
 
 	await page.getByRole('button', { name: /theme-test/i }).first().click();

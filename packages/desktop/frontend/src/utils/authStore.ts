@@ -20,7 +20,7 @@ export interface AuthCommitReceipt { isCurrent(): boolean }
 type LocalProfile = { token: string | null; email: string | null; username: string | null };
 
 /** preload.cjs 通过 contextBridge 注入的凭证桥：get 同步、set/del 异步。 */
-interface ToraAuthBridge {
+interface CoveyAuthBridge {
 	getToken(): string | null;
 	getEmail(): string | null;
 	getUsername(): string | null;
@@ -35,9 +35,9 @@ interface ToraAuthBridge {
 	commitProfile?(id: string, fence: number, profile: AuthProfileRecord): Promise<boolean>;
 }
 
-const bridge: ToraAuthBridge | null =
+const bridge: CoveyAuthBridge | null =
 	(typeof window !== 'undefined'
-		? (window as unknown as { toraAuth?: ToraAuthBridge }).toraAuth ?? null
+		? (window as unknown as { toraAuth?: CoveyAuthBridge }).toraAuth ?? null
 		: null);
 
 /** 凭证变化全局广播：LoginGate 监听，登出（delToken）立即切回全屏登录页 */

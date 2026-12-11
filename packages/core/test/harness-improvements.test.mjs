@@ -351,7 +351,7 @@ test('子代理动态继承父级新加入的 deny', async t => {
 
 test('Team 通过公共工具入口派生 worker 时仍继承父 deny', async t => {
   const captain = createSessionRecord({ agent_id: 'fixture-captain', cwd: testHome,
-    toraCfg: { model: 'fixture', baseURL: 'https://harness.invalid/v1', apiKey: 'fixture' } });
+    coveyCfg: { model: 'fixture', baseURL: 'https://harness.invalid/v1', apiKey: 'fixture' } });
   captain.state.permission_mode = 'bypass';
   saveSessionRecord(captain);
   writeFileSync(join(testHome, 'team-protected.txt'), 'PRIVATE_TEAM_CONTENT');
@@ -402,7 +402,7 @@ test('中断同轮批量调用后保留配对结果，读取恢复记录不重�
   assert.equal(result.requests.length, 1);
   assertCompleteToolGroups(result.messages);
   assert.equal(result.messages.filter(m => m.role === 'tool' && m.tool_state === 'error').length, 1);
-  const record = createSessionRecord({ agent_id: 'fixture', toraCfg: { model: 'fixture' } });
+  const record = createSessionRecord({ agent_id: 'fixture', coveyCfg: { model: 'fixture' } });
   record.internal = result.messages;
   saveSessionRecord(record);
   assertCompleteToolGroups(loadSessionRecord(record.id).internal);
@@ -674,7 +674,7 @@ test('工具异常与非零 Bash 退出统一为失败', async () => {
 });
 
 test('追加式会话日志恢复未保存的消息、工具结果和完成状态，并保留后续编辑与分支', () => {
-  const record = createSessionRecord({ agent_id: 'agent', toraCfg: { model: 'mock' } });
+  const record = createSessionRecord({ agent_id: 'agent', coveyCfg: { model: 'mock' } });
   const user = userMsg('修复问题');
   const internal = [{ role: 'user', content: '修复问题' }];
   appendSessionEvent(record.id, 'run-started', { replyId: 'reply-1', user, internal });
@@ -982,7 +982,7 @@ test('各协议只缓存明确的原生工具能力拒绝，下一次请求仍�
 
 test('versioned journal migrates legacy sessions and preserves pending work across a downgrade metadata save', async () => {
   const { forkSession, deleteSession } = await import('../src/asapi/store.js');
-  const record = createSessionRecord({ agent_id: 'fixture', toraCfg: {} });
+  const record = createSessionRecord({ agent_id: 'fixture', coveyCfg: {} });
   const v1 = sessionEventPath(record.id, 1), v2 = sessionEventPath(record.id, 2);
   const snapshot = join(testHome, 'asapi', 'sessions', record.id + '.json');
   const legacy = (type, data) => appendFileSync(v1, JSON.stringify({ version: 1, type, data }) + '\n');
@@ -1026,7 +1026,7 @@ test('versioned journal migrates legacy sessions and preserves pending work acro
 
 test('unresolved downgrade branches and unsupported future journals preserve both logs and the intact snapshot', async () => {
   for (const fault of ['diverged', 'future-version', 'future-event', 'future-snapshot']) {
-    const record = createSessionRecord({ agent_id: 'fixture', toraCfg: {} });
+    const record = createSessionRecord({ agent_id: 'fixture', coveyCfg: {} });
     const v1 = sessionEventPath(record.id, 1), v2 = sessionEventPath(record.id, 2);
     const snapshot = join(testHome, 'asapi', 'sessions', record.id + '.json');
     appendSessionEvent(record.id, 'run-started-delta', { user: userMsg('新版本'), internalAppend: { offset: 0, messages: [{ role: 'user', content: '新版本' }] } }, record);

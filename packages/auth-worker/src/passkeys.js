@@ -88,7 +88,7 @@ export async function handlePasskeys(request,env,url,helpers){
    await env.DB.prepare('INSERT OR IGNORE INTO passkey_users(user_id,handle) VALUES(?,?)').bind(flow.user_id,encodeBytes(crypto.getRandomValues(new Uint8Array(32)))).run();
    const owner=await env.DB.prepare('SELECT handle FROM passkey_users WHERE user_id=?').bind(flow.user_id).first();
    const keys=await env.DB.prepare("SELECT p.id,p.transports FROM passkeys p LEFT JOIN passkey_domains d ON d.credential_id=p.id WHERE p.user_id=? AND COALESCE(d.rp_id,'ohfun.online')=?").bind(flow.user_id,rpID).all();
-   options=await generateRegistrationOptions({rpName:'Tora',rpID,userID:decodeBytes(owner.handle),userName:user.email,attestationType:'none',supportedAlgorithmIDs:[-7,-257],authenticatorSelection:{residentKey:'required',userVerification:'required'},excludeCredentials:keys.results.map(key=>({id:key.id,transports:JSON.parse(key.transports)})),timeout:120000});
+   options=await generateRegistrationOptions({rpName:'Covey',rpID,userID:decodeBytes(owner.handle),userName:user.email,attestationType:'none',supportedAlgorithmIDs:[-7,-257],authenticatorSelection:{residentKey:'required',userVerification:'required'},excludeCredentials:keys.results.map(key=>({id:key.id,transports:JSON.parse(key.transports)})),timeout:120000});
   }else{
    const keys=flow.user_id===null?null:await env.DB.prepare("SELECT p.id,p.transports FROM passkeys p LEFT JOIN passkey_domains d ON d.credential_id=p.id WHERE p.user_id=? AND COALESCE(d.rp_id,'ohfun.online')=?").bind(flow.user_id,rpID).all();
    options=await generateAuthenticationOptions({rpID,userVerification:'required',timeout:120000,...(keys?{allowCredentials:keys.results.map(key=>({id:key.id,transports:JSON.parse(key.transports)}))}:{})});

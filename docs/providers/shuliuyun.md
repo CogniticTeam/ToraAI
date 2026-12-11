@@ -14,11 +14,11 @@ Covey Chat 的模型菜单提供 `Gemini 3.8 Flash`（模型 ID：`gemini-3.8-fl
 
 Gemini 提供低（`low`）、中（`medium`）、高（`high`）三个思考档位；兼容旧请求中的 `max` 时映射为 `high`。不会传送 DeepSeek 的专用 `thinking` 字段，也不会在失败时自动回退到另一个模型。
 
-部署时在 `tora-auth` Worker 中设置加密 Secret `SHULIUYUN_API_KEY`。API Key 不放入仓库、桌面包、浏览器配置或模型目录；客户端仅使用 Tora 登录令牌。模型目录的可用状态由对应 Secret 是否配置及 Covey Chat 总开关决定。
+部署时在 `tora-auth` Worker 中设置加密 Secret `SHULIUYUN_API_KEY`。API Key 不放入仓库、桌面包、浏览器配置或模型目录；客户端仅使用 Covey 登录令牌。模型目录的可用状态由对应 Secret 是否配置及 Covey Chat 总开关决定。
 
 ## Covey Chat 内置 GPT-6.1 Sol
 
-模型 ID 为 `gpt-6.1-sol`，思考强度提供 `low / medium / high / xhigh / max`。服务端使用枢流云的 `/v1/responses`，将流式文本和函数调用转换为 Tora 已使用的消息格式。工具继续请求保留上游返回的加密 reasoning 项；不将加密内容显示为聊天正文。
+模型 ID 为 `gpt-6.1-sol`，思考强度提供 `low / medium / high / xhigh / max`。服务端使用枢流云的 `/v1/responses`，将流式文本和函数调用转换为 Covey 已使用的消息格式。工具继续请求保留上游返回的加密 reasoning 项；不将加密内容显示为聊天正文。
 
 该模型只使用独立 Secret `SHULIUYUN_GPT_API_KEY`。本次用户选择保留专用密钥当前的 **default** 分组；实际调用日志已验证为 default，不能标为 codex 0.07 的价格。若以后改用 codex 0.07，应在枢流云令牌设置中固定选择该分组并关闭自动分组、跨分组重试。分组由枢流云令牌设置决定，模型 ID 不能选择价格；应用不会使用 Gemini 的 `SHULIUYUN_API_KEY` 回退调用 GPT。未配置专用 Secret 时，GPT 入口不可用。
 

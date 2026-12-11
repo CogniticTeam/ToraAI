@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
+import { useEffect, useRef, useState } from 'react';
 
 import appleLogo from '@/assets/providers/login-Apple.png';
-import googleLogo from '@/assets/providers/login-Google.png';
 import githubLogo from '@/assets/providers/login-GitHub.svg';
+import googleLogo from '@/assets/providers/login-Google.png';
 import qqLogo from '@/assets/providers/login-QQ.png';
 import { useTranslation } from '@/i18n/useI18n';
 import { authRequest, type AuthProfile } from '@/lib/authFlow';

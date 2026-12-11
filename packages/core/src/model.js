@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { contextLengthError, unsupportedToolsError, modelFetch, modelConnectionError, readModelResponse } from './model-transport.js';
 import { normalizeProtocol } from './api-protocols.js';
 
-// Tora 模型接入层：OpenAI Chat/Responses、Claude Messages、Gemini GenerateContent
+// Covey 模型接入层：OpenAI Chat/Responses、Claude Messages、Gemini GenerateContent
 // 零依赖实现：fetch + 手写 SSE 解析，支持流式与工具调用聚合
 //
 // 能力探测：部分 OpenAI 兼容接口并不实现 function calling（一些小模型网关、
@@ -37,7 +37,7 @@ export function resetToolSupportCache() {
   toolSupport.clear();
 }
 
-export const SYSTEM_PROMPT = `You are Tora's coding and task-execution agent. Follow the user's task and project instructions. Use relevant skills when they help. For complex tasks, work in verifiable steps. Ask one concise question when missing information prevents a safe decision.
+export const SYSTEM_PROMPT = `You are Covey's coding and task-execution agent. Follow the user's task and project instructions. Use relevant skills when they help. For complex tasks, work in verifiable steps. Ask one concise question when missing information prevents a safe decision.
 When asked to implement or fix code in a workspace, apply the change there. Read the named files and relevant tests to learn the actual data shapes and match complete edit regions. Use Glob or Grep for unknown locations. Preserve unrelated changes.
 Run requested checks in order. For a failing test, trace one concrete input to the first incorrect value, make the smallest justified change, and rerun it. Check the supported input types, failure cases and boundaries in the request. Report any unchecked behavior.
 For a routine verified edit, finish with the change and check result in two short lines unless the user requests more detail. Report any remaining limits in the user's language.`;
@@ -101,7 +101,7 @@ export function createClient(cfg) {
   const codex = cfg.provider === CODEX_PROVIDER;
   const protocol = protocolForConfig(cfg);
   if (!codex && !cfg.apiKey && !/localhost|127\.0\.0\.1/.test(cfg.baseURL)) {
-    throw new Error('未配置 apiKey：请运行 `tora config` 或设置 TORA_API_KEY（本地模型如 Ollama 可免鉴权）');
+    throw new Error('未配置 apiKey：请运行 `covey config` 或设置 TORA_API_KEY（本地模型如 Ollama 可免鉴权）');
   }
   return {
     baseURL: codex ? CODEX_BASE_URL : cfg.baseURL.replace(/\/+$/, ''),
@@ -131,7 +131,7 @@ export function createClient(cfg) {
     // structured output：v1 全部走 prompt 强制 + 解析重试，不依赖原生 JSON Schema
     supportsJsonSchema: false,
     // 任务模式（WorkBuddy 式差异化计费）：ask=轻问答 / craft=Agent 任务。
-    // 经 X-Tora-Mode 头上送网关计费，缺省 craft（Agent 编码为主场景）。
+    // 经 X-Covey-Mode 头上送网关计费，缺省 craft（Agent 编码为主场景）。
     mode: String(cfg.mode || '').toLowerCase() === 'ask' ? 'ask' : 'craft'
   };
 }

@@ -56,7 +56,7 @@ Worker Secrets：`AFD_USER_ID`、`AFD_TOKEN`、`AFD_WEBHOOK_KEY`。禁止放进�
 
 ## App Store 订阅
 
-六个 App Store 产品 ID 和工作额度集中在 `ios/Tora/Resources/ToraSubscriptionPlans.json`。iOS 用 StoreKit 读取对应商品在用户所在商店的实价，并在确认购买前向 Covey 获取账号绑定 UUID。Apple 验签通过后，服务端按账号和原始交易链发放权益，iOS 才结束交易。恢复购买会重新提交当前有效凭据。
+六个 App Store 产品 ID 和工作额度集中在 `ios/Covey/Resources/CoveySubscriptionPlans.json`。iOS 用 StoreKit 读取对应商品在用户所在商店的实价，并在确认购买前向 Covey 获取账号绑定 UUID。Apple 验签通过后，服务端按账号和原始交易链发放权益，iOS 才结束交易。恢复购买会重新提交当前有效凭据。
 
 Apple 订阅和已有账号授权共用额度账本。权益按当前有效的最高档位选取，同档已有授权优先。续费和升档更新授权，已消耗的 Credits 仍按原滚动窗口释放。Chat+ 月付和年付映射到同一个档位，Pro 启用 5 小时和 7 天窗口，Max 起启用 7 天窗口。
 

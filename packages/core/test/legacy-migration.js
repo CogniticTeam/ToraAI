@@ -55,7 +55,7 @@ test('迁移保留符号链接，不递归读取链接目标', { skip: process.p
   assert.equal(readlinkSync(join(destination, 'reference')), 'missing-target');
 });
 
-test('优先从 CoCode 迁移到 Tora，保留来源目录及所有会话', t => {
+test('优先从 CoCode 迁移到 Covey，保留来源目录及所有会话', t => {
   const { home, destination } = fixture(t);
   const previous = join(home, PREVIOUS_DIRECTORY);
   mkdirSync(join(previous, 'asapi', 'sessions'), { recursive: true });

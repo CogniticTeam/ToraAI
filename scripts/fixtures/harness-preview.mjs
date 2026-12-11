@@ -21,7 +21,7 @@ writeFileSync(join(home, 'hooks.json'), JSON.stringify({ Stop: [{ command: `${JS
 const models = [{ id: 'harness-fixture', provider: 'custom', label: 'Harness 测试模型', model: 'harness-fixture', baseURL: cloudBase + '/model/v1', apiKey: 'fixture-only', enabled: true }];
 saveConfig({ modelList: models, model: models[0].model, baseURL: models[0].baseURL, apiKey: 'fixture-only', thinking: false, hooksEnabled: true, injectProjectContext: false, forceReact: false, checkpointEnabled: false });
 const agent = listAgents().find(item => item.builtin === 'covey');
-const session = createSessionRecord({ agent_id: agent.id, name: 'Harness 执行验证', toraCfg: loadConfig(), chat_model_config: { type: 'openai_compatible', credential_id: 'cocode-models', model: models[0].model, parameters: { thinking: false } } });
+const session = createSessionRecord({ agent_id: agent.id, name: 'Harness 执行验证', coveyCfg: loadConfig(), chat_model_config: { type: 'openai_compatible', credential_id: 'cocode-models', model: models[0].model, parameters: { thinking: false } } });
 Object.assign(session.config, { naming: { auto: false }, application_mode: 'tocode', task_mode: 'work', model_source: 'custom' });
 session.state.permission_mode = 'accept_edits';
 saveSessionRecord(session);
@@ -31,7 +31,7 @@ const completion = message => Response.json({ choices: [{ message: { role: 'assi
 const action = (name, args, index) => ({ content: '', tool_calls: [{ id: `harness-${index}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
 setModelFetcher(async (_url, init) => {
   const body = JSON.parse(init.body), system = body.messages?.find(message => message.role === 'system')?.content || '';
-  if (system.startsWith('You are the Tora Agent Role content safety reviewer.')) return completion({ content: '{"blocked_categories":[],"companion":false}' });
+  if (system.startsWith('You are the Covey Agent Role content safety reviewer.')) return completion({ content: '{"blocked_categories":[],"companion":false}' });
   if (!body.tools?.length) return completion({ content: 'Harness 执行验证' });
   requests.push({ model: body.model, tools: body.tools.map(tool => tool.function.name) });
   const { mode } = JSON.parse(readFileSync(modePath, 'utf8'));

@@ -97,7 +97,7 @@ try {
 	await pace.getByRole('button', { name: '标准' }).click();
 	await page.getByRole('switch', { name: '点击反馈' }).click();
 	await page.getByRole('switch', { name: '页面切换' }).click();
-	await page.getByRole('button', { name: '返回 Tora' }).click();
+	await page.getByRole('button', { name: '返回 Covey' }).click();
 	await page.getByRole('button', { name: '自动化' }).click();
 	await page.waitForURL('**/schedule');
 	await page.waitForFunction(() => document.activeElement?.getAttribute('tabindex') === '-1');

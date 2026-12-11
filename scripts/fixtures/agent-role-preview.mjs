@@ -24,7 +24,7 @@ let verificationProcess;
 setModelFetcher(async (_url, init) => {
   const body = JSON.parse(init.body);
   const system = body.messages?.find(message => message.role === 'system')?.content || '';
-  if (system.startsWith('You are the Tora Agent Role content safety reviewer.')) {
+  if (system.startsWith('You are the Covey Agent Role content safety reviewer.')) {
     const role = JSON.parse(body.messages.find(message => message.role === 'user').content);
     moderationRequests.push({ model: body.model, role });
     if (moderationMode === 'unavailable') throw new Error('Isolated review provider unavailable');

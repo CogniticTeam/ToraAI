@@ -50,7 +50,7 @@ function browser(html, { bridge = true, bridgeThrows = false, subframe = false }
   const window = {};
   window.self = window;
   window.top = subframe ? {} : window;
-  if (bridge) window.webkit = { messageHandlers: { toraVerification: { postMessage(value) {
+  if (bridge) window.webkit = { messageHandlers: { coveyVerification: { postMessage(value) {
     if (bridgeThrows) throw Error('Native handler unavailable');
     events.push(JSON.parse(JSON.stringify(value)));
   } } } };

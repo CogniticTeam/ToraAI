@@ -43,13 +43,13 @@ import {
 import { SidebarTrigger } from '@/components/ui/sidebar';
 import { useAgents } from '@/hooks/useAgents';
 import { isChatModelAvailable, useAvailableModels } from '@/hooks/useAvailableModels';
+import { useCoveyData } from '@/hooks/useCoveyData';
 import { useKnowledgeBaseMiddlewareSchema } from '@/hooks/useKnowledgeBaseMiddlewareSchema';
 import { useKnowledgeBases } from '@/hooks/useKnowledgeBases';
 import { useMessages } from '@/hooks/useMessages';
 import {useMotionSettings} from '@/hooks/useMotionSettings';
 import { useRoleModel } from '@/hooks/useRoleModel';
 import { useSessions } from '@/hooks/useSessions';
-import { useToraData } from '@/hooks/useToraData';
 import { useWorkspace } from '@/hooks/useWorkspace.ts';
 import { useWorkspaceStatus } from '@/hooks/useWorkspaceStatus';
 import { useTranslation } from '@/i18n/useI18n';
@@ -508,21 +508,21 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 	const prevPhaseRef = useRef(phase);
 	// Checkpoints / diff / hooks move for the same reason git status
 	// does: a reply just finished. One trigger drives all of them.
-	const tora = useToraData(agentId, sessionId, activeCwd, {
+	const tora = useCoveyData(agentId, sessionId, activeCwd, {
 		checkpoints: openPanels.has('checkpoint'),
 		diff: openPanels.has('diff'),
 		hooks: openPanels.has('hooks'),
 	});
-	const { refresh: refreshTora } = tora;
+	const { refresh: refreshCovey } = tora;
 	useEffect(() => {
 		const wasRunning = prevPhaseRef.current !== 'idle';
 		prevPhaseRef.current = phase;
 		if (wasRunning && phase === 'idle') {
 			if (builtinSelected) refreshAvailableModels();
 			void refetchWorkspaceStatus();
-			void refreshTora();
+			void refreshCovey();
 		}
-	}, [phase, refetchWorkspaceStatus, refreshTora, builtinSelected, refreshAvailableModels]);
+	}, [phase, refetchWorkspaceStatus, refreshCovey, builtinSelected, refreshAvailableModels]);
 
 	// Build the panel descriptors with live data. Rebuilt on every
 	// data change so the dock always renders the latest state — the
@@ -620,7 +620,7 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 				icon: <UsersRound className="size-4" />,
 				content: <TeamPanel team={view?.team ?? null} currentSessionId={sessionId} />,
 			},
-			// ── Tora 独有：检查点 / 变更预览 ──
+			// ── Covey 独有：检查点 / 变更预览 ──
 			checkpoint: {
 				tabLabel: t('panel.workspace.checkpoint'),
 				title: (
@@ -932,7 +932,7 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged, onSessionC
 								</div>
 								{/* Never squeezed by a long session name: the
 								    name truncates instead. */}
-								{/* Tora 定制：右栏仅保留 计划/技能 面板开关；MCP/权限/知识库/团队已隐藏 */}
+								{/* Covey 定制：右栏仅保留 计划/技能 面板开关；MCP/权限/知识库/团队已隐藏 */}
 								<Button variant="ghost" size="icon-sm" aria-label={t('panelDock.toggle')} aria-pressed={dockVisible&&panelLayout.length>0} onClick={() => {
 									if(panelLayout.length===0)openToolPanel('browser');else setDockVisible(value=>!value);
 								}}><PanelRight /></Button>

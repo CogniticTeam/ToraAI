@@ -40,7 +40,7 @@ export async function handleDeepSeekSpeech(request,env,user) {
   try{upstream=await fetch(`https://api.deepseek.com/v1/tools/${asr?'asr':'tts'}`,{method:'POST',redirect:'manual',headers:{authorization:`Bearer ${env.DEEPSEEK_API_KEY}`,...(!asr?{'content-type':'application/json'}:{})},body,signal:AbortSignal.any([request.signal,AbortSignal.timeout(190000)])});}
   catch{return failure('DeepSeek 语音连接中断，请重试',502);}
   if(!upstream.ok){
-    // An upstream key failure must never invalidate the user's Tora session or reveal the key.
+    // An upstream key failure must never invalidate the user's Covey session or reveal the key.
     if(upstream.status===400)return failure('语音内容或格式未通过服务检查',400);
     return failure('DeepSeek 语音服务暂不可用，请稍后重试',upstream.status===429?429:503);
   }

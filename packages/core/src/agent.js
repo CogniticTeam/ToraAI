@@ -1,4 +1,4 @@
-// Tora Agent 循环：流式输出 + 工具调用 + 权限 HITL + 低 token 上下文治理
+// Covey Agent 循环：流式输出 + 工具调用 + 权限 HITL + 低 token 上下文治理
 // 事件流（消费者可完整还原会话）：
 //   text-delta        {text}            流式文本增量
 //   tool-start        {id,name,args}    工具开始
@@ -1103,17 +1103,17 @@ async function _runAgentImpl(opts, ch, state) {
         if (isTest) advisedSinceCheck = false;
         const outcome = count === 1 ? '本次验证命令已通过。' : `同一验证命令已连续通过 ${count} 次。`;
         const note = outcome + '仅在相关内容又有改动或任务要求重复采样时重跑。请处理其余要求，全部满足后直接答复。';
-        res.result = res.result.replace('exit_code: 0\n', `exit_code: 0\n[Tora Harness] ${note}\n`);
+        res.result = res.result.replace('exit_code: 0\n', `exit_code: 0\n[Covey Harness] ${note}\n`);
       } else {
         lastPassingCheck = null;
         let editNote = '';
         if (emptyTest) {
           metrics.emptyTestRuns++;
           const next = emptyTest === 'zero' && check[0] === 'node' ? zeroCaseGuidance : '';
-          res.result = res.result.replace('exit_code: 0\n', 'exit_code: 0\n[Tora Harness] 此次没有执行测试断言（零用例、跳过或待办），请核对测试发现路径及实际运行的用例。' + next + '\n');
+          res.result = res.result.replace('exit_code: 0\n', 'exit_code: 0\n[Covey Harness] 此次没有执行测试断言（零用例、跳过或待办），请核对测试发现路径及实际运行的用例。' + next + '\n');
         } else if (fileOnly) {
           metrics.fileOnlyNodeChecks++;
-          res.result = res.result.replace('exit_code: 0\n', 'exit_code: 0\n[Tora Harness] 本次通过项仅列出文件级结果。顶层断言可能已执行；要验证所需行为，请核对断言，或运行包含具名用例的实际测试文件。\n');
+          res.result = res.result.replace('exit_code: 0\n', 'exit_code: 0\n[Covey Harness] 本次通过项仅列出文件级结果。顶层断言可能已执行；要验证所需行为，请核对断言，或运行包含具名用例的实际测试文件。\n');
         } else if (appliedEdit && !advisedSinceCheck && isSourcePath(attemptedArgs.path) && !res.result.includes('\nNode 语法检查：')) {
           const allowed = (tool, args) => {
             const { behavior } = decidePermission(refreshPermissionMode(), tool, args, readRules(), approvalOptions);

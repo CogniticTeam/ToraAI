@@ -44,7 +44,7 @@ async function workerFixture(t){
  return{...fixture,worker,env,ctx,call,get};
 }
 
-test('real direct-DeepSeek route provisions the official key only for a valid unbanned Tora session',async t=>{
+test('real direct-DeepSeek route provisions the official key only for a valid unbanned Covey session',async t=>{
  const {sqlite,env,get}=await workerFixture(t);
  env.DEEPSEEK_API_KEY='official-direct-route-fixture';
  addUser(sqlite);

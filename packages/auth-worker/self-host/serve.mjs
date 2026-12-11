@@ -129,7 +129,7 @@ async function start() {
     await worker.ready;
     const response = await worker.dispatchFetch(origin + '/health');
     if (!(response.ok && (await response.json()).edition === edition)) throw new Error('Edition health check failed.');
-    console.log('Tora ' + edition + ' ready at 127.0.0.1:' + port);
+    console.log('Covey ' + edition + ' ready at 127.0.0.1:' + port);
     // Time-based work (scheduled pushes) runs through the Worker's scheduled handler.
     let running = false;
     schedule = setInterval(async () => {
@@ -146,6 +146,6 @@ async function start() {
 }
 
 start().catch(error => {
-  console.error('Tora service failed:', error instanceof Error ? error.message : 'unknown error');
+  console.error('Covey service failed:', error instanceof Error ? error.message : 'unknown error');
   process.exitCode = 1;
 });

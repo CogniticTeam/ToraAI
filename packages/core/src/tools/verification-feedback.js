@@ -44,7 +44,7 @@ export function codeCheckHint(path, ctx, previous, allowed) {
   const js = /\.(?:[cm]?[jt]sx?)$/i.test(path);
   const observed = previous?.cwd === ctx.cwd ? previous.command : '';
   const command = observed || (js && packageTest(ctx, allowed));
-  const prefix = '[Tora Harness] 行为验证：修改前的检查不能验证这次改动。';
+  const prefix = '[Covey Harness] 行为验证：修改前的检查不能验证这次改动。';
   if (command && allowed('Bash', {command})) return {
     text: prefix + '若任务允许，使用 Bash 运行 ' + command + '，检查当前改动。',
     nodeTest: Boolean(observed && previous.nodeTest),
@@ -57,7 +57,7 @@ export const zeroCaseGuidance = '若使用 node --test 验证且任务允许新�
 export function nodeDiscoveryNameHint(path) {
   if (typeof path !== 'string' || !/\.[cm]?js\.test$/i.test(path)) return '';
   const name = path.split(/[\\/]/).at(-1);
-  return `[Tora Harness] node --test 默认不会收集 ${name}。若要自动发现，可使用 ${name.replace(/\.([cm]?js)\.test$/i, '.test.$1')}，再核对运行器列出的用例。`;
+  return `[Covey Harness] node --test 默认不会收集 ${name}。若要自动发现，可使用 ${name.replace(/\.([cm]?js)\.test$/i, '.test.$1')}，再核对运行器列出的用例。`;
 }
 
 // Node emits TAP "# ..." or spec "ℹ ..." summaries. Sum suites when npm

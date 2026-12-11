@@ -1,5 +1,5 @@
 import XCTest
-@testable import ToraChatCore
+@testable import CoveyChatCore
 
 @MainActor
 final class StreamedSpeechTests: XCTestCase {

@@ -1,4 +1,4 @@
-// tora config：交互式模型接入向导 + 连通性测试
+// covey config：交互式模型接入向导 + 连通性测试
 import readline from 'node:readline';
 import { stdin, stdout } from 'node:process';
 import { CONFIG_PATH, loadConfig, saveConfig } from '../../core/src/config.js';
@@ -99,7 +99,7 @@ function saveCandidate(candidate) {
 export async function runConfigWizard({ input = stdin, output = stdout, discover = discoverLocalModels } = {}) {
   const cfg = loadConfig();
   const rl = readline.createInterface({ input, output });
-  line(output, C.bold + '\nTora 模型快速配置' + C.reset + C.dim + '  选择服务商后按提示操作，测试通过才保存。' + C.reset);
+  line(output, C.bold + '\nCovey 模型快速配置' + C.reset + C.dim + '  选择服务商后按提示操作，测试通过才保存。' + C.reset);
   try {
     while (true) {
       const matched = CONFIG_PROVIDERS.findIndex((provider) => presetMatchesURL(provider, cfg.baseURL));
@@ -175,7 +175,7 @@ export async function runConfigWizard({ input = stdin, output = stdout, discover
         const next = saveCandidate(candidate);
         line(output, C.green + `✓ 连接成功（${result.elapsed}ms）：${result.content}` + C.reset);
         line(output, C.green + `✓ 已保存到 ${CONFIG_PATH}` + C.reset);
-        line(output, C.dim + '现在可以运行 `tora` 开始对话。' + C.reset);
+        line(output, C.dim + '现在可以运行 `covey` 开始对话。' + C.reset);
         return next;
       } catch (error) {
         line(output, C.red + `✗ 连接失败：${error.message}` + C.reset);

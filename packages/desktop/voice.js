@@ -53,7 +53,7 @@ export function setAsrApiKey(key) {
 
 /**
  * 资源状态（麦克风按钮用它决定能不能录音）。
- * 云端方案 = 有自用 Key（BYOK）或已登录可走免费 Tora ASR，二者居一即可用。
+ * 云端方案 = 有自用 Key（BYOK）或已登录可走免费 Covey ASR，二者居一即可用。
  * @param {{token?: string|null}} [opts]
  */
 export function voiceStatus(opts = {}) {
@@ -101,7 +101,7 @@ export function encodeWav(samples) {
 
 /**
  * 转写 16kHz 单声道 PCM（渲染层经 IPC 送来的原始采样）。
- * 优先 BYOK（自用 Key 直连）；无 Key 时用登录 token 走免费 Tora ASR。
+ * 优先 BYOK（自用 Key 直连）；无 Key 时用登录 token 走免费 Covey ASR。
  * @param {Float32Array} samples
  * @param {{token?: string|null, gatewayBase?: string}} [opts]
  * @returns {Promise<string>} 识别文本（静音/空音频返回空串）
@@ -120,7 +120,7 @@ export async function transcribeSamples(samples, opts = {}) {
   form.append('stream', 'false');
   form.append('file', new Blob([wav], { type: 'audio/wav' }), 'voice-input.wav');
 
-  // BYOK 直连智谱；云端通道由 Tora 网关注入上游 Key，用户无需配置。
+  // BYOK 直连智谱；云端通道由 Covey 网关注入上游 Key，用户无需配置。
   const endpoint = key
     ? ASR_ENDPOINT
     : `${(opts.gatewayBase || TORA_ASR_GATEWAY).replace(/\/+$/, '')}/audio/transcriptions`;

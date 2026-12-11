@@ -155,12 +155,12 @@ export function cancelSubagentConfirms(leaderSessionId, workerSessionId, reason)
   }
 }
 
-/** 解析会话模型配置 → tora cfg（自接入：凭证 base_url/api_key + 会话级 model） */
+/** 解析会话模型配置 → covey cfg（自接入：凭证 base_url/api_key + 会话级 model） */
 export function resolveRunCfg(session, agent) {
-  const toraCfg = loadConfig();
+  const coveyCfg = loadConfig();
   const mc = session.config?.chat_model_config || {};
-  let baseURL = toraCfg.baseURL;
-  let apiKey = toraCfg.apiKey;
+  let baseURL = coveyCfg.baseURL;
+  let apiKey = coveyCfg.apiKey;
   let visionOverride;
   let modelProvider;
   let modelProtocol;
@@ -176,7 +176,7 @@ export function resolveRunCfg(session, agent) {
   } else {
     // 新会话可能没有 credential_id，但仍选中了模型列表中的模型。
     // 必须按模型名读取其 endpoint / key / 视觉能力，不能只用全局默认值。
-    const hit = (toraCfg.modelList || []).find(
+    const hit = (coveyCfg.modelList || []).find(
       (x) => x.enabled && !x.isOfficial && !String(x.baseURL || '').includes('/official/v1') && x.model === mc.model,
     );
     if (hit) {
@@ -189,13 +189,13 @@ export function resolveRunCfg(session, agent) {
     }
   }
   const cfg = {
-    ...toraCfg,
+    ...coveyCfg,
     baseURL,
     apiKey,
     ...(modelProvider ? { provider: modelProvider } : {}),
     ...(modelProtocol ? { protocol: modelProtocol } : {}),
-    model: mc.model || toraCfg.model,
-    temperature: mc.parameters?.temperature ?? toraCfg.temperature,
+    model: mc.model || coveyCfg.model,
+    temperature: mc.parameters?.temperature ?? coveyCfg.temperature,
     // 深度思考：默认开启（显式 false 才关）；thinkingEffort 为强度档（low/medium/high）
     thinking: mc.parameters?.thinking !== false,
     thinkingEffort: typeof mc.parameters?.thinkingEffort === 'string' ? mc.parameters.thinkingEffort : undefined
@@ -217,7 +217,7 @@ export function resolveRunCfg(session, agent) {
     const model = mc.model || PUBLIC_OFFICIAL_MODEL;
     if (!builtinModelAllowed(model, mode)) throw Error('此官方模型已下架，请选择 DeepSeek Flash');
     const { baseURL: accountOrigin, authToken } = builtinAuth({});
-    if (!accountOrigin || !authToken) throw Error('请先登录 Tora 再使用官方模型');
+    if (!accountOrigin || !authToken) throw Error('请先登录 Covey 再使用官方模型');
     cfg.model = model;
     cfg.baseURL = accountOrigin + '/tochat/v1';
     cfg.apiKey = authToken;
@@ -245,7 +245,7 @@ export function resolveRunCfg(session, agent) {
   if (agent?.data?.review_config && typeof agent.data.review_config === 'object') {
     const review = agent.data.review_config;
     cfg.review = {
-      ...(toraCfg.review || {}),
+      ...(coveyCfg.review || {}),
       ...(typeof review.enabled === 'boolean' ? { enabled: review.enabled } : {}),
       ...(Number.isInteger(review.max_rounds) ? { max_rounds: review.max_rounds } : {}),
       ...(Number.isInteger(review.min_tool_calls) ? { min_turns: review.min_tool_calls } : {}),
@@ -658,7 +658,7 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks, desk
     }
     // 工作目录从 session.config.cwd 取；为 null 也启动 runAgent（让对话正常进行），
     // 工具执行处会自行检查 cwd==null 并返回提示——避免 process.cwd() 兜底成
-    // Tora 包根目录。Electron 进程的 cwd 永远不是合法会话工作目录。
+    // Covey 包根目录。Electron 进程的 cwd 永远不是合法会话工作目录。
     const chatOnly = cfg.appMode === 'tochat' && cfg.tochatMode === 'chat';
     const sessionCwd = chatOnly ? null : session.config?.cwd || null;
     const integrations = async () => (await Promise.all([

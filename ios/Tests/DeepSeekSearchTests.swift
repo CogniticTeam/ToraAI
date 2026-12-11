@@ -1,5 +1,5 @@
 import XCTest
-@testable import ToraChatCore
+@testable import CoveyChatCore
 
 final class DeepSeekSearchTests: XCTestCase {
     func testIndependentSearchIsBoundedAndPreservesMediaWhilePassingReferenceData() async throws {
@@ -23,7 +23,7 @@ final class DeepSeekSearchTests: XCTestCase {
         XCTAssertFalse(encoded.contains("search-fixture-key"))
     }
 
-    func testSearchCredentialRejectionDoesNotExpireToraLogin() async throws {
+    func testSearchCredentialRejectionDoesNotExpireCoveyLogin() async throws {
         TestURLProtocol.install { _ in try .json(["error": ["message": "invalid key"]], status: 401) }
         do {
             _ = try await DeepSeekSearchService(client: TestURLProtocol.client()).search("test", apiKey: "test")

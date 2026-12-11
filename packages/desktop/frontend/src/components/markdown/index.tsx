@@ -2,9 +2,9 @@ import { cjk } from '@streamdown/cjk';
 import { code } from '@streamdown/code';
 import { math } from '@streamdown/math';
 import { mermaid } from '@streamdown/mermaid';
+import { useReducedMotion } from 'framer-motion';
 import * as React from 'react';
 import { Streamdown } from 'streamdown';
-import { useReducedMotion } from 'framer-motion';
 
 import { useTranslation } from '@/i18n/useI18n';
 import { cn } from '@/lib/utils';

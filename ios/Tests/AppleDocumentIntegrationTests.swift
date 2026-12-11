@@ -1,5 +1,5 @@
 import XCTest
-@testable import ToraChatCore
+@testable import CoveyChatCore
 
 final class AppleDocumentIntegrationTests: XCTestCase {
     func testDuplicatingAnAttachmentKeepsTheCopiedFileAndParseCacheAfterOriginalDeletion() async throws {
@@ -45,7 +45,7 @@ final class AppleDocumentIntegrationTests: XCTestCase {
         XCTAssertNil(document["file_data"])
     }
 
-    func testDocumentReferencesPersistAndAreScopedToBothToraOwnerAndProviderCredential() async throws {
+    func testDocumentReferencesPersistAndAreScopedToBothCoveyOwnerAndProviderCredential() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = AttachmentStore(root: root), id = UUID()

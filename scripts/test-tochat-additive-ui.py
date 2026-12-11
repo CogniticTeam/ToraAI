@@ -132,7 +132,7 @@ with sync_playwright() as p:
     page.get_by_role('menuitem', name='设置', exact=True).click()
     page.get_by_role('button', name='模型', exact=True).click()
     page.locator('#tochat-model-source').select_option('custom')
-    page.get_by_role('button', name='返回 Tora', exact=True).click()
+    page.get_by_role('button', name='返回 Covey', exact=True).click()
     page.get_by_test_id('application-mode-switcher').click()
     page.get_by_role('menuitem').filter(has_text='Covey Chat').click()
     expect(page.get_by_test_id('tochat-page')).to_have_count(1)

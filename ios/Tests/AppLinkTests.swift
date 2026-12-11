@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import ToraChatCore
+@testable import CoveyChatCore
 
 final class AppLinkTests: XCTestCase {
     func testOpensTheEventFromTheRegisteredSchemeAndWebsite() throws {

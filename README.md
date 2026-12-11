@@ -201,7 +201,7 @@ Electron 主进程会：
 
 ```bash
 bash ios/prepare-qq-sdk.sh     # 安装固定版本的腾讯 QQ 登录 SDK
-open ios/Tora.xcodeproj        # 在 Xcode 中选择模拟器或真机运行
+open ios/Covey.xcodeproj        # 在 Xcode 中选择模拟器或真机运行
 bash ios/test-core.sh          # Foundation 核心测试（无需模拟器）
 python3 ios/test-interactions.py   # 模拟器触控回归（需安装 iOS 运行时）
 ```
@@ -367,7 +367,7 @@ REPL 里直接 `/review 最近的提交`；前端 `/` 菜单里也会出现。
 }
 ```
 
-**桌面端设置 → 通用 → 高级**里可以一键配置：探测本机已装的服务端（含 `~/.workbuddy` 托管 workspace、`~/.local/bin`、Homebrew 等非 PATH 位置），自动带上 `tsserver.path`，点「启用」即写入。CLI 用 `tora lsp` 或 REPL `/lsp` 查看同样的探测结果。
+**桌面端设置 → 通用 → 高级**里可以一键配置：探测本机已装的服务端（含 `~/.workbuddy` 托管 workspace、`~/.local/bin`、Homebrew 等非 PATH 位置），自动带上 `tsserver.path`，点「启用」即写入。CLI 用 `covey lsp` 或 REPL `/lsp` 查看同样的探测结果。
 
 任何失败（没装、握手超时、进程崩）都会回退到本地索引，**并在结果里写明失败原因** —— 否则"配了但没生效"和"根本没配"看起来一模一样。
 

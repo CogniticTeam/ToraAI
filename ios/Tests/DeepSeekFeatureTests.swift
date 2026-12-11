@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 import Combine
-@testable import ToraChatCore
+@testable import CoveyChatCore
 
 @MainActor
 final class DeepSeekFeatureTests: XCTestCase {
@@ -139,7 +139,7 @@ final class DeepSeekFeatureTests: XCTestCase {
         XCTAssertEqual(actual, expected)
     }
 
-    func testDirectProvisioningOnlySendsLoginTokenToToraAndCannotExpireLoginOnProvider401() async throws {
+    func testDirectProvisioningOnlySendsLoginTokenToCoveyAndCannotExpireLoginOnProvider401() async throws {
         TestURLProtocol.install(handleDirectAccess: false) { request in
             XCTAssertEqual(request.url?.host, fixtureServiceURL.host)
             XCTAssertEqual(request.url?.path, "/tochat/deepseek/direct")
@@ -163,7 +163,7 @@ final class DeepSeekFeatureTests: XCTestCase {
         }
     }
 
-    func testDirectCredential401IsARealToraSessionFailureAndInvalidCredentialNeverEscapes() async throws {
+    func testDirectCredential401IsARealCoveySessionFailureAndInvalidCredentialNeverEscapes() async throws {
         for status in [200, 401, 503] {
             TestURLProtocol.install(handleDirectAccess: false) { _ in try .json(["api_key": "bad key\n"], status: status) }
             do {

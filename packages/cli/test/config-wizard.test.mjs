@@ -229,7 +229,7 @@ test('首次交互启动自动进入向导，保存后进入 REPL 且不回显 K
     ['模型名', 'first-model\n']
   ], { firstRun: true, home });
   assert.equal(result.code, 0, result.stderr);
-  assert.match(result.stdout, /Tora 模型快速配置/);
+  assert.match(result.stdout, /Covey 模型快速配置/);
   assert.match(result.stdout, /连接成功/);
   assert.match(result.stdout, /Agent CLI/);
   assert.doesNotMatch(result.stdout, /first-run-secret/);

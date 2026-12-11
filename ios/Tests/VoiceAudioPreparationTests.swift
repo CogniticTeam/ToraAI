@@ -1,5 +1,5 @@
 import XCTest
-@testable import ToraChatCore
+@testable import CoveyChatCore
 
 final class VoiceAudioPreparationTests: XCTestCase {
     private func wav(_ samples: [Int16], channels: UInt16 = 1) -> Data {

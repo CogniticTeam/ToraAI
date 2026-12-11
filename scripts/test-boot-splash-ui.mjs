@@ -54,7 +54,7 @@ try {
 		assert.deepEqual(errors, [], `浏览器脚本错误：${errors.join(' | ')}`);
 		await page.close();
 	}
-	console.log('静态毛玻璃首帧、透明 Tora 标志、深浅色和 React 就绪后退场：通过');
+	console.log('静态毛玻璃首帧、透明 Covey 标志、深浅色和 React 就绪后退场：通过');
 } finally {
 	await browser.close();
 	server.closeAllConnections?.();

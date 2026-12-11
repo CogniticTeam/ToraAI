@@ -311,7 +311,7 @@
     "disabled": "Polls have been disabled by the administrator."
   },
   "common": {
-    "toraModels": "Covey Models",
+    "coveyModels": "Covey Models",
     "add": "Add",
     "agent": "Agent",
     "cancel": "Cancel",

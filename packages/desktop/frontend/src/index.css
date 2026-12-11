@@ -561,7 +561,7 @@ html[data-app-background='custom'] .app-wallpaper {
 
 
 /* ---- 全局交互动画 ---- */
-/* 点击反馈：Tora 自有按钮/链接/菜单项共享主题页配置，不向内置网页注入。 */
+/* 点击反馈：Covey 自有按钮/链接/菜单项共享主题页配置，不向内置网页注入。 */
 button {
 	transition-property: transform, background-color, border-color, color, box-shadow, opacity;
 	transition-duration: var(--tora-click-duration);
@@ -608,7 +608,7 @@ body {
 	animation: heat-cell-in var(--animate-base) var(--ease-out-quart) both;
 }
 
-/* ---- 登录动效（LoginAnimation.tsx，Tora 自有品牌风） ---- */
+/* ---- 登录动效（LoginAnimation.tsx，Covey 自有品牌风） ---- */
 @keyframes brand-breathe {
 	0%, 100% { transform: scale(1); opacity: 1; }
 	50% { transform: scale(1.025); opacity: 0.94; }

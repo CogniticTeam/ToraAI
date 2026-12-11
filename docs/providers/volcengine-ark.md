@@ -11,12 +11,12 @@
 
 ## 服务端配置
 
-将独立上游密钥配置为 Worker Secret `ARK_API_KEY`。客户端只使用 Tora 登录凭证，不保存或接收该密钥。
+将独立上游密钥配置为 Worker Secret `ARK_API_KEY`。客户端只使用 Covey 登录凭证，不保存或接收该密钥。
 
 ```sh
 npx wrangler secret put ARK_API_KEY
 ```
 
-上游固定为 `https://ark.cn-beijing.volces.com/api/v3/responses`。服务端将现有聊天消息、附件和联网函数调用转换为方舟 Responses 请求，再将 SSE 转回 Tora 的聊天事件。方舟不支持 OpenAI 的 `reasoning.summary` 配置，所以使用独立适配分支；多轮调用保留加密的思考上下文。请求使用 `store: false`，标题请求关闭思考并独立限流。
+上游固定为 `https://ark.cn-beijing.volces.com/api/v3/responses`。服务端将现有聊天消息、附件和联网函数调用转换为方舟 Responses 请求，再将 SSE 转回 Covey 的聊天事件。方舟不支持 OpenAI 的 `reasoning.summary` 配置，所以使用独立适配分支；多轮调用保留加密的思考上下文。请求使用 `store: false`，标题请求关闭思考并独立限流。
 
 参考：[模型列表](https://docs.volcengine.com/docs/82379/1553576?lang=zh)、[Responses API](https://docs.volcengine.com/docs/ark/create-model-responses-api?lang=zh)、[参数支持表](https://docs.volcengine.com/docs/ark/model-parameter-support?lang=zh)。

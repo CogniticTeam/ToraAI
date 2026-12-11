@@ -127,7 +127,7 @@ test('live voice enforces edition and session policy before connecting upstream'
   const user = { id: 1, expires_at: Date.now() + 60_000 };
   const connect = (provider, account = user, relayKey) => handleMobileLiveVoice(
     new Request('https://api.fixture.invalid/mobile/live-voice?provider=' + provider, {
-      headers: { Upgrade: 'websocket', ...(relayKey && { 'X-Tora-China-Model-Relay': relayKey }) },
+      headers: { Upgrade: 'websocket', ...(relayKey && { 'X-Covey-China-Model-Relay': relayKey }) },
     }), env, account,
   );
   const upstream = t.mock.method(globalThis, 'fetch', () => { throw new Error('Unexpected upstream call'); });
@@ -185,7 +185,7 @@ test('live voice relays provider-specific PCM, mute and close events in both edi
     relay = new Socket();
     try {
       const headers = { Upgrade: 'websocket' };
-      if (provider === 'doubao') headers['X-Tora-China-Model-Relay'] = env.MOBILE_CHINA_RELAY_KEY;
+      if (provider === 'doubao') headers['X-Covey-China-Model-Relay'] = env.MOBILE_CHINA_RELAY_KEY;
       const request = new Request('https://api.fixture.invalid/mobile/live-voice?provider=' + provider, { headers });
       assert.equal((await handleMobileLiveVoice(request, env, user)).status, 101);
       assert.equal(upstream.sent[0].type, start);

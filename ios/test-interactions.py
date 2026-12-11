@@ -21,23 +21,23 @@ source = pathlib.Path(__file__).resolve().parent
 subprocess.run(["bash", str(source / "prepare-qq-sdk.sh")], check=True)
 workspace = pathlib.Path(tempfile.mkdtemp(prefix="tora-interaction-"))
 shutil.copytree(source / ".qq-sdk", workspace / ".qq-sdk")
-shutil.copytree(source / "Tora", workspace / "Tora")
-shutil.copytree(source / "Tora.xcodeproj", workspace / "Tora.xcodeproj")
+shutil.copytree(source / "Covey", workspace / "Covey")
+shutil.copytree(source / "Covey.xcodeproj", workspace / "Covey.xcodeproj")
 shutil.copytree(source / "Configuration", workspace / "Configuration")
-for folder in ["Shared", "ToraWidgets", "ToraShare", "scripts"]:
+for folder in ["Shared", "CoveyWidgets", "CoveyShare", "scripts"]:
     shutil.copytree(source / folder, workspace / folder)
-shutil.copyfile(source / "InteractionTests/FixtureApp.swift", workspace / "Tora/ToraApp.swift")
+shutil.copyfile(source / "InteractionTests/FixtureApp.swift", workspace / "Covey/CoveyApp.swift")
 test_dir = workspace / "InteractionTests"
 test_dir.mkdir()
 shutil.copyfile(source / "InteractionTests/SidebarUITests.swift", test_dir / "SidebarUITests.swift")
 
 # Only the temporary test host treats a tablet's full window as an expanded phone.
-probe = workspace / "Tora/WindowGeometryReader.swift"
+probe = workspace / "Covey/WindowGeometryReader.swift"
 probe.write_text(probe.read_text().replace(
     "isPhone: UIDevice.current.userInterfaceIdiom == .phone || window.traitCollection.userInterfaceIdiom == .phone,",
     "isPhone: true, // Isolated expanded-phone interaction fixture"))
 
-project = workspace / "Tora.xcodeproj/project.pbxproj"
+project = workspace / "Covey.xcodeproj/project.pbxproj"
 data = json.loads(subprocess.check_output(["plutil", "-convert", "json", "-o", "-", str(project)]))
 objects = data["objects"]
 app = "A10000000000000000000006"
@@ -66,10 +66,10 @@ for obj in objects.values():
         if suffix:
             # The share extension keeps only its App Group entitlement; the widget extension needs none.
             if "CODE_SIGN_ENTITLEMENTS" in settings:
-                settings["CODE_SIGN_ENTITLEMENTS"] = str(workspace / "Configuration/ToraShare.entitlements")
+                settings["CODE_SIGN_ENTITLEMENTS"] = str(workspace / "Configuration/CoveyShare.entitlements")
         else:
             settings["CODE_SIGN_ENTITLEMENTS"] = str(host_entitlements)
-            settings["INFOPLIST_KEY_CFBundleDisplayName"] = "Tora UI Test"
+            settings["INFOPLIST_KEY_CFBundleDisplayName"] = "Covey UI Test"
 
 def add(number, value):
     key = f"B{number:023X}"
@@ -80,10 +80,10 @@ product = add(1, {"isa": "PBXFileReference", "explicitFileType": "wrapper.cfbund
 group = add(2, {"isa": "PBXFileSystemSynchronizedRootGroup", "path": "InteractionTests", "sourceTree": "<group>"})
 sources = add(3, {"isa": "PBXSourcesBuildPhase", "buildActionMask": 2147483647, "files": [], "runOnlyForDeploymentPostprocessing": 0})
 frameworks = add(4, {"isa": "PBXFrameworksBuildPhase", "buildActionMask": 2147483647, "files": [], "runOnlyForDeploymentPostprocessing": 0})
-settings = {"GENERATE_INFOPLIST_FILE": "YES", "PRODUCT_BUNDLE_IDENTIFIER": "com.cogniticteam.tora.interactiontests", "PRODUCT_NAME": "$(TARGET_NAME)", "SDKROOT": "iphoneos", "IPHONEOS_DEPLOYMENT_TARGET": "26.0", "TARGETED_DEVICE_FAMILY": "1,2", "SWIFT_VERSION": "5.0", "TEST_TARGET_NAME": "Tora", "CODE_SIGNING_ALLOWED": "YES", "CODE_SIGN_IDENTITY": "-", "CODE_SIGN_STYLE": "Manual", "DEVELOPMENT_TEAM": ""}
+settings = {"GENERATE_INFOPLIST_FILE": "YES", "PRODUCT_BUNDLE_IDENTIFIER": "com.cogniticteam.tora.interactiontests", "PRODUCT_NAME": "$(TARGET_NAME)", "SDKROOT": "iphoneos", "IPHONEOS_DEPLOYMENT_TARGET": "26.0", "TARGETED_DEVICE_FAMILY": "1,2", "SWIFT_VERSION": "5.0", "TEST_TARGET_NAME": "Covey", "CODE_SIGNING_ALLOWED": "YES", "CODE_SIGN_IDENTITY": "-", "CODE_SIGN_STYLE": "Manual", "DEVELOPMENT_TEAM": ""}
 configs = [add(i, {"isa": "XCBuildConfiguration", "name": name, "buildSettings": settings.copy()}) for i, name in [(5, "Debug"), (6, "Release")]]
 config_list = add(7, {"isa": "XCConfigurationList", "buildConfigurations": configs, "defaultConfigurationIsVisible": 0, "defaultConfigurationName": "Debug"})
-proxy = add(8, {"isa": "PBXContainerItemProxy", "containerPortal": data["rootObject"], "proxyType": 1, "remoteGlobalIDString": app, "remoteInfo": "Tora"})
+proxy = add(8, {"isa": "PBXContainerItemProxy", "containerPortal": data["rootObject"], "proxyType": 1, "remoteGlobalIDString": app, "remoteInfo": "Covey"})
 dependency = add(9, {"isa": "PBXTargetDependency", "target": app, "targetProxy": proxy})
 target = add(10, {"isa": "PBXNativeTarget", "buildConfigurationList": config_list, "buildPhases": [sources, frameworks], "buildRules": [], "dependencies": [dependency], "fileSystemSynchronizedGroups": [group], "name": "InteractionTests", "productName": "InteractionTests", "productReference": product, "productType": "com.apple.product-type.bundle.ui-testing"})
 root["targets"].append(target)
@@ -91,14 +91,14 @@ root["attributes"]["TargetAttributes"][target] = {"CreatedOnToolsVersion": "27.2
 objects[root["mainGroup"]]["children"].append(group)
 objects[root["productRefGroup"]]["children"].append(product)
 project.write_bytes(plistlib.dumps(data))
-scheme = workspace / "Tora.xcodeproj/xcshareddata/xcschemes/Tora.xcscheme"
+scheme = workspace / "Covey.xcodeproj/xcshareddata/xcschemes/Covey.xcscheme"
 xml = ET.parse(scheme)
 if args.keep_recordings:
     xml.find("TestAction").set("systemAttachmentLifetime", "keepAlways")
     xml.find("TestAction").set("preferredScreenCaptureFormat", "screenRecording")
 testables = ET.SubElement(xml.find("TestAction"), "Testables")
 test = ET.SubElement(testables, "TestableReference", {"skipped": "NO"})
-ET.SubElement(test, "BuildableReference", {"BuildableIdentifier": "primary", "BlueprintIdentifier": target, "BuildableName": "InteractionTests.xctest", "BlueprintName": "InteractionTests", "ReferencedContainer": "container:Tora.xcodeproj"})
+ET.SubElement(test, "BuildableReference", {"BuildableIdentifier": "primary", "BlueprintIdentifier": target, "BuildableName": "InteractionTests.xctest", "BlueprintName": "InteractionTests", "ReferencedContainer": "container:Covey.xcodeproj"})
 xml.write(scheme, encoding="UTF-8", xml_declaration=True)
 print(f"Isolated native UI test workspace: {workspace}", flush=True)
-subprocess.run(["xcodebuild", "test", "-project", str(workspace / "Tora.xcodeproj"), "-scheme", "Tora", "-destination", args.destination, "-derivedDataPath", str(workspace / "build"), "-resultBundlePath", str(workspace / "results.xcresult"), "-parallel-testing-enabled", "NO", "CODE_SIGNING_ALLOWED=YES", "CODE_SIGN_IDENTITY=-"] + ["-only-testing:" + name for name in args.only_testing], check=True)
+subprocess.run(["xcodebuild", "test", "-project", str(workspace / "Covey.xcodeproj"), "-scheme", "Covey", "-destination", args.destination, "-derivedDataPath", str(workspace / "build"), "-resultBundlePath", str(workspace / "results.xcresult"), "-parallel-testing-enabled", "NO", "CODE_SIGNING_ALLOWED=YES", "CODE_SIGN_IDENTITY=-"] + ["-only-testing:" + name for name in args.only_testing], check=True)

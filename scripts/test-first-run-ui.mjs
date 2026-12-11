@@ -34,7 +34,7 @@ try {
 	await page.goto(base + '/', { waitUntil: 'commit' });
 	await page.route('https://api.cogniticteam.com/auth/me', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'first-run-test', username: 'first-run-test' }) }));
 	await page.route('https://api.cogniticteam.com/billing/subscription', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ subscription: null, windows: [], remainingPercent: 0, canUseAgent: false, plans: [], extraPurchasesEnabled: false }) }));
-await page.route('https://api.cogniticteam.com/tochat/quota', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ enabled: false, models: [], chatRemaining: 150, remainingPercent: 100, canUseAgent: true, subscription: {planId:'plus',name:'Tora Plus',expiresAt:'2099-01-01T00:00:00Z'}, windows: [{key:'fiveHour',remainingPercent:100,resetAt:null}], workDailyRemaining: 1000000, workWeeklyRemaining: 10000000 }) }));
+await page.route('https://api.cogniticteam.com/tochat/quota', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ enabled: false, models: [], chatRemaining: 150, remainingPercent: 100, canUseAgent: true, subscription: {planId:'plus',name:'Covey Plus',expiresAt:'2099-01-01T00:00:00Z'}, windows: [{key:'fiveHour',remainingPercent:100,resetAt:null}], workDailyRemaining: 1000000, workWeeklyRemaining: 10000000 }) }));
 await page.route('https://api.cogniticteam.com/models', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ models: [] }) }));
 	await page.route('https://api.cogniticteam.com/polls/config', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ enabled: true, entryVisible: true }) }));
 	await page.route('https://api.cogniticteam.com/account/messages', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ messages: [], unread: 0 }) }));
@@ -51,7 +51,7 @@ await page.route('https://api.cogniticteam.com/models', route => route.fulfill({
 	await page.reload({ waitUntil: 'domcontentloaded' });
 	await page.locator('.first-launch-root').waitFor({ state: 'visible' });
 	await page.waitForFunction(() => document.querySelector('.first-launch-logo img')?.naturalWidth > 0);
-	assert.equal(await page.locator('.first-launch-logo img').getAttribute('src'), '/icon.png', '欢迎页应使用 Tora Logo 资源');
+	assert.equal(await page.locator('.first-launch-logo img').getAttribute('src'), '/icon.png', '欢迎页应使用 Covey Logo 资源');
 	await page.waitForTimeout(1250);
 	await page.screenshot({ path: '/tmp/tora-first-run-actual-intro.png' });
 	assert.equal(await page.locator('.first-launch-status').count(), 0, '欢迎页不应保留旧的假加载状态');
@@ -83,7 +83,7 @@ await page.route('https://api.cogniticteam.com/models', route => route.fulfill({
 	await consent.getByRole('button', { name: /确认并继续/ }).click();
 	assert.equal(JSON.parse(await page.evaluate(() => localStorage.getItem('tora:first-use-consent:v1'))).crossBorder, true, '跨境同意须单独记录');
 	await page.locator('#tour-llm-select').first().waitFor({ state: 'visible' });
-	const greeting = page.getByRole('heading', { name: 'Tora要构建些什么？' }).first();
+	const greeting = page.getByRole('heading', { name: 'Covey要构建些什么？' }).first();
 	await greeting.waitFor({ state: 'visible' });
 	assert.equal(await greeting.locator('.chat-greeting-character').count(), 0, '空会话标题不应再逐字拆分播放');
 	const greetingMotion = await greeting.evaluate(element => ({ name: getComputedStyle(element).animationName, duration: Number.parseFloat(getComputedStyle(element).animationDuration) }));
@@ -109,8 +109,8 @@ await page.route('https://api.cogniticteam.com/models', route => route.fulfill({
 	await page.locator('#tour-llm-select').first().click();
 	await page.getByRole('heading', { name: '添加模型服务' }).waitFor({ state: 'visible' });
 	await page.locator('#tour-add-model').click();
-	await page.getByText('返回 Tora').waitFor({ state: 'visible' });
-	await page.getByText('返回 Tora').click();
+	await page.getByText('返回 Covey').waitFor({ state: 'visible' });
+	await page.getByText('返回 Covey').click();
 	await page.locator('#tour-workspace-picker').click();
 	await page.keyboard.press('Escape');
 	await page.locator('#tour-permission-mode').click();
@@ -148,13 +148,13 @@ await page.route('https://api.cogniticteam.com/models', route => route.fulfill({
 	await page.getByRole('dialog', { name: /准备好了/ }).waitFor({ state: 'visible' });
 	assert.equal(actualMessageRequests, 0, '教学演示不得向真实聊天端点发送消息');
 	assert.equal((await (await fetch(`${base}/sessions/`)).json()).sessions.length, sessionsBefore, '教学演示不得创建真实会话');
-	await page.getByRole('button', { name: /进入 Tora/ }).click();
+	await page.getByRole('button', { name: /进入 Covey/ }).click();
 	await greeting.waitFor({ state: 'visible' });
 	await page.waitForFunction(() => {
 		const element = document.querySelector('[data-chat-greeting]');
 		return element && getComputedStyle(element).opacity === '1';
 	});
-	assert.equal(await greeting.textContent(), 'Tora要构建些什么？', '整体淡入后标题应完整显示');
+	assert.equal(await greeting.textContent(), 'Covey要构建些什么？', '整体淡入后标题应完整显示');
 	await page.screenshot({ path: '/tmp/tora-greeting-fade-complete.png' });
 	assert.equal(await page.evaluate(() => localStorage.getItem('tora:first-run:tour:v1')), '1');
 	await page.route('https://api.cogniticteam.com/supporters?page=*', route => {
@@ -205,7 +205,7 @@ await page.route('https://api.cogniticteam.com/models', route => route.fulfill({
 	assert.equal(await page.locator('.first-launch-logo').evaluate(element => getComputedStyle(element).animationName), 'none', '减少动态效果时不应播放入场动画');
 	await page.getByRole('button', { name: /Skip animation/ }).click();
 	await page.locator('#tour-llm-select').first().waitFor({ state: 'visible' });
-	const englishGreeting = page.getByRole('heading', { name: 'What should Tora build?' }).first();
+	const englishGreeting = page.getByRole('heading', { name: 'What should Covey build?' }).first();
 	await englishGreeting.waitFor({ state: 'visible' });
 	assert.ok(await englishGreeting.evaluate(element => Number.parseFloat(getComputedStyle(element).animationDuration) <= 0.001), '减少动态效果时标题应直接完整显示');
 	await page.getByRole('heading', { name: 'Choose your own model' }).waitFor({ state: 'visible' });
@@ -219,7 +219,7 @@ await page.route('https://api.cogniticteam.com/models', route => route.fulfill({
 	if (await page.getByRole('button', { name: 'Set up later' }).count()) await page.getByRole('button', { name: 'Set up later' }).click();
 	await page.getByRole('heading', { name: 'Describe a clear goal' }).waitFor({ state: 'visible', timeout: 5000 });
 	await page.getByRole('button', { name: /Skip guide/ }).click();
-	await page.getByRole('button', { name: /Enter Tora/ }).click();
+	await page.getByRole('button', { name: /Enter Covey/ }).click();
 
 	// 未登录的新安装用户先看开场，再进入登录页；教学不得压在认证表单之上。
 	const unsigned = await browser.newPage({ viewport: { width: 1024, height: 760 }, locale: 'zh-CN' });

@@ -6,7 +6,7 @@ struct ApprovedAIConsentFixture: AIDataConsentStorage {
     func hasAIDataConsent(_ recipientID: String, owner: String) -> Bool { true }
 }
 import XCTest
-@testable import ToraChatCore
+@testable import CoveyChatCore
 
 struct HTTPFixture {
     var status = 200

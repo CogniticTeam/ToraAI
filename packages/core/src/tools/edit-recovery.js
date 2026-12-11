@@ -48,7 +48,7 @@ export function createEditRecovery() {
       `请在当前版本 Read(path=${JSON.stringify(target.path)}, offset=${start}, limit=5)。`;
     offered = true;
     const caller = failure.firstFrame && failure.firstFrame !== failure.sourceLine ? `\n同一回溯也经过 ${target.path}:${failure.firstFrame}。` : '';
-    return redact('[Tora Harness] ' + cause + '\n' +
+    return redact('[Covey Harness] ' + cause + '\n' +
       `最近失败的检查：${failure.command}\n${failure.summary}\n目标：${target.path}${failure.sourceLine || focus ? ':'+line : ''}\n` +
       read + caller + '\n若要修复这项失败，请对照输入、预期和实际行为，提交确有差异的 Edit；精确文本难以表达时，可先 Read 后用 ToolSearch 查找 EditLines。');
   }

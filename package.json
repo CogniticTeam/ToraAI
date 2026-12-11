@@ -3,11 +3,12 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Tora - 全面 Agent 工具（低 token、高效率、自接入模型），Electron + CLI 双版本",
+  "description": "Covey - 全面 Agent 工具（低 token、高效率、自接入模型），Electron + CLI 双版本",
   "workspaces": [
     "packages/*"
   ],
   "scripts": {
+    "covey": "node packages/cli/src/index.js",
     "tora": "node packages/cli/src/index.js",
     "serve": "node packages/core/src/asapi/server.js",
     "serve:simple": "node packages/core/src/server.js",

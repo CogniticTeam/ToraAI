@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import ToraChatCore
+@testable import CoveyChatCore
 
 final class PromotionNoticeTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_798_700_000)

@@ -174,12 +174,12 @@ test('非法选项和权限模式只显示简短错误，不打印堆栈', async
     const result = await runCli(args);
     assert.equal(result.code, 1);
     assert.match(result.stderr, expected);
-    assert.match(result.stderr, /tora --help/);
+    assert.match(result.stderr, /covey --help/);
     assert.doesNotMatch(result.stderr, /\n\s+at\s/);
   }
 });
 
-test('tora - 从标准输入执行任务并生成可读会话标题', async t => {
+test('covey - 从标准输入执行任务并生成可读会话标题', async t => {
   const server = await startModelServer(t);
   const cwd = workspace('stdin');
   const before = listSessions().length;

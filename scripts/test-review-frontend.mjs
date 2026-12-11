@@ -46,7 +46,7 @@ function harness(mocks = {}, globals = {}) {
     '@/hooks/useAvailableModels': {useAvailableModels:()=>({groups:{},loading:false,refetch(){}}),isChatModelAvailable:(_groups,model)=>model.credential_id!=='tora-official'},
     'react-router-dom': {useNavigate:()=>()=>{},useParams:()=>({})},
     '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
-    '@/lib/toraService': { authBaseURL: () => 'https://fixture.invalid' },
+    '@/lib/coveyService': { authBaseURL: () => 'https://fixture.invalid' },
     '@agentscope-ai/agentscope/event': { EventType: new Proxy({}, { get: (_, key) => key }) },
     '@agentscope-ai/agentscope/message': { UserMsg: data => ({ id: randomUUID(), role: 'user', ...data }), AssistantMsg: data => ({ id: randomUUID(), role: 'assistant', ...data }), appendEvent() {} },
     mime: { getType: () => 'image/png', getExtension: () => 'png' },
@@ -575,7 +575,7 @@ test('Agent Role Covey Code waits for unresolved session reads but recovers a se
     '@/hooks/useKnowledgeBases':{useKnowledgeBases:()=>({knowledgeBases:[]})},
     '@/hooks/useKnowledgeBaseMiddlewareSchema':{useKnowledgeBaseMiddlewareSchema:()=>({schema:null})},
     '@/hooks/useWorkspaceStatus':{useWorkspaceStatus:()=>({status:null,refetch:asyncNoop})},
-    '@/hooks/useToraData':{useToraData:()=>({checkpoints:[],refresh:asyncNoop})},
+    '@/hooks/useCoveyData':{useCoveyData:()=>({checkpoints:[],refresh:asyncNoop})},
     '@/lib/projectNaming':{getProjectDisplayName:()=>'',PROJECT_NAMES_CHANGED_EVENT:'project-changed'},
     '@/lib/openPanel':{OPEN_PANEL_EVENT:'tora:open-panel'},'@/utils/authStore':{getToken:()=>null},
   },{localStorage:{getItem:()=>null,setItem(){},removeItem(){}}});
@@ -603,7 +603,7 @@ for (const mode of ['tocode','tochat']) test(`${mode} remembers only successful 
     '@/hooks/useKnowledgeBases':{useKnowledgeBases:()=>({knowledgeBases:[]})},
     '@/hooks/useKnowledgeBaseMiddlewareSchema':{useKnowledgeBaseMiddlewareSchema:()=>({schema:null})},
     '@/hooks/useWorkspaceStatus':{useWorkspaceStatus:()=>({status:null,refetch:asyncNoop})},
-    '@/hooks/useToraData':{useToraData:()=>({checkpoints:[],refresh:asyncNoop})},
+    '@/hooks/useCoveyData':{useCoveyData:()=>({checkpoints:[],refresh:asyncNoop})},
     '@/lib/projectNaming':{getProjectDisplayName:()=>'',PROJECT_NAMES_CHANGED_EVENT:'project-changed'},
     '@/lib/openPanel':{OPEN_PANEL_EVENT:'tora:open-panel'},'@/utils/authStore':{getToken:()=>null},
     '@/lib/applicationModes':{modeCopy:()=>key=>key},'framer-motion':{motion:{span:'span'}},
@@ -1043,7 +1043,7 @@ test('built-in account sync serializes token changes and clears the local runtim
 });
 
 test('Covey Code picker hides built-in models and keeps custom models',()=>{
- const h=harness({'@/hooks/useAvailableModels':{useAvailableModels:()=>({groups:{tora_official:[{credential:{id:'tora-official',data:{type:'tora_official',source:'builtin-models',name:'Tora'}},models:[{name:'gpt-6.1-sol',input_types:['text','image/png'],context_size:300000}]}],openai_compatible:[{credential:{id:'cocode-models',data:{type:'openai_compatible',name:'Tora 模型'}},models:[{name:'own-model',input_types:['text'],context_size:128000}]}]},loading:false,refetch(){},builtinQuota:null,builtinUnavailable:false})},'@/utils/common':{credentialLabel:()=>'Tora 模型'}});
+ const h=harness({'@/hooks/useAvailableModels':{useAvailableModels:()=>({groups:{tora_official:[{credential:{id:'tora-official',data:{type:'tora_official',source:'builtin-models',name:'Covey'}},models:[{name:'gpt-6.1-sol',input_types:['text','image/png'],context_size:300000}]}],openai_compatible:[{credential:{id:'cocode-models',data:{type:'openai_compatible',name:'Covey 模型'}},models:[{name:'own-model',input_types:['text'],context_size:128000}]}]},loading:false,refetch(){},builtinQuota:null,builtinUnavailable:false})},'@/utils/common':{credentialLabel:()=>'Covey 模型'}});
  const {LlmSelect}=h.load('components/select/LlmSelect.tsx');
  const tree=h.render(()=>LlmSelect({value:{type:'openai_compatible',credential_id:'cocode-models',model:'own-model',parameters:{thinking:true,thinkingEffort:'high'}}}));
  assert.equal(find(tree,node=>node.type==='span'&&node.props.children==='GPT-6.1 Sol'),null);
@@ -1057,7 +1057,7 @@ test('Covey Code picker hides built-in models and keeps custom models',()=>{
 });
 
 test('model groups expose only available built-ins and keep personal credentials usable during quota outages',async()=>{
- let online=true;const quota={enabled:true,models:[{id:'deepseek-flash',enabled:true},{id:'gemini-3.8-flash',enabled:true},{id:'gpt-6.1-sol',enabled:false}],remainingPercent: 100, canUseAgent: true, subscription: {planId:'plus',name:'Tora Plus',expiresAt:'2099-01-01T00:00:00Z'}, windows: [{key:'fiveHour',remainingPercent:100,resetAt:null}], workDailyRemaining:1000000,workWeeklyRemaining:10000000};
+ let online=true;const quota={enabled:true,models:[{id:'deepseek-flash',enabled:true},{id:'gemini-3.8-flash',enabled:true},{id:'gpt-6.1-sol',enabled:false}],remainingPercent: 100, canUseAgent: true, subscription: {planId:'plus',name:'Covey Plus',expiresAt:'2099-01-01T00:00:00Z'}, windows: [{key:'fiveHour',remainingPercent:100,resetAt:null}], workDailyRemaining:1000000,workWeeklyRemaining:10000000};
  const h=harness({'@/api':{credentialApi:{list:async()=>({credentials:[{id:'personal',data:{type:'openai_compatible'}},{id:'tora-official',data:{type:'tora_official'}}]})},modelApi:{list:async type=>({models:(type==='tora_official'?['gpt-6.1-sol','gemini-3.8-flash','deepseek-flash']:['own-model']).map(name=>({name}))})}},'@/utils/modelSync':{syncBuiltinModelAuth:async()=>{},fetchBuiltinQuota:async()=>online?Response.json(quota):Response.json({detail:'unavailable'},{status:503})}});
  const {fetchGroups,modelGroupsWithQuota}=h.load('hooks/useAvailableModels.ts','\nexport {fetchGroups};');let groups=modelGroupsWithQuota(await fetchGroups(),quota,false);assert.deepEqual(Array.from(groups.tora_official[0].models,model=>model.name),['deepseek-flash','gemini-3.8-flash']);assert.equal(groups.openai_compatible[0].models[0].name,'own-model');
  online=false;groups=await fetchGroups();assert.equal(groups.tora_official[0].models.length,3,'a quota outage must retain the known model catalog');assert.equal(groups.tora_official[0].unavailable,true);assert.equal(groups.openai_compatible[0].models[0].name,'own-model');const recovered=modelGroupsWithQuota(groups,quota,false);assert.deepEqual(Array.from(recovered.tora_official[0].models,m=>m.name),['deepseek-flash','gemini-3.8-flash']);assert.equal(recovered.tora_official[0].unavailable,false);h.dispose();
@@ -1731,7 +1731,7 @@ test('冷启动只恢复工具标签信息，不自动打开浏览器或加载�
   '@/hooks/useKnowledgeBases':{useKnowledgeBases:()=>({knowledgeBases:[]})},
   '@/hooks/useKnowledgeBaseMiddlewareSchema':{useKnowledgeBaseMiddlewareSchema:enabled=>{options.push(['knowledge',enabled]);return{schema:null};}},
   '@/hooks/useWorkspaceStatus':{useWorkspaceStatus:()=>({status:null,refetch:asyncNoop})},
-  '@/hooks/useToraData':{useToraData:(_a,_s,_cwd,value)=>{options.push(['tora',value]);return{checkpoints:[],refresh:asyncNoop};}},
+  '@/hooks/useCoveyData':{useCoveyData:(_a,_s,_cwd,value)=>{options.push(['tora',value]);return{checkpoints:[],refresh:asyncNoop};}},
   '@/lib/projectNaming':{getProjectDisplayName:()=>'',PROJECT_NAMES_CHANGED_EVENT:'project-changed'},
   '@/lib/openPanel':{OPEN_PANEL_EVENT:'tora:open-panel'},
   '@/utils/authStore':{getToken:()=>null},
@@ -1898,7 +1898,7 @@ test('思考等待状态属于 AI：首事件前独立占位，空回复承接�
 test('消息操作：生成中隐藏，完成后与用户消息统一悬停显示，删除在复制左侧',()=>{
  const h=harness({'@agentscope-ai/agentscope/event':{ReplyFinishedReason:{ERROR:'error'}},'./tool-renderers/_shared':{collectChangedFiles:()=>[]}});const {ASMessageBubble}=h.load('components/chat/ASMessageBubble.tsx');
  const remove={type:'delete-button',props:{}};
- const base={id:'reply',name:'Tora',metadata:{},role:'assistant',created_at:'2026-10-13T12:00:00Z',content:[{id:'text',type:'text',text:'complete answer'}]};
+ const base={id:'reply',name:'Covey',metadata:{},role:'assistant',created_at:'2026-10-13T12:00:00Z',content:[{id:'text',type:'text',text:'complete answer'}]};
  const render=(message,isGenerating=false)=>h.render(()=>ASMessageBubble({message,deleteAction:remove,isGenerating,showTimestamp:true,skillLibrary:[],onUserConfirm(){}}));
  const actions=tree=>find(tree,node=>node.props?.className==='message-actions');
  assert.equal(actions(render(base)),null,'No partial reply actions');

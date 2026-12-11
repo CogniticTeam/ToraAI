@@ -2,11 +2,11 @@
 
 基础来源为桌面仓库的 `packages/core/src/model.js` 中 `SYSTEM_PROMPT`、`packages/core/src/agent.js` 的纯聊天分支，以及 `packages/core/src/prompt.js` 的 `renderAgentRole`。
 
-移动端保留 Covey 的固定身份（Tora 是应用名称）、使用用户语言、输出直接有用、必要时分解问题、只询问关键缺失信息、如实说明验证情况，以及公共搜索的隐私和引用原则。桌面默认角色本身没有额外的自定义人格内容。
+移动端保留 Covey 的固定身份（Covey 是应用名称）、使用用户语言、输出直接有用、必要时分解问题、只询问关键缺失信息、如实说明验证情况，以及公共搜索的隐私和引用原则。桌面默认角色本身没有额外的自定义人格内容。
 
 移除了桌面/终端执行智能体、项目/仓库约定、Git 状态、工作目录、读取/写入/修改文件、Bash、Skills、任务编排、自动化和 ReAct 动作协议等说明。手机端没有因此获得设备文件操作能力，也不读取或注入开发仓库的 AGENTS.md 等文件。
 
-实际实现为 `Tora/Services/CoveyPrompt.swift`，固定内容不提供应用内编辑入口：
+实际实现为 `Covey/Services/CoveyPrompt.swift`，固定内容不提供应用内编辑入口：
 
 | 模型通道 | 注入位置 |
 | --- | --- |

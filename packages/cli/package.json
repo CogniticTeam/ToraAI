@@ -2,8 +2,8 @@
   "name": "@tora/cli",
   "version": "0.1.0",
   "type": "module",
-  "description": "Tora CLI：终端版 Agent（零依赖）",
+  "description": "Covey CLI：终端版 Agent（零依赖）",
   "scripts": { "test": "node --test test/cli.test.mjs test/config-wizard.test.mjs" },
-  "bin": { "tora": "src/index.js" },
+  "bin": { "covey": "src/index.js", "tora": "src/index.js" },
   "dependencies": {}
 }

@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { QuotaRequestError, type QuotaOverview, useAccountQuota } from '@/hooks/useAccountQuota';
 import { useTranslation } from '@/i18n/useI18n';
-import { subscriptionName } from '@/lib/toraSubscriptions';
+import { subscriptionName } from '@/lib/coveySubscriptions';
 
 function ResetCards({ quota, ready, formatDate, reset, reload }: {
 	quota: QuotaOverview;

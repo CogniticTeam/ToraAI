@@ -1,4 +1,4 @@
-// 预加载桥：向渲染层暴露窗口状态（是否最大化），用于 Tora 标题动态让位红绿灯。
+// 预加载桥：向渲染层暴露窗口状态（是否最大化），用于 Covey 标题动态让位红绿灯。
 // sandbox 模式下 preload 仅可使用 electron 白名单模块（contextBridge/ipcRenderer）。
 const { contextBridge, ipcRenderer } = require('electron');
 

@@ -6,7 +6,7 @@
 
 ## 1. 背景与目标
 
-Tora 的 agent 每个会话都从零开始：用户的偏好（"回复用中文"）、项目事实（"这个仓库跑测试是 node packages/core/test/asapi.js"）、踩过的坑（"keystroke 发不了中文，要用 CGEventKeyboardSetUnicodeString"）每次都要重新告诉它。
+Covey 的 agent 每个会话都从零开始：用户的偏好（"回复用中文"）、项目事实（"这个仓库跑测试是 node packages/core/test/asapi.js"）、踩过的坑（"keystroke 发不了中文，要用 CGEventKeyboardSetUnicodeString"）每次都要重新告诉它。
 
 本功能给 agent 一个**跨会话记忆**：平时靠模型主动调用工具存取，可选在会话结束时自动提炼；下一轮会话开始时，相关记忆自动注入系统提示。
 
@@ -68,7 +68,7 @@ Tora 的 agent 每个会话都从零开始：用户的偏好（"回复用中文"
 
 **注入指引**：工具 description 里写清"什么时候该存"（用户明确表达偏好/纠正/项目事实时），避免模型滥用。
 
-**权限归类（关键）**：4 个工具必须经 `toolCategory` 归为 **`'read'`**（tools/builtin.js）。否则未映射工具名默认归 `'execute'`，在 default 权限模式下每次调用都弹确认卡——模型会因反复被拦而回避这套工具，功能形同虚设。归 read 的理由：工具只写 Tora 自己的数据目录（~/.tora 下记忆库），不触碰用户工作目录与系统，风险等级同 TaskCreate（会话状态写），且内容在设置面板完全可见可删，用户控制权不受损。
+**权限归类（关键）**：4 个工具必须经 `toolCategory` 归为 **`'read'`**（tools/builtin.js）。否则未映射工具名默认归 `'execute'`，在 default 权限模式下每次调用都弹确认卡——模型会因反复被拦而回避这套工具，功能形同虚设。归 read 的理由：工具只写 Covey 自己的数据目录（~/.tora 下记忆库），不触碰用户工作目录与系统，风险等级同 TaskCreate（会话状态写），且内容在设置面板完全可见可删，用户控制权不受损。
 
 ## 5. 上下文注入
 

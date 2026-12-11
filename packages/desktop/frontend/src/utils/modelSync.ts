@@ -1,4 +1,5 @@
-import { authBaseURL } from '@/lib/toraService';
+import { getToken } from './authStore';
+import { authBaseURL } from '@/lib/coveyService';
 // 模型列表的云端同步工具。
 //
 // 模型列表（设置→模型板块）以云端 auth-worker 为权威存储，一账号一列表、
@@ -7,7 +8,6 @@ import { authBaseURL } from '@/lib/toraService';
 //   - cloudApi / cloudFetch：带 Bearer token 请求云端
 //   - syncModelsFromCloud：登录后把云端列表全量写入本地镜像
 
-import { getToken } from './authStore';
 
 const SERVER_URL_KEY = 'server_url';
 const DEFAULT_SERVER_URL = 'http://127.0.0.1:3210';

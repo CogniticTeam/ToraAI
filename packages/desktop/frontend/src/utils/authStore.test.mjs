@@ -13,7 +13,7 @@ const storeCode=compile('./authStore.ts');
 const flowCode=compile('../components/auth/AuthFlow.tsx');
 const accountCode=compile('../components/dialog/AccountSection.tsx');
 const requestCode=compile('../lib/authFlow.ts');
-const toraService={ authBaseURL:()=> 'https://api.fixture.invalid' };
+const coveyService={ authBaseURL:()=> 'https://api.fixture.invalid' };
 const mainSource=source('../../../main.js');
 const mainAuthBlock=mainSource.slice(mainSource.indexOf('  const AUTH_FILE ='),mainSource.indexOf('\n  // 权限白名单'));
 const senderGuard=mainSource.match(/function isMainWindowSender\(event\) \{[\s\S]*?\n\}/)?.[0];
@@ -33,7 +33,7 @@ function mainStore(){
   const text=bytes.toString();assert.ok(text.startsWith('fixture-encrypted:'));return text.slice('fixture-encrypted:'.length);
  }};
  runInNewContext(senderGuard+'\n'+mainAuthBlock,{
-  win,Buffer,join,storageEdition:null,toraService:{origin:toraService.authBaseURL()},app:{getPath:()=>'/fixture-memory-only'},safeStorage,
+  win,Buffer,join,storageEdition:null,coveyService:{origin:coveyService.authBaseURL()},app:{getPath:()=>'/fixture-memory-only'},safeStorage,
   existsSync:()=>disk!==null,readFileSync:()=>disk,
   writeFileSync(_path,text){disk=text;writes++;records.push(JSON.parse(text));},
   disconnectCodex(){disconnects++;},setDesktopAccessBlocked(){},
@@ -101,8 +101,8 @@ function loginUI(main){
   throw Error('Unexpected auth request '+path);
  };
  const load=(code,imports)=>{const module={exports:{}};runInNewContext(code,{...context,fetch:fetcher,module,exports:module.exports,require:name=>{assert.ok(name in imports,name);return imports[name];}});return module.exports;};
- const authRequests=load(requestCode,{'@/utils/authStore':store,'./toraService':toraService});
- const shared={'@/lib/toraService':toraService,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'framer-motion':{motion:{section:'motion.section'},AnimatePresence:'AnimatePresence',useReducedMotion:()=>false},'lucide-react':{},'@/i18n/useI18n':{useTranslation:()=>({t:key=>key,i18n:{language:'en'}})},'@/utils/authStore':store};
+ const authRequests=load(requestCode,{'@/utils/authStore':store,'./coveyService':coveyService});
+ const shared={'@/lib/coveyService':coveyService,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'framer-motion':{motion:{section:'motion.section'},AnimatePresence:'AnimatePresence',useReducedMotion:()=>false},'lucide-react':{},'@/i18n/useI18n':{useTranslation:()=>({t:key=>key,i18n:{language:'en'}})},'@/utils/authStore':store};
  const{AuthFlow}=load(flowCode,{...shared,react:flowHooks.hooks,'./Turnstile':{Turnstile},'./DesktopQRLogin':{DesktopQRLogin:()=>null,DesktopProviderButtons:()=>null},'@/hooks/useMotionSettings':{useMotionSettings:()=>({effective:'off',pageEnabled:false,clickEnabled:false})},'@/lib/authFlow':authRequests,'./login-surface.css':{}});
  const{AccountSection}=load(accountCode,{...shared,react:accountHooks.hooks,'../auth/login-surface.css':{},'./AccountBenefits':{},'@/components/auth/AuthFlow':{AuthFlow},'@/components/auth/EnforcementPanel':{},'@/components/ui/button':{},'@/components/ui/dialog':{},'@/utils/authLogout':{signOutAccount:async()=>{}}});
  const account=()=>accountHooks.render(()=>AccountSection({mode:'auth',onAuthenticated:value=>callbacks.push(value)}));
@@ -219,7 +219,7 @@ function loginGateUI(refreshAccount, initialToken=null) {
    react:hooks.hooks,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'./login-surface.css':{},
    '@/components/auth/LoginAnimation':{BrandLogo:'BrandLogo',LogoLoader:'LogoLoader',SuccessCheck:'SuccessCheck'},
    '@/components/ui/button':{Button:'Button'},'@/i18n/useI18n':{useTranslation:()=>({t:key=>key})},
-   '@/lib/toraService':toraService,'@/utils/authLogout':{signOutAccount:async()=>{token=null;}},
+   '@/lib/coveyService':coveyService,'@/utils/authLogout':{signOutAccount:async()=>{token=null;}},
    '@/utils/authStore':{getToken:()=>token,delToken:async()=>{token=null;},delEmail:async()=>{}},
    '@/utils/modelSync':{syncModelsFromCloud:async()=>{}},
   };

@@ -2,7 +2,7 @@
  * AuthFlow owns sign-in/sign-up; cached profile data is never authentication.
  * AccountManager retains avatar, password, email, sponsors and appeal controls.
  */
-import { authBaseURL as authApi } from '@/lib/toraService';
+import { authBaseURL as authApi } from '@/lib/coveyService';
 
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { AtSign, Camera, ChevronRight, Eye, EyeOff, KeyRound, Loader2, LogOut } from 'lucide-react';

@@ -8,14 +8,14 @@ function fixture() {
   sqlite.exec(`CREATE TABLE account_messages (id TEXT PRIMARY KEY, user_id INTEGER, title TEXT, body TEXT, recalled_at TEXT);
     CREATE TABLE message_translations (message_id TEXT, target_language TEXT, title TEXT, body TEXT, PRIMARY KEY(message_id,target_language));
     CREATE TABLE message_translation_limits (user_id INTEGER PRIMARY KEY, window INTEGER, total INTEGER);
-    INSERT INTO account_messages VALUES ('zh',1,'更新通知','请重新打开 Tora。',NULL), ('en',1,'Update available','Please restart Tora.',NULL);`);
+    INSERT INTO account_messages VALUES ('zh',1,'更新通知','请重新打开 Covey。',NULL), ('en',1,'Update available','Please restart Covey.',NULL);`);
   const DB = { prepare(sql) { return { bind(...args) { return { first: async () => sqlite.prepare(sql).get(...args) || null, run: async () => ({ meta: sqlite.prepare(sql).run(...args) }) }; } }; } };
   return { sqlite, env: { DB, MESSAGE_TRANSLATION_API_KEY: 'test-secret' } };
 }
 const provider = data => new Response(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(data) } }] }));
 
 test('识别中文、英文和无文字内容，忽略网址、品牌和代码', () => {
-  for (const [body, language] of [['请更新 Tora 和 API。', 'zh'], ['Please update Tora.', 'en'], ['123 🎉 https://example.com', null], ['点击 `npm install` 开始', 'zh'], ['Please translate the word 你好 for me.', null]]) assert.equal(detectMessageLanguage({ title: '', body }), language);
+  for (const [body, language] of [['请更新 Covey 和 API。', 'zh'], ['Please update Covey.', 'en'], ['123 🎉 https://example.com', null], ['点击 `npm install` 开始', 'zh'], ['Please translate the word 你好 for me.', null]]) assert.equal(detectMessageLanguage({ title: '', body }), language);
 });
 test('中→中、英→英不调用模型；中→英、英→中翻译并缓存', async () => {
   const { sqlite, env } = fixture();
@@ -78,8 +78,8 @@ test('14 种目标语言逐一使用正确提示词、独立缓存，简繁与�
     }
     assert.equal(calls, 14);
     assert.equal(sqlite.prepare('SELECT count(*) AS n FROM message_translations').get().n, 14);
-    const convert = await translateAccountMessage(env, 1, { id: 'zh', targetLanguage: 'zh-Hant' }, async () => provider({ title: '更新通知', body: '請重新打開 Tora。' }));
-    assert.equal(convert.data.body, '請重新打開 Tora。');
+    const convert = await translateAccountMessage(env, 1, { id: 'zh', targetLanguage: 'zh-Hant' }, async () => provider({ title: '更新通知', body: '請重新打開 Covey。' }));
+    assert.equal(convert.data.body, '請重新打開 Covey。');
     assert.equal(convert.data.translated, true);
   } finally { sqlite.close(); }
 });

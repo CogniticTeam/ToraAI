@@ -1,4 +1,4 @@
-# Tora 消息与账户管理
+# Covey 消息与账户管理
 
 后台页面地址：<https://cogniticteam.com/admin>，由独立维护的官网托管，页面源码不包含在本开源仓库中。页面通过跨域请求调用 `https://api.cogniticteam.com/admin/*` 的 Worker 接口；旧 Worker 页面地址自动跳转到官网。管理员输入 Worker 的 `ADMIN_TOKEN` 管理密钥登录。密钥只保留在当前页面内存中，刷新或退出后需重新输入；不要放入客户端、仓库或分享给普通用户。
 
@@ -72,7 +72,7 @@ npx wrangler d1 export DB --remote --config packages/auth-worker/wrangler.toml -
 npx wrangler d1 execute DB --remote --config packages/auth-worker/wrangler.toml --file packages/auth-worker/migrations/0001_polls.sql
 openssl rand -hex 32 | npx wrangler secret put POLL_FRAUD_SECRET --config packages/auth-worker/wrangler.toml
 npx wrangler deploy --config packages/auth-worker/wrangler.toml
-npx wrangler pages deploy website --project-name tora --branch main
+npx wrangler pages deploy website --project-name covey --branch main
 ```
 
 本地验收使用隔离的 Wrangler dev 和 `test/admin-fixture.sql`：`node packages/auth-worker/test/polls-integration.mjs` 验证权限、投票限制、结果、导出与防刷；`node scripts/test-polls-admin-ui.mjs` 验证管理页。发布 Worker 和 Pages 不会自动更新已安装的桌面客户端；投票入口需在下一版客户端发布后出现。

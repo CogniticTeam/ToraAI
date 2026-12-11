@@ -97,7 +97,7 @@ test('An Apple email match permits a distinct account without attaching to the e
  }finally{f.sqlite.close();}
 });
 
-test('Linking requires the issuing Tora session and prevents account/subject replacement',async()=>{
+test('Linking requires the issuing Covey session and prevents account/subject replacement',async()=>{
  const f=fixture();try{
   const one={id:1},two={id:2};
   assert.equal((await f.call('/challenge',{intent:'link'})).status,401);
@@ -125,7 +125,7 @@ test('Expired, cross-intent and unverified-email authorizations never mint sessi
  }finally{f.sqlite.close();}
 });
 
-test('The real Worker exchanges an Apple identity for its normal persisted Tora session',async()=>{
+test('The real Worker exchanges an Apple identity for its normal persisted Covey session',async()=>{
  const f=fixture(),originalFetch=globalThis.fetch;
  try{
   f.sqlite.exec('ALTER TABLE users ADD COLUMN avatar TEXT');
@@ -317,7 +317,7 @@ test('QQ account linked with Apple can revoke Apple and delete without a contact
   assert.equal((await call('/auth/me', null, session)).status, 401);
 });
 
-test('QQ provider failures and redirects do not create Tora sessions', async () => {
+test('QQ provider failures and redirects do not create Covey sessions', async () => {
   const f = fixture();
   try {
     const call = await federationClient(f);
@@ -449,7 +449,7 @@ test('Apple and Google can open separate accounts with the same email while mail
   assert.equal((await (await call('/auth/me', undefined, (await login.json()).token)).json()).id, 1);
 });
 
-test('Multiple valid proofs for one Google identity cannot open duplicate Tora accounts', async t => {
+test('Multiple valid proofs for one Google identity cannot open duplicate Covey accounts', async t => {
   const f = fixture();
   t.after(() => f.sqlite.close());
   const call = await federationClient(f);
@@ -575,7 +575,7 @@ test('GitHub start, callback and sign-in validate the private handoff, PKCE and 
   assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM github_auth_flows').get().n, 0);
 });
 
-test('GitHub rejection, upstream redirects and expiry cannot create a Tora session', async t => {
+test('GitHub rejection, upstream redirects and expiry cannot create a Covey session', async t => {
   const f = fixture();
   t.after(() => f.sqlite.close());
   const call = await federationClient(f);

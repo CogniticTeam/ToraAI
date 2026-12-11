@@ -34,7 +34,7 @@ const { values } = parseArgs({
 
 if (values.help || (!values['check-fixtures'] && !values.runner)) {
   console.log('用法：node scripts/eval-work-execution.mjs --check-fixtures');
-  console.log('      node scripts/eval-work-execution.mjs --name Tora --runner \'["node","/绝对路径/Tora/packages/cli/src/index.js","{prompt}"]\'');
+  console.log('      node scripts/eval-work-execution.mjs --name Covey --runner \'["node","/绝对路径/Covey/packages/cli/src/index.js","{prompt}"]\'');
   console.log('runner 是 JSON 数组；{prompt} 会替换成任务描述，未写占位符时追加在参数末尾。');
   console.log('--runner-kind tora|tora-desktop|codex|claude-code|dsh  [--desktop-review] [--desktop-project-check]');
   console.log('--dataset quixbugs --dataset-dir <checkout> --dataset-revision <sha> --python <pytest interpreter>');

@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
-import plans from '../../../ios/Tora/Resources/ToraSubscriptionPlans.json' with { type: 'json' };
+import plans from '../../../ios/Covey/Resources/CoveySubscriptionPlans.json' with { type: 'json' };
 import { PLAN_RANKS } from '../../core/src/model-access.js';
-import { appleStoreRoots, toraStoreAppID, toraStoreBundleID } from './apple-store-roots.js';
+import { appleStoreRoots, coveyStoreAppID, coveyStoreBundleID } from './apple-store-roots.js';
 import { authError, authJSON, authLimit, readBoundedJSONBody } from './auth-security.js';
 import { CREDIT_SCALE } from './subscription-plans.js';
 import { publishAccountEvent } from './account-events.js';
@@ -29,7 +29,7 @@ class BillingError extends Error {
 const verifiers = new Map();
 let appleSDK;
 async function verifierFor(env, environment = env.APP_STORE_ENVIRONMENT || 'Production') {
-  const appleID = Number(env.APP_STORE_APPLE_ID ?? toraStoreAppID);
+  const appleID = Number(env.APP_STORE_APPLE_ID ?? coveyStoreAppID);
   if (!environments.includes(environment) ||
       (environment === 'Production' && (!Number.isSafeInteger(appleID) || appleID <= 0))) {
     throw new BillingError('app_store_unavailable', 'App Store 订阅服务暂未启用。', 503);
@@ -60,7 +60,7 @@ async function verifierFor(env, environment = env.APP_STORE_ENVIRONMENT || 'Prod
     appleSDK = await import('@apple/app-store-server-library');
     verifiers.set(key, new appleSDK.SignedDataVerifier(
         appleStoreRoots.map(cert => Buffer.from(cert, 'base64')),
-        true, environment, toraStoreBundleID,
+        true, environment, coveyStoreBundleID,
         Number.isSafeInteger(appleID) && appleID > 0 ? appleID : undefined,
       ));
   }
@@ -117,7 +117,7 @@ function validateTransaction(transaction) {
 }
 
 function notOwned() {
-  return new BillingError('app_store_account_mismatch', '请使用购买时登录的 Tora 账号恢复订阅。', 409);
+  return new BillingError('app_store_account_mismatch', '请使用购买时登录的 Covey 账号恢复订阅。', 409);
 }
 
 async function getOrCreateAccountToken(db, userID) {
@@ -258,7 +258,7 @@ export async function handleAppStoreSubscriptions(request, env, user, { createVe
     return authError('not_found', '订阅接口不存在。', 404);
   }
   if (request.method !== 'POST') return authError('method_not_allowed', '请求方式无效。', 405);
-  if (!isNotification && !user) return authError('auth_required', '请先登录 Tora。', 401);
+  if (!isNotification && !user) return authError('auth_required', '请先登录 Covey。', 401);
   if (user?.banned) return authError('account_banned', '此账户无法开通订阅。', 403);
   let stage = 'setup';
 
@@ -298,7 +298,7 @@ export async function handleAppStoreSubscriptions(request, env, user, { createVe
       return authError('app_store_environment_mismatch', '无法验证此 Apple 订阅交易。', 400);
     }
     const plan = validateTransaction(transaction);
-    if (!plan) return authError('unknown_store_product', '这笔 Apple 交易不属于 Tora 订阅。', 422);
+    if (!plan) return authError('unknown_store_product', '这笔 Apple 交易不属于 Covey 订阅。', 422);
     // Sandbox purchases (App Review, TestFlight) are granted like production ones. They stay apart
     // by environment and expire on Apple's accelerated sandbox schedule.
     if (environment === 'Sandbox') console.info('[app-store] Sandbox purchase granted');

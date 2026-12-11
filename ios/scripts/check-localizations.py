@@ -6,11 +6,11 @@ ROOT=Path(__file__).resolve().parents[2]
 manifest=json.loads((ROOT/'ios/localization-manifest.json').read_text())['strings']
 codes=['en','en-GB','zh-Hans','zh-HK','zh-Hant']
 errors=[]
-actual={path.stem for path in (ROOT/'ios/Tora/Resources').glob('*.lproj')}
+actual={path.stem for path in (ROOT/'ios/Covey/Resources').glob('*.lproj')}
 if actual!=set(codes):errors.append('Unexpected language bundles: '+repr(sorted(actual ^ set(codes))))
 def tokens(s):return sorted(re.findall(r'%(?:\d+\$)?@|%%',s))
 for code in codes:
- folder=ROOT/'ios/Tora/Resources'/(code+'.lproj')
+ folder=ROOT/'ios/Covey/Resources'/(code+'.lproj')
  try:
   raw=subprocess.check_output(['plutil','-convert','json','-o','-',str(folder/'Localizable.strings')]);entries=json.loads(raw)
  except Exception:errors.append(code+': invalid strings file');continue
@@ -29,7 +29,7 @@ sdk=subprocess.check_output(['xcrun','--sdk','macosx','--show-sdk-path'],text=Tr
 with tempfile.TemporaryDirectory(prefix='tora-localization-audit-') as temporary:
  temporary=Path(temporary);binary=temporary/'inventory';inventory=temporary/'source.json'
  subprocess.run(['xcrun','swiftc','-sdk',sdk,'-target',platform.machine()+'-apple-macosx14.0','-I',str(host),'-L',str(host),'-Xlinker','-rpath','-Xlinker',str(host),str(ROOT/'ios/scripts/localization-inventory.swift'),'-o',str(binary)],check=True,capture_output=True)
- subprocess.run([str(binary),str(ROOT/'ios/Tora'),str(inventory)],check=True)
+ subprocess.run([str(binary),str(ROOT/'ios/Covey'),str(inventory)],check=True)
  def decode(s):
   return re.sub(r'\\(u\{[0-9a-fA-F]+\}|[nrt0"\x27\\])',lambda m:chr(int(m[1][2:-1],16)) if m[1].startswith('u{') else {'n':'\n','r':'\r','t':'\t','0':'\0','"':'"',"'":"'",'\\':'\\'}[m[1]],s)
  for row in json.loads(inventory.read_text()):

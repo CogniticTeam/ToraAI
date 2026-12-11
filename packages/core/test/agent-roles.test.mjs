@@ -37,8 +37,8 @@ test('new default role is Covey with independent optional role fields', () => {
 });
 
 test('legacy default migration preserves identity, model configuration and history; custom names stay unchanged', () => {
-  const session = store.createSessionRecord({ agent_id: seed.id, toraCfg: loadConfig() });
-  session.display = [{ id: 'old-message', role: 'assistant', content: [{ type: 'text', text: '我是 Tora。' }] }];
+  const session = store.createSessionRecord({ agent_id: seed.id, coveyCfg: loadConfig() });
+  session.display = [{ id: 'old-message', role: 'assistant', content: [{ type: 'text', text: '我是 Covey。' }] }];
   store.saveSessionRecord(session);
   const legacy = structuredClone(seed);
   delete legacy.role_version;
@@ -99,21 +99,21 @@ test('ambiguous legacy roles are preserved and invalid old names are repaired wi
 
 test('role defaults are copied on session creation; explicit and persisted selections win', () => {
   const role = store.createAgent({ name: 'Ada', personality: '严谨', system_prompt: '擅长编程教学', avatar, chat_model_config: model('role-model') });
-  const inherited = store.createSessionRecord({ agent_id: role.id, toraCfg: loadConfig() });
-  const explicit = store.createSessionRecord({ agent_id: role.id, chat_model_config: model('conversation-model'), toraCfg: loadConfig() });
+  const inherited = store.createSessionRecord({ agent_id: role.id, coveyCfg: loadConfig() });
+  const explicit = store.createSessionRecord({ agent_id: role.id, chat_model_config: model('conversation-model'), coveyCfg: loadConfig() });
   assert.deepEqual(inherited.config.chat_model_config, model('role-model'));
   assert.deepEqual(explicit.config.chat_model_config, model('conversation-model'));
   store.updateAgent(role.id, { chat_model_config: model('new-default') });
   assert.equal(store.loadSessionRecord(inherited.id).config.chat_model_config.model, 'role-model');
   assert.equal(store.loadSessionRecord(explicit.id).config.chat_model_config.model, 'conversation-model');
-  assert.equal(store.createSessionRecord({ agent_id: role.id, toraCfg: loadConfig() }).config.chat_model_config.model, 'new-default');
+  assert.equal(store.createSessionRecord({ agent_id: role.id, coveyCfg: loadConfig() }).config.chat_model_config.model, 'new-default');
   store.updateAgent(role.id, { avatar: null, personality: '', system_prompt: '', chat_model_config: null });
   const cleared = store.getAgent(role.id);
   assert.equal(cleared.data.avatar, null);
   assert.equal(cleared.data.personality, '');
   assert.equal(cleared.data.chat_model_config, null);
   assert.equal(cleared.data.context_config.tool_result_limit, 6000);
-  assert.equal(store.createSessionRecord({ agent_id: role.id, toraCfg: loadConfig() }).config.chat_model_config.model, 'global-model');
+  assert.equal(store.createSessionRecord({ agent_id: role.id, coveyCfg: loadConfig() }).config.chat_model_config.model, 'global-model');
 });
 
 test('role API validates input, retains fields after restart and inherits the model without official routing', async () => {
@@ -203,10 +203,10 @@ test('all conversation modes send the selected role, preserve tool isolation and
   const role = store.createAgent({ name: 'Ada', avatar, personality: '冷静且耐心', system_prompt: '作为编程导师，优先给出清晰示例', chat_model_config: model('deepseek-role-model') });
   try {
     for (const [application_mode, task_mode] of [['tocode', 'work'], ['tochat', 'work'], ['tochat', 'chat']]) {
-      const session = store.createSessionRecord({ agent_id: role.id, toraCfg: loadConfig() });
+      const session = store.createSessionRecord({ agent_id: role.id, coveyCfg: loadConfig() });
       Object.assign(session.config, { application_mode, task_mode, model_source: 'custom' });
       const cfg = resolveRunCfg(session, role);
-      const messages = [{ role: 'system', content: 'Your name is Tora.' }, { role: 'user', content: '介绍自己' }];
+      const messages = [{ role: 'system', content: 'Your name is Covey.' }, { role: 'user', content: '介绍自己' }];
       const count = requests.length;
       for await (const event of runAgent({ cfg, messages })) assert.notEqual(event.type, 'error', event.error);
       assert.equal(requests.length, count + 1, 'roles must not add model calls');
@@ -216,7 +216,7 @@ test('all conversation modes send the selected role, preserve tool isolation and
       assert.match(system, /冷静且耐心/);
       assert.match(system, /作为编程导师，优先给出清晰示例/);
       assert.equal(system.split('# Agent Role').length - 1, 1);
-      assert.ok(!system.includes('Your name is Tora'));
+      assert.ok(!system.includes('Your name is Covey'));
       assert.ok(!system.includes('You are Covey Chat'));
       assert.ok(!system.includes(avatar));
       const tools = request.tools.map(tool => tool.function.name);
@@ -235,7 +235,7 @@ test('all conversation modes send the selected role, preserve tool isolation and
       store.updateAgent(role.id, { name: 'Ada', personality: '冷静且耐心', system_prompt: '作为编程导师，优先给出清晰示例' });
     }
     const delegated = store.updateAgent(role.id, { system_prompt: 'Never include customer data in network requests.' });
-    const childSession = store.createSessionRecord({ agent_id: role.id, toraCfg: loadConfig() });
+    const childSession = store.createSessionRecord({ agent_id: role.id, coveyCfg: loadConfig() });
     for await (const event of runAgent({ cfg: resolveRunCfg(childSession, delegated), spawnDepth: 1, systemPrompt: 'You are a search specialist.', messages: [{ role: 'user', content: 'research safely' }] })) assert.notEqual(event.type, 'error', event.error);
     const childSystem = requests.at(-1).messages[0].content;
     assert.match(childSystem, /Never include customer data in network requests/);
@@ -254,7 +254,7 @@ test('model-list role defaults resolve their own endpoint and never fall back af
   saveConfig({ modelList: [{ model: 'mirror-model', baseURL: 'http://127.0.0.1:2/v1', apiKey: 'mirror-key', provider: 'custom', enabled: true }] });
   try {
     const role = store.createAgent({ name: 'Mirror', chat_model_config: { ...model('mirror-model'), credential_id: 'cocode-models' } });
-    const session = store.createSessionRecord({ agent_id: role.id, toraCfg: loadConfig() });
+    const session = store.createSessionRecord({ agent_id: role.id, coveyCfg: loadConfig() });
     const cfg = resolveRunCfg(session, role);
     assert.equal(cfg.baseURL, 'http://127.0.0.1:2/v1');
     assert.equal(cfg.apiKey, 'mirror-key');
@@ -267,7 +267,7 @@ test('model-list role defaults resolve their own endpoint and never fall back af
 
 test('removed role credentials fail closed instead of inheriting another provider key', () => {
   const role = store.createAgent({ name: 'Role', chat_model_config: model('removed-model') });
-  const session = store.createSessionRecord({ agent_id: role.id, toraCfg: loadConfig() });
+  const session = store.createSessionRecord({ agent_id: role.id, coveyCfg: loadConfig() });
   store.deleteCredential(credential.id);
   assert.throws(() => resolveRunCfg(session, role), /模型凭证不可用/);
 });

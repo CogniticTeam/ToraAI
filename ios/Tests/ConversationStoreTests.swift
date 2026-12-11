@@ -1,7 +1,7 @@
 import Foundation
 import SQLite3
 import XCTest
-@testable import ToraChatCore
+@testable import CoveyChatCore
 
 final class ConversationStoreTests: XCTestCase {
     func testCRUDOrderingAndPagination() async throws {
@@ -449,7 +449,7 @@ final class ConversationStoreTests: XCTestCase {
     private func databaseURL() throws -> URL {
         let temporary = ProcessInfo.processInfo.environment["TMPDIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
             ?? FileManager.default.temporaryDirectory
-        let root = temporary.appendingPathComponent("ToraConversationStoreTests-" + UUID().uuidString, isDirectory: true)
+        let root = temporary.appendingPathComponent("CoveyConversationStoreTests-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         addTeardownBlock { try FileManager.default.removeItem(at: root) }
         return root.appendingPathComponent("private", isDirectory: true).appendingPathComponent("chat.sqlite")

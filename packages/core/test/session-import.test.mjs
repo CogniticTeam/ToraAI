@@ -49,7 +49,7 @@ test('desktop import is additive, deduplicated across concurrent commits, bounde
   const root=join(codexHome,'sessions');await mkdir(root,{recursive:true});const path=join(root,'rollout.jsonl');const source=codex();await writeFile(path,source);await writeFile(join(codexHome,'session_index.jsonl'),jsonl([{id:'source-codex',thread_name:'Source index title'}]));
   const outside=join(home,'outside.jsonl');await writeFile(outside,source);await symlink(outside,join(root,'linked.jsonl'));
   const store=await import('../src/asapi/store.js');const service=await import('../src/asapi/session-import.js');const {startASAPIServer}=await import('../src/asapi/server.js');
-  const agent=store.listAgents()[0];const existing=store.createSessionRecord({agent_id:agent.id,toraCfg:{model:'import-model'}});existing.config.name='Do not overwrite';store.saveSessionRecord(existing);
+  const agent=store.listAgents()[0];const existing=store.createSessionRecord({agent_id:agent.id,coveyCfg:{model:'import-model'}});existing.config.name='Do not overwrite';store.saveSessionRecord(existing);
   const scan=await service.discoverSessionImports('codex',{sourceRoots:[root]});assert.equal(scan.sessions.length,1);assert.equal(scan.sessions[0].title,'Source index title');assert.equal(store.listSessionRecords().length,1);
   const preview=await service.previewSessionImports({selection_ids:[scan.sessions[0].selection_id]});assert.equal(preview.entries[0].message_count,2);assert.equal(preview.entries[0].title,'Source index title');assert.equal(store.listSessionRecords().length,1);
   const request={preview_id:preview.preview_id,entry_ids:[preview.entries[0].id],agent_id:agent.id,application_mode:'tocode'};

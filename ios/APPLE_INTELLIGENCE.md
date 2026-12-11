@@ -2,7 +2,7 @@
 
 ## 显示与执行条件
 
-本轮沿用独立原生聊天、真实 Tora 登录与按身份隔离的本机历史。没有机型白名单，也不将系统版本足够新当作功能已可用。
+本轮沿用独立原生聊天、真实 Covey 登录与按身份隔离的本机历史。没有机型白名单，也不将系统版本足够新当作功能已可用。
 
 | 功能 | 条件 | 不满足时 |
 |---|---|---|
@@ -35,7 +35,7 @@ App Shortcuts 是 iOS 静态元数据，不支持按运行时硬件状态动态�
 
 PCC 不仅取决于手机是否支持 Apple 智能，还要求 Apple 为开发者授予 `com.apple.developer.private-cloud-compute` 管理权限、对应描述文件和分发条件。
 
-仓库没有冒用这一权限。取得真实授权并配好签名后，在授权版本的 Info.plist 中设置 `ToraPrivateCloudComputeEnabled = true`，才允许检测和显示 PCC；仍需通过系统可用性和语言检查。未配置时不显示，也不发起 PCC 请求。
+仓库没有冒用这一权限。取得真实授权并配好签名后，在授权版本的 Info.plist 中设置 `CoveyPrivateCloudComputeEnabled = true`，才允许检测和显示 PCC；仍需通过系统可用性和语言检查。未配置时不显示，也不发起 PCC 请求。
 
 ## 验证边界
 

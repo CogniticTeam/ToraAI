@@ -239,7 +239,7 @@ async function main() {
     // internal/display 不外泄
     assert.equal(sv.session.internal, undefined);
     assert.equal(sv.session.display, undefined);
-    // 准备一个临时 cwd；agent.js 现在拒绝 cwd 为空的会话（避免回退到 Tora 根）
+    // 准备一个临时 cwd；agent.js 现在拒绝 cwd 为空的会话（避免回退到 Covey 根）
     const chatTmpDir = join(tmpdir(), `tora-asapi-chat-${sessionId}`);
     mkdirSync(chatTmpDir, { recursive: true });
     await realFetch(base + `/sessions/${sessionId}`, {
@@ -757,9 +757,9 @@ async function main() {
     }
   });
 
-  await test('workspace 目录列表（未选工作目录时不回退 Tora 根）', async () => {
+  await test('workspace 目录列表（未选工作目录时不回退 Covey 根）', async () => {
     // 新建一个 session 但不 PATCH cwd —— 老逻辑会回退 process.cwd()，
-    // 暴露 Tora 包根的文件树。新逻辑在 cwd 为空时直接返回 null+空列表。
+    // 暴露 Covey 包根的文件树。新逻辑在 cwd 为空时直接返回 null+空列表。
     const mk = await realFetch(base + '/sessions/', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ agent_id: agentId })
@@ -767,10 +767,10 @@ async function main() {
     const { session_id: noCwdSid } = await mk.json();
 
     // 1) 工作目录为空时：status 与 directories 都必须诚实返回 null，
-    //    而不是回退 process.cwd()（那会把 Tora 包根的文件树暴露成默认工作区）
+    //    而不是回退 process.cwd()（那会把 Covey 包根的文件树暴露成默认工作区）
     const r3a = await realFetch(base + `/workspace/status?agent_id=x&session_id=${noCwdSid}`);
     const stA = await r3a.json();
-    assert.equal(stA.workdir, null, '未选工作目录时不应回退 Tora 包根');
+    assert.equal(stA.workdir, null, '未选工作目录时不应回退 Covey 包根');
     assert.equal(stA.cwd, null);
     assert.equal(stA.git, null);
 
@@ -781,7 +781,7 @@ async function main() {
     assert.deepEqual(d.entries, []);
     assert.equal(d.needsCwd, true);
 
-    // 2) PATCH 一个临时 cwd 后，列表不再"空"也不暴露 Tora 根，而是落回
+    // 2) PATCH 一个临时 cwd 后，列表不再"空"也不暴露 Covey 根，而是落回
     //    用户选的目录（这里用 tmp 内置子目录的绝对路径）。
     const tmpDir = join(tmpdir(), `tora-asapi-ws-${Date.now()}`);
     mkdirSync(tmpDir, { recursive: true });
@@ -797,7 +797,7 @@ async function main() {
     const d2 = await r2.json();
     assert.equal(d2.path, tmpDir);
     assert.ok(d2.entries.some((e) => e.name === 'in-workspace.txt'),
-      '应能看到刚写入的文件，证明工作目录就是 session.cwd，不是 Tora 根');
+      '应能看到刚写入的文件，证明工作目录就是 session.cwd，不是 Covey 根');
 
     // status 里的路径是 realpath 归一化过的（macOS 上 /var → /private/var），
     // 所以比对前也要归一化，否则会被符号链接差异误伤
@@ -1702,7 +1702,7 @@ async function main() {
   upstreamCalls.length = 0;
 
   // ─────────────────────────────────────────────────────────────
-  // Tora 新增：权限 HITL / 允许清单 / 检查点 / 会话检索 / git 状态
+  // Covey 新增：权限 HITL / 允许清单 / 检查点 / 会话检索 / git 状态
   // ─────────────────────────────────────────────────────────────
   console.log('--- 权限 HITL（真 ASK 流程）---');
 

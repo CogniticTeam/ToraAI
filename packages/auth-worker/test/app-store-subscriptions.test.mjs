@@ -90,7 +90,7 @@ function setup(t) {
   return { DB, sql, env, call, getToken, transaction, submit, notify };
 }
 
-test('all six products bind to one Tora account and use the configured 5-hour or weekly allowances', async t => {
+test('all six products bind to one Covey account and use the configured 5-hour or weekly allowances', async t => {
   const f = setup(t);
   assert.equal((await f.call('account-token', null, null)).status, 401);
   const token = await f.getToken();
@@ -194,7 +194,7 @@ test('an expired App Store upgrade falls back to an independent legacy grant', a
   assert.equal(later.subscription.source,'legacy');
 });
 
-test('production can bind the Tora account without an Apple ID override and rejects forged data', async t => {
+test('production can bind the Covey account without an Apple ID override and rejects forged data', async t => {
   const f = setup(t);
   f.env.APP_STORE_ENVIRONMENT = Environment.PRODUCTION;
   const binding = await f.call('account-token', null, user, false);

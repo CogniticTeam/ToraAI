@@ -87,7 +87,7 @@ export function commitSessionImports(body){
   try{
    for(const entry of chosen){
     if(fingerprints.has(entry.fingerprint)){skipped.push({entry_id:entry.id,reason:'duplicate'});continue;}
-    const record=createSessionRecord({agent_id:body.agent_id,toraCfg:loadConfig(),cwd:null});created.push(record.id);
+    const record=createSessionRecord({agent_id:body.agent_id,coveyCfg:loadConfig(),cwd:null});created.push(record.id);
     record.config.name=entry.title;record.config.naming={auto:false};record.config.application_mode=body.application_mode==='tochat'?'tochat':'tocode';record.config.task_mode=record.config.application_mode==='tochat'?'chat':'work';record.config.model_source='custom';
     record.created_at=entry.created_at||record.created_at;record.updated_at=entry.updated_at||record.updated_at;
     record.display=entry.messages.map(displayMessage);

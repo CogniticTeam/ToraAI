@@ -51,7 +51,7 @@ after(async () => {
 function session({ cwd = null, mode = 'default', config = {}, agent = listAgents()[0], ...runConfig } = {}) {
   saveConfig({ ...cfg, ...runConfig });
   const record = createSessionRecord({
-    toraCfg: loadConfig(), agent_id: agent.id, cwd,
+    coveyCfg: loadConfig(), agent_id: agent.id, cwd,
     chat_model_config: { type: 'openai_compatible', credential_id: '', model: cfg.model, parameters: { thinking: false } },
   });
   Object.assign(record.config, { naming: { auto: false }, ...config });

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { approveToraRegion, DEFAULT_TORA_SERVICE, detectToraCountry, TORA_REGIONS } from '../packages/desktop/regional-service.js';
+import { approveCoveyRegion, DEFAULT_TORA_SERVICE, detectCoveyCountry, TORA_REGIONS } from '../packages/desktop/regional-service.js';
 
 function startup(countries, answers, state = {}) {
   const pages = [];
   const saved = [];
-  const service = approveToraRegion({
+  const service = approveCoveyRegion({
     detect: async () => countries.shift(),
     state,
     save: next => saved.push({ ...next }),
@@ -64,7 +64,7 @@ test('unknown location offers a retry or exit without entering the app', async (
 });
 
 test('region probe falls back to the China endpoint without account credentials', async () => {
-  const country = await detectToraCountry(async (url, options) => {
+  const country = await detectCoveyCountry(async (url, options) => {
     assert.equal(options.credentials, 'omit');
     if (url === TORA_REGIONS.china + '/geo') return Response.json({ country: 'CN', regionalRouting: false });
     return Response.json({ country: 'ZZ' });

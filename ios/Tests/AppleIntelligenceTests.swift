@@ -3,7 +3,7 @@ import XCTest
 import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
-@testable import ToraChatCore
+@testable import CoveyChatCore
 
 actor FixtureAppleIntelligence: AppleIntelligenceServing {
     var state = AppleIntelligenceCapabilities()

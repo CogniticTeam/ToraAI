@@ -1,5 +1,5 @@
-export const toraStoreBundleID = 'com.cogniticteam.tora';
-export const toraStoreAppID = 6835101484;
+export const coveyStoreBundleID = 'com.cogniticteam.tora';
+export const coveyStoreAppID = 6835101484;
 
 // DER trust anchors from https://www.apple.com/certificateauthority/
 export const appleStoreRoots = [

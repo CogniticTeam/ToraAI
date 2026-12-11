@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Tora CLI 入口：交互 REPL / 一次性任务 / 配置管理 / 会话管理
+// Covey CLI 入口：交互 REPL / 一次性任务 / 配置管理 / 会话管理
 import { parseArgs } from 'node:util';
 import { existsSync } from 'node:fs';
 import { runRepl, runOneShot, PERMISSION_MODES } from './repl.js';
@@ -25,19 +25,19 @@ const CLI_OPTIONS = {
 };
 
 function printHelp() {
-  console.log(`Tora v${VERSION} — 低 token 终端 Agent
+  console.log(`Covey v${VERSION} — 低 token 终端 Agent
 
 用法:
-  tora                   交互式 REPL
-  tora "任务描述"        一次性执行任务（默认 bypass 权限）
-  tora -                 从标准输入读取任务（管道输入，Ctrl+D 结束）
-  tora -s <id> "任务"    在已有会话中继续一次性任务
-  tora -s <id>           恢复已有会话并进入交互式 REPL
-  tora config            配置向导（模型接入）
-  tora config --list     查看当前配置
-  tora sessions          列出历史会话
-  tora tools             列出内置工具
-  tora models            探测本机已启动的模型服务（Ollama / LM Studio / vLLM）
+  covey                   交互式 REPL
+  covey "任务描述"        一次性执行任务（默认 bypass 权限）
+  covey -                 从标准输入读取任务（管道输入，Ctrl+D 结束）
+  covey -s <id> "任务"    在已有会话中继续一次性任务
+  covey -s <id>           恢复已有会话并进入交互式 REPL
+  covey config            配置向导（模型接入）
+  covey config --list     查看当前配置
+  covey sessions          列出历史会话
+  covey tools             列出内置工具
+  covey models            探测本机已启动的模型服务（Ollama / LM Studio / vLLM）
 
 选项:
   -m, --model <name>       覆盖模型名（本次生效）
@@ -85,7 +85,7 @@ async function main() {
   const { values, positionals } = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: CLI_OPTIONS });
   const cmd = positionals[0];
   if (values.help || cmd === 'help') return printHelp();
-  if (values.version) return console.log(`tora ${VERSION}`);
+  if (values.version) return console.log(`covey ${VERSION}`);
 
   // 配置覆盖
   const cfg = loadConfig();
@@ -131,7 +131,7 @@ async function main() {
       return console.log('未发现本地模型服务。已探测: Ollama 11434 / LM Studio 1234 / vLLM 8000 / llama.cpp 8080');
     }
     console.log(found.map((p) => `${p.name}\t${p.baseURL}\t${(p.models || []).slice(0, 5).join(', ')}`).join('\n'));
-    console.log('\n把它们接进来： tora config   （或 tora --base-url <url> --model <name> "任务"）');
+    console.log('\n把它们接进来： covey config   （或 covey --base-url <url> --model <name> "任务"）');
     return;
   }
 
@@ -154,6 +154,6 @@ async function main() {
 
 main().catch((e) => {
   console.error(`\x1b[31m错误: ${e.message}\x1b[0m`);
-  console.error('运行 `tora --help` 查看用法。');
+  console.error('运行 `covey --help` 查看用法。');
   process.exitCode = 1;
 });

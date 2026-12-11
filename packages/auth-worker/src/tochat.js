@@ -164,7 +164,7 @@ export async function handleToChat(request,env,ctx,user,{deepSeekOnly=false,mobi
   let body,checked;
   try{
     body=JSON.parse(raw);
-    if(deepSeekOnly&&body?.model&&body.model!==publicModelId)return fail('Tora 官方模型仅提供 DeepSeek Flash',410);
+    if(deepSeekOnly&&body?.model&&body.model!==publicModelId)return fail('Covey 官方模型仅提供 DeepSeek Flash',410);
     if(desktop&&modelConfig(body?.model,models)&&!models[body.model].modes.includes('tocode'))return fail('此模型不支持 Covey Code',403);
     checked=validateToChatBody(body,kind,models,desktop?'tocode':kind);
   }catch(error){return fail(error.message,error.status||400);}

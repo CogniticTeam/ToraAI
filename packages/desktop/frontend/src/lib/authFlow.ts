@@ -1,6 +1,6 @@
+import {authBaseURL} from './coveyService';
 import {getToken} from '@/utils/authStore';
-import {authBaseURL} from './toraService';
-export {authBaseURL} from './toraService';
+export {authBaseURL} from './coveyService';
 
 export interface AuthProfile {token:string;email:string;username?:string|null;createdAt?:string;avatar?:string|null}
 export class AuthFlowError extends Error {code:string;constructor(code:string){super(code);this.name='AuthFlowError';this.code=code;}}

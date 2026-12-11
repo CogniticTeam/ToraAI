@@ -44,7 +44,7 @@ try {
 	}, base);
 	await page.route('https://api.cogniticteam.com/auth/me', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'milestone-test', username: 'milestone-test' }) }));
 	await page.route('https://api.cogniticteam.com/billing/subscription', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ subscription: null, windows: [], remainingPercent: 0, canUseAgent: false, plans: [], extraPurchasesEnabled: false }) }));
-await page.route('https://api.cogniticteam.com/tochat/quota', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ enabled: false, models: [], chatRemaining: 150, remainingPercent: 100, canUseAgent: true, subscription: {planId:'plus',name:'Tora Plus',expiresAt:'2099-01-01T00:00:00Z'}, windows: [{key:'fiveHour',remainingPercent:100,resetAt:null}], workDailyRemaining: 1000000, workWeeklyRemaining: 10000000 }) }));
+await page.route('https://api.cogniticteam.com/tochat/quota', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ enabled: false, models: [], chatRemaining: 150, remainingPercent: 100, canUseAgent: true, subscription: {planId:'plus',name:'Covey Plus',expiresAt:'2099-01-01T00:00:00Z'}, windows: [{key:'fiveHour',remainingPercent:100,resetAt:null}], workDailyRemaining: 1000000, workWeeklyRemaining: 10000000 }) }));
 await page.route('https://api.cogniticteam.com/models', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ models: [] }) }));
 	await page.route('https://api.cogniticteam.com/polls/config', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ enabled: false, entryVisible: false }) }));
 	await page.route('https://api.cogniticteam.com/account/messages', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ messages: [], unread: 0 }) }));
@@ -60,7 +60,7 @@ await page.route('https://api.cogniticteam.com/models', (route) => route.fulfill
 	assert.equal(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth), true, '窄窗口弹窗不能横向溢出');
 	await page.screenshot({ path: '/tmp/tora-token-milestone-mobile.png' });
 	await page.setViewportSize({ width: 1200, height: 760 });
-	await dialog.getByRole('button', { name: '继续使用 Tora' }).click();
+	await dialog.getByRole('button', { name: '继续使用 Covey' }).click();
 	await dialog.waitFor({ state: 'hidden' });
 	assert.deepEqual(usageMilestoneStatus().pending, []);
 	await page.reload({ waitUntil: 'domcontentloaded' });
@@ -69,7 +69,7 @@ await page.route('https://api.cogniticteam.com/models', (route) => route.fulfill
 	recordUsage({ tokens: 9_999_900_000 });
 	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
 	await dialog.getByText('100万', { exact: true }).waitFor({ state: 'visible' });
-	await dialog.getByRole('button', { name: '继续使用 Tora' }).click();
+	await dialog.getByRole('button', { name: '继续使用 Covey' }).click();
 	await dialog.getByText('1000万', { exact: true }).waitFor({ state: 'visible' });
 	assert.deepEqual(errors, []);
 	console.log('Token 里程碑 UI：10万弹窗、确认去重、跨档依次展示均通过');

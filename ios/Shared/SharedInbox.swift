@@ -96,7 +96,7 @@ enum SharedInbox {
         try? FileManager.default.removeItem(at: folder(for: id, root: root))
     }
 
-    /// The "continue in Tora" notification the extension posts for a share.
+    /// The "continue in Covey" notification the extension posts for a share.
     static func notificationIdentifier(for id: UUID) -> String { "tora-share-" + id.uuidString }
 
     /// `cognitic-tora://share/<id>`

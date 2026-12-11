@@ -24,7 +24,7 @@ function contrastRatio(foreground, background) {
 }
 
 const testHome = mkdtempSync(join(tmpdir(), 'tora-composer-ui-'));
-const project = join(testHome, 'Tora');
+const project = join(testHome, 'Covey');
 mkdirSync(project);
 execFileSync('git', ['init', '-b', 'main', project], { stdio: 'ignore' });
 process.env.TORA_HOME = testHome;
@@ -52,7 +52,7 @@ try {
 	await page.route('https://api.cogniticteam.com/auth/me', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'composer-test', username: 'composer-test' }) }));
 	let cloudModels = [];
 	await page.route('https://api.cogniticteam.com/billing/subscription', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ subscription: null, windows: [], remainingPercent: 0, canUseAgent: false, plans: [], extraPurchasesEnabled: false }) }));
-await page.route('https://api.cogniticteam.com/tochat/quota', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ enabled: false, models: [], chatRemaining: 150, remainingPercent: 100, canUseAgent: true, subscription: {planId:'plus',name:'Tora Plus',expiresAt:'2099-01-01T00:00:00Z'}, windows: [{key:'fiveHour',remainingPercent:100,resetAt:null}], workDailyRemaining: 1000000, workWeeklyRemaining: 10000000 }) }));
+await page.route('https://api.cogniticteam.com/tochat/quota', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ enabled: false, models: [], chatRemaining: 150, remainingPercent: 100, canUseAgent: true, subscription: {planId:'plus',name:'Covey Plus',expiresAt:'2099-01-01T00:00:00Z'}, windows: [{key:'fiveHour',remainingPercent:100,resetAt:null}], workDailyRemaining: 1000000, workWeeklyRemaining: 10000000 }) }));
 await page.route('https://api.cogniticteam.com/models', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ models: cloudModels }) }));
 	await page.route('https://api.cogniticteam.com/polls/config', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ enabled: true, entryVisible: true }) }));
 	await page.route('https://api.cogniticteam.com/account/messages', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ messages: [], unread: 0 }) }));
@@ -71,7 +71,7 @@ await page.route('https://api.cogniticteam.com/models', route => route.fulfill({
 	await card.waitFor({ state: 'visible' });
 	await page.locator('#tour-workspace-picker').first().click();
 	await page.locator('[data-slot="popover-content"]').getByRole('button', { name: '选择文件夹', exact: true }).click();
-	await page.locator('#tour-workspace-picker').first().getByText('Tora').waitFor({ state: 'visible' });
+	await page.locator('#tour-workspace-picker').first().getByText('Covey').waitFor({ state: 'visible' });
 	await page.locator('#tour-permission-mode').first().click();
 	await page.getByRole('menuitemradio', { name: /完全访问/ }).click();
 	await page.keyboard.press('Escape');

@@ -43,6 +43,6 @@ test('原生選單識別繁體系統區域與應用語言', () => {
   const hongkong = applicationMenuTemplate({language:'zh-HK',isMac:true,send(){},checkUpdates(){},openWebsite(){},openDownloads(){},openLogs(){},about(){}});
   assert.equal(hongkong[1].label,'文件');
   assert.equal(hongkong[6].label,'幫助');
-  assert.equal(nativeText('zh-HK','You have a new message'),'收到一則 Tora 消息');
-  assert.equal(nativeText('zh-TW','You have a new message'),'收到一則 Tora 訊息');
+  assert.equal(nativeText('zh-HK','You have a new message'),'收到一則 Covey 消息');
+  assert.equal(nativeText('zh-TW','You have a new message'),'收到一則 Covey 訊息');
 });

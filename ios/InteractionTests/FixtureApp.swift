@@ -129,7 +129,7 @@ final class InteractionHTTP: URLProtocol, @unchecked Sendable {
         case "/quota/overview":
             guard request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-not-a-real-token" else {
                 status = 401
-                body = ["detail": "Fixture quota requires the Tora account"]
+                body = ["detail": "Fixture quota requires the Covey account"]
                 break
             }
             let used = Self.loginLock.withLock { Self.quotaCardUsed }
@@ -139,7 +139,7 @@ final class InteractionHTTP: URLProtocol, @unchecked Sendable {
                 "subscription": CommandLine.arguments.contains("--holiday-promotion")
                     ? ["planId": "pro", "name": "Pro", "source": "promotion", "promotionId": "holiday-fixture-pro",
                        "expiresAt": now.addingTimeInterval(19.5 * 3600).ISO8601Format()]
-                    : ["planId": "pro", "name": "Tora Pro", "expiresAt": now.addingTimeInterval(86400 * 30).ISO8601Format()],
+                    : ["planId": "pro", "name": "Covey Pro", "expiresAt": now.addingTimeInterval(86400 * 30).ISO8601Format()],
                 "workAllowed": true,
                 "windows": [
                     ["key": "fiveHour", "remainingPercent": used ? 100 : 77, "limitCredits": 200,
@@ -573,7 +573,7 @@ struct InteractionApp: App {
                         .environmentObject(model)
                         .task { await model.bootstrap() }
                 } else if ready {
-                    RootView().environmentObject(model).tint(ToraColor.accent)
+                    RootView().environmentObject(model).tint(CoveyColor.accent)
                         .task { await prepareMedia(); await prepareFeedback(); await prepareReading() }
                         .onChange(of: model.sheet) { _, sheet in
                             if CommandLine.arguments.contains("--feedback-fixture"), !CommandLine.arguments.contains("--feedback-storage"), sheet == .models || sheet == .settings {
@@ -699,7 +699,7 @@ struct InteractionApp: App {
                         context.fill(CGRect(x: 0, y: 0, width: 720, height: 480))
                         UIColor.white.withAlphaComponent(0.25).setFill()
                         context.cgContext.fillEllipse(in: CGRect(x: 150, y: 80, width: 320, height: 320))
-                        ("Tora \(index + 1)" as NSString).draw(at: CGPoint(x: 250, y: 210), withAttributes: [.font: UIFont.systemFont(ofSize: 42, weight: .semibold), .foregroundColor: UIColor.white])
+                        ("Covey \(index + 1)" as NSString).draw(at: CGPoint(x: 250, y: 210), withAttributes: [.font: UIFont.systemFont(ofSize: 42, weight: .semibold), .foregroundColor: UIColor.white])
                     }
                     let id = try! await images.importData(image.jpegData(compressionQuality: 0.9)!, owner: owner)
                     messages.append(ChatMessage(role: .assistant, text: "图片 \(index + 1)", imageID: id, imageGeneration: true))

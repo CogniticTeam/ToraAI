@@ -1,12 +1,12 @@
 import Foundation
 import XCTest
-@testable import ToraChatCore
+@testable import CoveyChatCore
 
 final class NetworkTests: XCTestCase {
     private let origin = URL(string: "https://api.fixture.invalid")!
 
     @MainActor
-    func testGuestChatSendsOnlyTextToToraWithoutAUserSession() async throws {
+    func testGuestChatSendsOnlyTextToCoveyWithoutAUserSession() async throws {
         TestURLProtocol.install { request in
             XCTAssertEqual(request.url?.path, "/mobile/guest/chat")
             XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
@@ -21,7 +21,7 @@ final class NetworkTests: XCTestCase {
         XCTAssertEqual(reply, "fixture reply")
     }
 
-    func testAppStoreBindingUsesToraAuthorizationAndSubmitsTheSignedTransaction() async throws {
+    func testAppStoreBindingUsesCoveyAuthorizationAndSubmitsTheSignedTransaction() async throws {
         let accountToken = UUID(uuidString: "8f4a3a49-7afb-4c6f-ae50-c4d061cbd312")!
         TestURLProtocol.install { request in
             XCTAssertEqual(request.httpMethod, "POST")
@@ -35,7 +35,7 @@ final class NetworkTests: XCTestCase {
                 if body["signedTransaction"] as? String == "current.account.signature" {
                     return try .json(["ok": true])
                 }
-                return try .json(["code": "app_store_account_mismatch", "detail": "Wrong Tora account"], status: 409)
+                return try .json(["code": "app_store_account_mismatch", "detail": "Wrong Covey account"], status: 409)
             default:
                 throw URLError(.unsupportedURL)
             }
@@ -48,7 +48,7 @@ final class NetworkTests: XCTestCase {
             try await service.syncAppStoreTransaction("other.account.signature")
             XCTFail("A transaction bound to another account must not be acknowledged")
         } catch let error as ChatError {
-            XCTAssertEqual(error, .http(409, "app_store_account_mismatch", "Wrong Tora account"))
+            XCTAssertEqual(error, .http(409, "app_store_account_mismatch", "Wrong Covey account"))
         }
     }
 

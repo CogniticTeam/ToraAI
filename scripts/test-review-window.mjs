@@ -31,7 +31,7 @@ test('macOS 关闭并重开窗口不重复 IPC，不改变服务端口，不泄�
     desktopPlugins: null,
     startASAPIServer: async () => { servers++; return { address: () => ({ port: 3210 }) }; },
     localServer: null, windowCreation: null, readCachedDark: () => false, nativeTheme, BrowserWindow: Window,
-    storageEdition: null, toraService: { edition: null, origin: 'https://api.cogniticteam.com' },
+    storageEdition: null, coveyService: { edition: null, origin: 'https://api.cogniticteam.com' },
     winBackgroundFor: () => '', __dirname: '/fixture', join, ipcMain, createWindowIpc,
     dialog: {}, voiceStatus() {}, transcribeSamples() {}, optimizePrompt() {}, existsSync: () => false,
     readFileSync: () => '', writeFileSync() {}, safeStorage: {},

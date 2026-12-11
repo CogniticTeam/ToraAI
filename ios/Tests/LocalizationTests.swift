@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import ToraChatCore
+@testable import CoveyChatCore
 
 final class LocalizationTests: XCTestCase {
     override func tearDown() { L10n.use(.system); super.tearDown() }
@@ -33,7 +33,7 @@ final class LocalizationTests: XCTestCase {
 
     func testNativeBundlesResolveAllLanguagesAndFallbackToEnglish() throws {
         let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .appending(path: "Tora/Resources")
+            .appending(path: "Covey/Resources")
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".bundle")
         let resources = root.appending(path: "Contents/Resources")
         try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)

@@ -1,6 +1,6 @@
 # Issues 提交注意事项
 
-本说明适用于 ToraAI 仓库中的 Tora 应用、CLI、模型接入和相关工具。中文与英文反馈均可。Issues 用于可追踪的问题与建议，一般使用求助请到 [Discussions](https://github.com/CognitictTeam/ToraAI/discussions)。
+本说明适用于 ToraAI 仓库中的 Covey 应用、CLI、模型接入和相关工具。中文与英文反馈均可。Issues 用于可追踪的问题与建议，一般使用求助请到 [Discussions](https://github.com/CognitictTeam/ToraAI/discussions)。
 
 ## 提交前
 

@@ -1,7 +1,7 @@
 import {createSystemFontService} from './system-fonts.js';
 import {createUIUpdater} from './ui-updates.js';
 import {createUIUpdateController} from './ui-update-controller.js';
-// Tora 桌面版主进程：启动本地 ASAPI 服务（agentscope 前端协议），加载构建好的前端
+// Covey 桌面版主进程：启动本地 ASAPI 服务（agentscope 前端协议），加载构建好的前端
 // 渲染层无任何 Node 集成（contextIsolation 默认开启）；前端通过 127.0.0.1 HTTP/SSE 通信，
 // 与浏览器打开完全同构。preload 在页面脚本执行前预置本地服务连接，首屏只加载一次。
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, Notification, safeStorage, shell, systemPreferences } from 'electron';
@@ -19,7 +19,7 @@ import { desktopStorageName } from './brand-compat.js';
 import { createWindowIpc } from './window-ipc.js';
 import { createReleaseNotesService, releasePage, releaseVersion } from './release-notes.js';
 
-import { approveToraRegion, DEFAULT_TORA_SERVICE, detectToraCountry } from './regional-service.js';
+import { approveCoveyRegion, DEFAULT_TORA_SERVICE, detectCoveyCountry } from './regional-service.js';
 import { PASSKEY_SCHEME, parsePasskeyLink, passkeyLinkFromArgv } from './passkey-link.js';
 import { nativePasskeysAvailable, runNativePasskey } from './native-passkeys.js';
 
@@ -75,8 +75,8 @@ async function confirmRegionalStartup() {
       buttons: [t('Retry'), t('Quit Covey')],
     },
   };
-  return approveToraRegion({
-    detect: () => detectToraCountry((url, options) => net.fetch(url, options)),
+  return approveCoveyRegion({
+    detect: () => detectCoveyCountry((url, options) => net.fetch(url, options)),
     state,
     save: next => {
       try {
@@ -107,7 +107,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 // 这样安装包不会依赖 app.asar 外的相对路径，且本地 `electron .` 调试保持不变。
 const coreRoot = app.isPackaged ? join(process.resourcesPath, 'core') : join(__dirname, '..', 'core');
 const { autoUpdater } = electronUpdater;
-let toraService;
+let coveyService;
 let desktopStarted = false;
 let startASAPIServer, setDesktopAccessBlocked, acquireUIUpdateLock;
 let desktopPlugins, desktopMcpWorkshop, desktopAccessBlockReason, DesktopPluginError;
@@ -236,7 +236,7 @@ const releaseNotesService = createReleaseNotesService({
   readState: () => JSON.parse(readFileSync(join(app.getPath('userData'), 'release-notes-state.json'), 'utf8')),
   writeState: state => writeFileSync(join(app.getPath('userData'), 'release-notes-state.json'), JSON.stringify(state)),
   fetchRelease: url => net.fetch(url, { credentials: 'omit', bypassCustomProtocolHandlers: true,
-    headers: { Accept: 'application/vnd.github+json', 'User-Agent': `Tora/${app.getVersion()}` }, signal: AbortSignal.timeout(10_000) }),
+    headers: { Accept: 'application/vnd.github+json', 'User-Agent': `Covey/${app.getVersion()}` }, signal: AbortSignal.timeout(10_000) }),
 });
 const allowedReleaseVersion = value => {
   const version = releaseVersion(value ?? app.getVersion());
@@ -348,7 +348,7 @@ async function checkMacForUpdateFallback() {
   let response;
   try {
     response = await fetch(RELEASES_API_URL, {
-      headers: { Accept: 'application/vnd.github+json', 'User-Agent': `Tora/${app.getVersion()}` },
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': `Covey/${app.getVersion()}` },
       signal: controller.signal,
     });
   } finally {
@@ -512,7 +512,7 @@ async function createWindow() {
   setDesktopAccessBlocked('account', '正在验证 Covey 账户');
 
   // Windows：设置 AppUserModelID，否则任务栏/通知归属到 electron.exe，
-  // 图标和「固定到任务栏」都不会按 Tora 处理。
+  // 图标和「固定到任务栏」都不会按 Covey 处理。
   if (process.platform === 'win32') {
     app.setAppUserModelId('com.cocode.desktop');
   }
@@ -545,7 +545,7 @@ async function createWindow() {
     height: 900,
     minWidth: 960,
     minHeight: 600,
-    title: toraService.edition ? 'Covey ' + (toraService.edition === 'china' ? '中国版' : '海外版') : 'Covey',
+    title: coveyService.edition ? 'Covey ' + (coveyService.edition === 'china' ? '中国版' : '海外版') : 'Covey',
     // Windows/Linux 任务栏与窗口图标（macOS 走下面的 app.dock.setIcon）。
     // Windows 正式格式是 .ico（多尺寸内嵌），Linux 用 PNG。
     icon: process.platform === 'win32'
@@ -574,9 +574,9 @@ async function createWindow() {
     }
   });
 
-  // 窗口状态桥：渲染层据此决定 Tora 标题是否给红绿灯让位
+  // 窗口状态桥：渲染层据此决定 Covey 标题是否给红绿灯让位
   const windowIpc = createWindowIpc(ipcMain);
-  windowIpc.on('account:service', (event) => { event.returnValue = toraService; });
+  windowIpc.on('account:service', (event) => { event.returnValue = coveyService; });
   windowIpc.on('win:is-maximized', (e) => { e.returnValue = win.isMaximized(); });
   windowIpc.on('win:is-fullscreen', (e) => { e.returnValue = win.isFullScreen(); });
   const updateTitlebarState = () => {
@@ -622,10 +622,10 @@ async function createWindow() {
 
   // ---------------------------------------------------------------- 语音识别
   // GLM-ASR-2512 云端转写（智谱）：无需本地模型。
-  // 双通道：用户自配 Key 时直连；无 Key 时用登录 token 走免费 Tora ASR。
+  // 双通道：用户自配 Key 时直连；无 Key 时用登录 token 走免费 Covey ASR。
   // getSecure 在下方凭证存储块定义（函数提升）。
   windowIpc.handle('voice:status', () => voiceStatus({ token: getSecure('token') }));
-  windowIpc.handle('voice:transcribe', (_e, samples) => transcribeSamples(samples, { token: getSecure('token'), gatewayBase: toraService.origin + '/asr/v1' }));
+  windowIpc.handle('voice:transcribe', (_e, samples) => transcribeSamples(samples, { token: getSecure('token'), gatewayBase: coveyService.origin + '/asr/v1' }));
 
   // ---------------------------------------------------------------- 提示词优化
   // DeepSeek deepseek-flash 改写输入框草稿（Key 从环境变量 DEEPSEEK_API_KEY
@@ -676,7 +676,7 @@ async function createWindow() {
   }
   async function verifyAccountAccess(token) {
     try {
-      const response = await net.fetch(toraService.origin + '/auth/me', {
+      const response = await net.fetch(coveyService.origin + '/auth/me', {
         redirect: 'error',
         headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10000),
       });
@@ -858,7 +858,7 @@ async function createWindow() {
           "script-src 'self' https://challenges.cloudflare.com; " +
           "style-src 'self' 'unsafe-inline'; " +
           "img-src 'self' data: blob: https:; " +
-          `connect-src 'self' ${toraService.origin} ${toraService.origin.replace('https:', 'wss:')} https://challenges.cloudflare.com; ` +
+          `connect-src 'self' ${coveyService.origin} ${coveyService.origin.replace('https:', 'wss:')} https://challenges.cloudflare.com; ` +
           "media-src 'self' blob:; " +
           "font-src 'self' data:; " +
           "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; " +
@@ -1017,10 +1017,10 @@ if (gotLock) {
   });
 
   app.whenReady().then(async () => {
-    toraService = app.isPackaged || process.env.TORA_REGIONAL_ROUTING === '1'
+    coveyService = app.isPackaged || process.env.TORA_REGIONAL_ROUTING === '1'
       ? await confirmRegionalStartup()
       : { edition: null, origin: DEFAULT_TORA_SERVICE };
-    if (!toraService) { app.quit(); return; }
+    if (!coveyService) { app.quit(); return; }
 
     const [asapi, browser, web, transport, codex, voice, pluginRuntime, mcpHttp, mcpWorkshop] = await Promise.all([
       import(pathToFileURL(join(coreRoot, 'src', 'asapi', 'server.js')).href),

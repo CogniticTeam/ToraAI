@@ -23,7 +23,7 @@ export class QuotaRequestError extends Error {
 	readonly code?: string;
 
 	constructor(code?: string) {
-		super('Tora account quota request failed');
+		super('Covey account quota request failed');
 		this.code = code;
 	}
 }

@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 import XCTest
 import PDFKit
 import CoreText
-@testable import ToraChatCore
+@testable import CoveyChatCore
 
 @MainActor
 final class MobileMediaTests: XCTestCase {
@@ -136,7 +136,7 @@ final class MobileMediaTests: XCTestCase {
             XCTAssertEqual(request.url?.path, "/v1/tools/asr")
             XCTAssertEqual(request.url?.host, "api.deepseek.com")
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer voice-fixture-token")
-            XCTAssertTrue(request.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary=Tora-") == true)
+            XCTAssertTrue(request.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary=Covey-") == true)
             let data = try Self.requestData(request)
             let body = String(decoding: data, as: UTF8.self)
             XCTAssertFalse(body.contains("glm-asr-2512"))

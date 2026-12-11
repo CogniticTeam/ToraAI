@@ -1,4 +1,4 @@
-// Tora core 全链路测试（无需真实模型：mock fetch 模拟 SSE）
+// Covey core 全链路测试（无需真实模型：mock fetch 模拟 SSE）
 // 运行：node packages/core/test/run.js
 import { strict as assert } from 'node:assert';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync, statSync, readdirSync, symlinkSync } from 'node:fs';
@@ -1047,7 +1047,7 @@ await test('脱敏：登记密钥 + 常见形态在出站文本里被替换', as
 
 console.log('--- 项目指令 / ReAct 降级 / 持久 shell / 新工具 ---');
 await test('会话分支：重复回复文本仍按快照精确回到指定轮次', () => {
-  const record = createSessionRecord({ agent_id: 'test', toraCfg: loadConfig() });
+  const record = createSessionRecord({ agent_id: 'test', coveyCfg: loadConfig() });
   record.display = [
     { id: 'user-one', role: 'user', content: [{ type: 'text', text: '第一轮' }] },
     { id: 'reply-one', role: 'assistant', content: [{ type: 'text', text: '相同回答' }] }
@@ -1104,13 +1104,13 @@ await test('项目指令：仓库根目录与子目录逐级叠加，子目录�
   writeFileSync(join(root, 'AGENTS.md'), '全局规则：检查已有改动。');
   writeFileSync(join(child, 'AGENTS.md'), '本模块规则：运行专项检查。');
   const context = await loadProjectContext(child, { repoMapInject: false, changesAware: false });
-  const prompt = buildSystemPrompt({ basePrompt: 'Tora', projectContext: context });
+  const prompt = buildSystemPrompt({ basePrompt: 'Covey', projectContext: context });
   assert.ok(prompt.indexOf('全局规则') < prompt.indexOf('本模块规则'));
   assert.match(prompt, /\.\.\/\.\.\/AGENTS\.md/);
   assert.match(prompt, /本模块规则/);
   rmSync(root, { recursive: true, force: true });
 });
-await test('项目指令：TORA.md 注入 system prompt，默认角色 Covey 与 Tora 品牌区分', async () => {
+await test('项目指令：TORA.md 注入 system prompt，默认角色 Covey 与 Covey 品牌区分', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'tora-prompt-'));
   writeFileSync(join(dir, 'TORA.md'), '本项目规则：禁止使用 any 类型。');
   const origFetch = globalThis.fetch;
@@ -1672,7 +1672,7 @@ await test('系统提示词里出现「最近改动」段（模型才知道文�
   const dir = mkdtempSync(join(tmpdir(), 'tora-chg2-'));
   writeFileSync(join(dir, 'recent.js'), 'export const x = 1;\n');
   const ctx = await loadProjectContext(dir, loadConfig());
-  const p = buildSystemPrompt({ basePrompt: '你是 Tora', projectContext: ctx });
+  const p = buildSystemPrompt({ basePrompt: '你是 Covey', projectContext: ctx });
   assert.match(p, /最近改动/);
   assert.match(p, /recent\.js/);
   rmSync(dir, { recursive: true, force: true });
