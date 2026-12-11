@@ -42,8 +42,8 @@ test('全部界面语言有同一词条和数组结构，插值与代码片段�
       assert.ok(locale(name).settings.general.language[key], `${name} 缺少 ${option} 的语言名称`);
     }
     assert.ok(locale(name).languageDialog.search, `${name} 缺少语言搜索文案`);
-    assert.ok(locale(name).agentSection.desc.includes('Tora'), `${name} 的智能体说明仍使用旧名称`);
-    assert.ok(locale(name).agentSection.systemPromptPlaceholder.includes('Tora'), `${name} 的提示词说明仍使用旧名称`);
+    assert.ok(locale(name).agentSection.desc.includes('Covey'), `${name} 的智能体说明仍使用旧名称`);
+    assert.ok(locale(name).agentSection.systemPromptPlaceholder.includes('Covey'), `${name} 的提示词说明仍使用旧名称`);
   }
 });
 
