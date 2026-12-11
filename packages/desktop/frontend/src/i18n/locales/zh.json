@@ -229,110 +229,6 @@
     "error": "自动更新失败，请重试或前往官网下载。",
     "quit": "退出 Covey"
   },
-  "firstRun": {
-    "intro": {
-      "aria": "Covey 首次启动欢迎动画",
-      "welcome": "欢迎使用 Covey",
-      "headlineFirst": "让想法，",
-      "headlineSecond": "开始执行。",
-      "description": "接入你的模型，打开项目，开始对话。Covey 会陪你阅读、修改代码并完成任务。",
-      "hint": "下一步将带你熟悉主要功能",
-      "foot": "你的工作区，即将就绪。",
-      "logoAlt": "Covey Logo",
-      "enter": "开启体验",
-      "skip": "跳过动画"
-    },
-    "tour": {
-      "skip": "跳过引导",
-      "later": "稍后配置",
-      "next": "下一步",
-      "pauseSettings": "模型管理已打开。配置完成后关闭设置，引导会自动继续。",
-      "pauseFolder": "请选择项目文件夹；选完或关闭菜单后继续。",
-      "pausePermission": "查看或选择审批模式；关闭菜单后继续。",
-      "demoSend": "演示发送，不会真正提交",
-      "clickHint": "点击高亮控件继续",
-      "loading": "正在定位界面…",
-      "demoTag": "教学演示 · 不会执行真实命令",
-      "demoMessage": "请检查这个项目的构建脚本，先给出计划。",
-      "demoResponse": "Covey 会先理解任务，再请求必要的工具权限。你可以查看每一步并决定是否继续。",
-      "demoApprove": "允许本次（演示）",
-      "demoCheckpoint": "查看检查点（演示）",
-      "completeTitle": "准备好了，开始创造吧。",
-      "completeBody": "模型、文件夹与权限都能随时调整。遇到不确定的操作，先看过程，再决定是否继续。",
-      "startWorking": "进入 Covey",
-      "startAgain": "再看一次引导",
-      "steps": [
-        {
-          "chapter": "准备工作",
-          "title": "先选你自己的模型",
-          "body": "Covey 只使用你添加的模型。点击模型选择器，看看从哪里接入自己的服务。"
-        },
-        {
-          "chapter": "准备工作",
-          "title": "添加模型服务",
-          "body": "点击「添加模型」进入模型管理，选择服务商并填写模型信息。配置完成或暂时跳过后，引导会继续。"
-        },
-        {
-          "chapter": "准备工作",
-          "title": "划定项目范围",
-          "body": "点击文件夹按钮选择项目。Agent 会围绕你授权的工作区读取文件、修改代码和运行工具；也可以稍后再选。"
-        },
-        {
-          "chapter": "准备工作",
-          "title": "保持任务可控",
-          "body": "点击权限模式查看选项。第一次使用建议保留手动审批，高风险操作会停下来等你确认。"
-        },
-        {
-          "chapter": "开始任务",
-          "title": "把目标说具体",
-          "body": "点击输入框。写清要完成什么、不能碰什么，以及怎样算完成，比一句「帮我优化」更有效。"
-        },
-        {
-          "chapter": "开始任务",
-          "title": "发起第一项任务",
-          "body": "这里是发送按钮。接下来只演示执行流程，不会消耗模型额度，也不会发送真实消息。"
-        },
-        {
-          "chapter": "审查与回退",
-          "title": "每一步都由你把关",
-          "body": "这是权限确认的演示。先看清工具将做什么，再决定允许还是拒绝。"
-        },
-        {
-          "chapter": "审查与回退",
-          "title": "改错了也能回头",
-          "body": "检查点记录修改前的状态。真实回退前，请先核对将受影响的文件。"
-        },
-        {
-          "chapter": "拓展能力",
-          "title": "把好用的方法存成技能",
-          "body": "点击技能中心。你可以导入或安装可信技能，让重复的工作方式变成可复用流程。"
-        },
-        {
-          "chapter": "拓展能力",
-          "title": "在浏览器里验证成果",
-          "body": "点击内置浏览器。你和 Agent 可以在同一页面查看、调试并验证 Web 应用。"
-        },
-        {
-          "chapter": "拓展能力",
-          "title": "让重复工作按时发生",
-          "body": "点击自动化入口，为定期检查和整理任务设定计划，并查看每次运行结果。"
-        }
-      ]
-    }
-  },
-  "firstUseConsent": {
-    "title": "开始使用前，请确认以下事项",
-    "description": "请分别阅读并确认用户协议、隐私政策及跨境传输说明。未勾选全部项目之前，Covey 不会进入登录或工作区。",
-    "terms": "我已阅读并同意用户协议",
-    "readTerms": "查看用户协议",
-    "privacy": "我已阅读并了解隐私政策",
-    "readPrivacy": "查看隐私政策",
-    "crossBorder": "我单独同意跨境传输个人信息",
-    "crossBorderHint": "使用账号和云端功能时，必要信息可能传输至中国大陆境外。请先阅读具体范围和处理方式。",
-    "readCrossBorder": "查看跨境传输说明",
-    "decline": "暂不接受并退出",
-    "agree": "确认并继续"
-  },
   "sponsors": {
     "title": "本月赞助者名单",
     "description": "感谢本月在爱发电支持 Covey 的用户。这里仅展示赞助者昵称，不展示金额或其他账户信息。",
@@ -2449,6 +2345,52 @@
     "avatar": "头像",
     "avatarChoose": "选择头像",
     "avatarChange": "更换头像",
-    "avatarRequired": "注册需要上传一张头像。"
+    "avatarRequired": "注册需要上传一张头像。",
+    "passkey": {
+      "login": "使用通行密钥登录",
+      "loginTitle": "使用通行密钥登录",
+      "loginDescription": "已在浏览器中打开页面。用通行密钥完成验证后，会自动回到 Covey 并登录。",
+      "reopen": "重新打开浏览器页面",
+      "retry": "重试",
+      "promptTitle": "建议您添加通行密钥获得更好的体验",
+      "promptDescription": "通行密钥使用指纹、面容或设备密码登录，无需记住密码，也更不容易被钓鱼。以后登录时可直接使用通行密钥。",
+      "add": "添加通行密钥",
+      "later": "以后再说",
+      "dontAsk": "不再提示",
+      "waiting": "正在等待浏览器中完成…",
+      "waitingDescription": "已在浏览器中打开页面。按提示创建通行密钥，完成后会自动回到 Covey。",
+      "addedTitle": "通行密钥已添加",
+      "addedDescription": "以后登录 Covey 时，可以选择“使用通行密钥登录”。",
+      "done": "完成",
+      "errorSession": "为了安全，请重新登录后再添加通行密钥。",
+      "errorCanceled": "已取消。可以重试。",
+      "errorExpired": "请求已过期，请重试。",
+      "errorLimit": "最多可添加 10 个通行密钥。",
+      "errorFailed": "通行密钥验证失败，请重试。",
+      "codeDescription": "浏览器中已完成验证。如果没有自动回到 Covey，请输入浏览器页面上显示的代码。",
+      "code": "代码",
+      "codeWrong": "代码不正确，请检查后重新输入。",
+      "addTitle": "添加通行密钥",
+      "passwordDescription": "为了安全，请输入当前密码后再添加通行密钥。",
+      "password": "当前密码",
+      "continue": "继续",
+      "errorPassword": "密码不正确。",
+      "manageTitle": "通行密钥",
+      "manageDescription": "使用指纹、面容或设备密码登录，无需输入密码。",
+      "empty": "还没有通行密钥。",
+      "created": "添加于 {{date}}",
+      "lastUsed": "上次使用 {{date}}",
+      "neverUsed": "尚未使用",
+      "remove": "删除",
+      "removeTitle": "删除通行密钥？",
+      "removeDescription": "删除“{{name}}”后，将无法再用它登录 Covey。设备上保存的通行密钥需要在系统设置中另行删除。",
+      "removePassword": "为了安全，请输入当前密码以删除此通行密钥。",
+      "errorLoad": "无法加载通行密钥。",
+      "nativeDescription": "请在系统弹出的窗口中，用指纹、面容或设备密码完成验证。",
+      "nativeWaiting": "正在等待系统验证…",
+      "nativeWaitingDescription": "请在系统弹出的窗口中创建通行密钥，它会保存到你的 iCloud 钥匙串。"
+    },
+    "listSeparator": "、",
+    "crossBorder": "跨境传输说明"
   }
 }

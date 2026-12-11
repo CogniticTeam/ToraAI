@@ -6,7 +6,6 @@ import { hasFreshlyCreated } from '@/api/session';
 import { SubscriptionCelebrationNotice } from '@/components/dialog/SubscriptionCelebrationNotice';
 import { TokenMilestoneDialog } from '@/components/dialog/TokenMilestoneDialog';
 import { AppSidebar } from '@/components/layout/AppSidebar';
-import { FirstRunTour } from '@/components/onboarding/FirstRunTour';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 import { useMotionSettings } from '@/hooks/useMotionSettings';
 
@@ -62,7 +61,6 @@ export function AppLayout() {
 							<Outlet />
 						</motion.div>
 					</SidebarInset>
-					<FirstRunTour />
 					<TokenMilestoneDialog />
 					<SubscriptionCelebrationNotice />
 				</SidebarProvider>

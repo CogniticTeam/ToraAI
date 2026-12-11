@@ -18,7 +18,6 @@ import { useAccountPresence } from '@/components/auth/AccountPresence';
 import { EditionBadge } from '@/components/auth/LoginAnimation';
 import { NavHighlight } from '@/components/layout/NavHighlight';
 import { SessionListSection } from '@/components/layout/SessionListSection';
-import { FIRST_RUN_CLOSE_SETTINGS_EVENT, FIRST_RUN_SETTINGS_CLOSED_EVENT } from '@/components/onboarding/constants';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import {
 	DropdownMenu,
@@ -81,13 +80,7 @@ export function AppSidebar() {
 	const [settingsTab, setSettingsTab] = useState<SettingsSection>('general');
 	const handleSettingsOpenChange = useCallback((open: boolean) => {
 		setSettingsOpen(open);
-		if (!open) window.dispatchEvent(new Event(FIRST_RUN_SETTINGS_CLOSED_EVENT));
 	}, []);
-	useEffect(() => {
-		const close = () => handleSettingsOpenChange(false);
-		window.addEventListener(FIRST_RUN_CLOSE_SETTINGS_EVENT, close);
-		return () => window.removeEventListener(FIRST_RUN_CLOSE_SETTINGS_EVENT, close);
-	}, [handleSettingsOpenChange]);
 	const [accountName, setAccountName] = useState(() => getUsername() || getEmail()?.split('@')[0] || 'Covey');
 	const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
 	// 全局事件桥：任意页面 openSettings('model') → 此处打开设置窗口并定位板块
@@ -177,7 +170,7 @@ export function AppSidebar() {
 			{!nativeTitlebar && <SidebarHeader className="h-12 shrink-0 p-0">
 				<div data-testid="sidebar-brand" className={`app-drag flex h-12 items-center gap-2 pe-4 ${getWindowBridge()?.platform === 'darwin' && !fullscreen ? 'ps-24' : 'ps-4'}`}>
 					<img src="/icon.png" alt="" width={20} height={20} draggable={false} className="size-5 shrink-0 rounded-[5px]" />
-					<span className="font-serif text-[20px] font-medium tracking-[-0.015em] text-foreground">Covey</span>
+					<span className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">Covey</span>
 					<EditionBadge />
 				</div>
 			</SidebarHeader>}
@@ -251,13 +244,12 @@ export function AppSidebar() {
 							<ChevronDown className="size-4 text-muted-foreground" />
 						</SidebarMenuButton>
 					</DropdownMenuTrigger>
-					<DropdownMenuContent side="top" align="start" className="tora-account-menu w-64 p-1">
-						<DropdownMenuItem className="py-1 text-[13px]" onClick={() => setMessagesOpen(true)}>
+					<DropdownMenuContent side="top" align="start" className="tora-account-menu w-64">
+						<DropdownMenuItem onClick={() => setMessagesOpen(true)}>
 							<Mail /><span className="flex-1">{t('inbox.title')}</span>
 							{unread > 0 && <span className="text-xs text-muted-foreground">{unread}</span>}
 						</DropdownMenuItem>
 						<DropdownMenuItem
-							className="py-1 text-[13px]"
 							onClick={() => {
 								setSettingsTab('general');
 								setSettingsOpen(true);
@@ -266,19 +258,19 @@ export function AppSidebar() {
 							<Settings />
 							<span>{t('common.settings')}</span>
 						</DropdownMenuItem>
-						<DropdownMenuItem className="py-1 text-[13px]" data-testid="open-quota" onSelect={() => {
+						<DropdownMenuItem data-testid="open-quota" onSelect={() => {
 							setSettingsTab('quota');
 							setSettingsOpen(true);
 						}}>
 							<Gauge />
 							<span>{t('quotaSettings.viewQuota')}</span>
 						</DropdownMenuItem>
-						<DropdownMenuItem className="py-1 text-[13px]" onClick={() => setLanguageOpen(true)}>
+						<DropdownMenuItem onClick={() => setLanguageOpen(true)}>
 							<Languages />
 							<span>{t('settings.general.language.title')}</span>
 						</DropdownMenuItem>
 						<DropdownMenuSeparator />
-						<DropdownMenuItem className="py-1 text-[13px]" data-testid="account-sign-out" onSelect={() => void signOutAccount().catch(() => toast.error(t('common.error')))}>
+						<DropdownMenuItem data-testid="account-sign-out" onSelect={() => void signOutAccount().catch(() => toast.error(t('common.error')))}>
 							<LogOut />
 							<span>{t('settings.account.logout')}</span>
 						</DropdownMenuItem>

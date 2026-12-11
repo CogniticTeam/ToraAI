@@ -11,11 +11,11 @@ const buttonVariants = cva(
 		variants: {
 			variant: {
 				default:
-					'bg-foreground text-background hover:bg-foreground/85 active:bg-foreground/80',
+					'bg-primary text-primary-foreground hover:bg-[color-mix(in_oklab,var(--primary),#000_12%)] active:bg-[color-mix(in_oklab,var(--primary),#000_18%)]',
 				outline:
 					'border-border bg-transparent text-foreground hover:bg-accent aria-expanded:bg-accent',
 				secondary:
-					'bg-muted text-foreground hover:bg-accent aria-expanded:bg-accent',
+					'bg-muted text-foreground hover:bg-[color-mix(in_oklab,var(--muted),var(--foreground)_7%)] active:bg-[color-mix(in_oklab,var(--muted),var(--foreground)_11%)] aria-expanded:bg-[color-mix(in_oklab,var(--muted),var(--foreground)_7%)]',
 				ghost: 'hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground',
 				destructive:
 					'bg-destructive-soft text-destructive hover:bg-destructive-soft/80 focus-visible:ring-destructive',

@@ -1,8 +1,7 @@
 import { ChevronDown, UserRoundKey } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import type { PermissionMode } from '@/api/types';
-import { FIRST_RUN_CLOSE_PERMISSION_EVENT, FIRST_RUN_PERMISSION_CLOSED_EVENT, FIRST_RUN_PERMISSION_OPENED_EVENT } from '@/components/onboarding/constants';
 import { Button } from '@/components/ui/button';
 import {
 	DropdownMenu,
@@ -56,11 +55,6 @@ export function PermissionModeSelect({
 }: Props) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
-	useEffect(() => {
-		const close = () => setOpen(false);
-		window.addEventListener(FIRST_RUN_CLOSE_PERMISSION_EVENT, close);
-		return () => window.removeEventListener(FIRST_RUN_CLOSE_PERMISSION_EVENT, close);
-	}, []);
 
 	const selectedMode = PERMISSION_MODES.find((mode) => mode.value === value);
 	const displayLabel = selectedMode
@@ -69,10 +63,7 @@ export function PermissionModeSelect({
 			: value === 'dont_ask' ? 'permission-mode.dont_ask' : 'permission-mode.placeholder');
 
 	return (
-		<DropdownMenu modal={false} open={open} onOpenChange={(next) => {
-			setOpen(next);
-			window.dispatchEvent(new Event(next ? FIRST_RUN_PERMISSION_OPENED_EVENT : FIRST_RUN_PERMISSION_CLOSED_EVENT));
-		}}>
+		<DropdownMenu modal={false} open={open} onOpenChange={setOpen}>
 			<DropdownMenuTrigger asChild>
 				<Button
 					variant={composer ? 'ghost' : 'outline'}

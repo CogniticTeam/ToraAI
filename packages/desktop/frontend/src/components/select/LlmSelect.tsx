@@ -3,7 +3,6 @@ import { Ban, Box, Check, ChevronDown, ChevronRight, Plus, TriangleAlert } from 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import type { ChatModelConfig, CredentialView, ModelCard } from '@/api';
-import { FIRST_RUN_CLOSE_MODEL_EVENT } from '@/components/onboarding/constants';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ProviderIcon } from '@/components/ui/provider-icon';
@@ -208,14 +207,12 @@ export function LlmSelect({
 		await save({ ...value, parameters: parametersWithThinking(value.parameters, level) });
 	};
 
-	// Close on settings / onboarding events, and on any pointer down outside.
+	// Close when settings open, and on any pointer down outside.
 	useEffect(() => {
 		const closeForSettings = () => setPopOpen(false);
 		window.addEventListener(OPEN_SETTINGS_EVENT, closeForSettings);
-		window.addEventListener(FIRST_RUN_CLOSE_MODEL_EVENT, closeForSettings);
 		return () => {
 			window.removeEventListener(OPEN_SETTINGS_EVENT, closeForSettings);
-			window.removeEventListener(FIRST_RUN_CLOSE_MODEL_EVENT, closeForSettings);
 		};
 	}, []);
 	useEffect(() => {

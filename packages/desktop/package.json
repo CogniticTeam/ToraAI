@@ -7,9 +7,10 @@
   "scripts": {
     "start": "electron .",
     "build:ui": "npm run build --prefix frontend",
-    "dist:mac": "npm run build:ui && electron-builder --mac dmg zip --universal --publish never",
+    "build:native": "sh native/build.sh",
+    "dist:mac": "npm run build:ui && npm run build:native && electron-builder --mac dmg zip --universal --publish never",
     "dist:win": "npm run build:ui && electron-builder --win nsis --x64 --publish never",
-    "release:mac": "npm run build:ui && electron-builder --mac dmg zip --universal --publish always",
+    "release:mac": "npm run build:ui && npm run build:native && electron-builder --mac dmg zip --universal --publish always",
     "release:win": "npm run build:ui && electron-builder --win nsis --x64 --publish always"
   },
   "devDependencies": {
@@ -31,7 +32,8 @@
       "*.js",
       "*.cjs",
       "*.json",
-      "assets/**/*"
+      "assets/**/*",
+      "native/build/*.node"
     ],
     "extraResources": [
       {
@@ -47,6 +49,14 @@
         "to": "desktop/frontend/dist"
       }
     ],
+    "protocols": [
+      {
+        "name": "Covey",
+        "schemes": [
+          "covey"
+        ]
+      }
+    ],
     "mac": {
       "artifactName": "Tora-${version}-mac.${ext}",
       "target": [
@@ -58,7 +68,9 @@
       "hardenedRuntime": true,
       "entitlements": "assets/entitlements.mac.plist",
       "entitlementsInherit": "assets/entitlements.mac.inherit.plist",
-      "notarize": true
+      "notarize": true,
+      "provisioningProfile": "assets/covey-developer-id.provisionprofile",
+      "x64ArchFiles": "**/native/build/*.node"
     },
     "win": {
       "target": [
@@ -75,6 +87,9 @@
       "owner": "CogniticTeam",
       "repo": "ToraAI",
       "releaseType": "release"
-    }
+    },
+    "asarUnpack": [
+      "native/build/*.node"
+    ]
   }
 }

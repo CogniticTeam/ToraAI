@@ -229,110 +229,6 @@
     "error": "Automatic update failed. Retry or download from the official website.",
     "quit": "Quit Covey"
   },
-  "firstRun": {
-    "intro": {
-      "aria": "Covey first-launch welcome animation",
-      "welcome": "Welcome to Covey",
-      "headlineFirst": "Turn ideas",
-      "headlineSecond": "into action.",
-      "description": "Connect your model, open a project, and start a conversation. Covey helps you read and edit code and get work done.",
-      "hint": "A short guide will show you the essentials",
-      "foot": "Your workspace is almost ready.",
-      "logoAlt": "Covey Logo",
-      "enter": "Get started",
-      "skip": "Skip animation"
-    },
-    "tour": {
-      "skip": "Skip guide",
-      "later": "Set up later",
-      "next": "Next",
-      "pauseSettings": "Model management is open. Close Settings when you're done and the guide will continue.",
-      "pauseFolder": "Choose a project folder, or close the menu to continue.",
-      "pausePermission": "Review or select an approval mode, then close the menu to continue.",
-      "demoSend": "Simulate sending; nothing will be submitted",
-      "clickHint": "Click the highlighted control to continue",
-      "loading": "Finding the control…",
-      "demoTag": "Guided demo · no real command will run",
-      "demoMessage": "Check this project's build scripts and give me a plan first.",
-      "demoResponse": "Covey first understands the task, then asks for any tool permissions it needs. You can review each step and decide whether to continue.",
-      "demoApprove": "Allow this time (demo)",
-      "demoCheckpoint": "View checkpoint (demo)",
-      "completeTitle": "You're ready to create.",
-      "completeBody": "You can change your model, folder, and permissions at any time. Review uncertain actions before proceeding.",
-      "startWorking": "Enter Covey",
-      "startAgain": "Watch the guide again",
-      "steps": [
-        {
-          "chapter": "Get ready",
-          "title": "Choose your own model",
-          "body": "Covey uses models you add. Click the model picker to see where you connect your provider."
-        },
-        {
-          "chapter": "Get ready",
-          "title": "Add a model provider",
-          "body": "Click Add model to open model management. Choose a provider and enter your model details. The guide resumes when you finish or skip setup."
-        },
-        {
-          "chapter": "Get ready",
-          "title": "Set your project scope",
-          "body": "Click the folder control to choose a project. The Agent reads, edits, and runs tools within the workspace you authorize. You can do this later."
-        },
-        {
-          "chapter": "Get ready",
-          "title": "Stay in control",
-          "body": "Click the permission mode to see your options. Manual approval is a good starting point; higher-risk actions wait for your decision."
-        },
-        {
-          "chapter": "Start a task",
-          "title": "Describe a clear goal",
-          "body": "Click the message box. State what to achieve, what not to touch, and how you'll know it's done."
-        },
-        {
-          "chapter": "Start a task",
-          "title": "Start your first task",
-          "body": "This is the send button. The next steps only simulate execution: no model credits are used and no real message is sent."
-        },
-        {
-          "chapter": "Review and recover",
-          "title": "You approve each important step",
-          "body": "This is a permission-request demo. Read what a tool intends to do before allowing or denying it."
-        },
-        {
-          "chapter": "Review and recover",
-          "title": "Recover from a wrong turn",
-          "body": "Checkpoints record the state before changes. Review which files would be affected before a real restore."
-        },
-        {
-          "chapter": "Extend Covey",
-          "title": "Reuse workflows with skills",
-          "body": "Click Skills. Import or install trusted skills to make useful workflows repeatable."
-        },
-        {
-          "chapter": "Extend Covey",
-          "title": "Verify results in the browser",
-          "body": "Click the built-in browser. You and the Agent can inspect, debug, and verify a web app on the same page."
-        },
-        {
-          "chapter": "Extend Covey",
-          "title": "Schedule repetitive work",
-          "body": "Click Automations to schedule recurring checks or organization tasks and review each run."
-        }
-      ]
-    }
-  },
-  "firstUseConsent": {
-    "title": "Before you begin",
-    "description": "Please review and confirm the Terms of Service, Privacy Policy, and cross-border data transfer notice separately. Covey will not open sign-in or your workspace until all three are selected.",
-    "terms": "I have read and agree to the Terms of Service",
-    "readTerms": "Read the Terms of Service",
-    "privacy": "I have read and understood the Privacy Policy",
-    "readPrivacy": "Read the Privacy Policy",
-    "crossBorder": "I separately consent to cross-border transfer of my personal information",
-    "crossBorderHint": "When you use an account or cloud features, necessary information may be transferred outside mainland China. Please review the scope and handling details.",
-    "readCrossBorder": "Read the cross-border transfer notice",
-    "decline": "Decline and exit",
-    "agree": "Confirm and continue"
-  },
   "sponsors": {
     "title": "This month's supporters",
     "description": "Thank you to the users supporting Covey on Afdian this month. Only display names are shown, not amounts or account details.",
@@ -2425,7 +2321,53 @@
     "avatar": "Profile photo",
     "avatarChoose": "Choose photo",
     "avatarChange": "Change photo",
-    "avatarRequired": "A profile photo is required to sign up."
+    "avatarRequired": "A profile photo is required to sign up.",
+    "passkey": {
+      "login": "Sign in with a passkey",
+      "loginTitle": "Sign in with a passkey",
+      "loginDescription": "We opened a page in your browser. Verify with your passkey there and you'll come back to Covey signed in.",
+      "reopen": "Open the browser page again",
+      "retry": "Try again",
+      "promptTitle": "Add a passkey for a better experience",
+      "promptDescription": "Passkeys let you sign in with your fingerprint, face or device passcode. There's no password to remember, and they're much harder to phish. Next time, you can sign in with your passkey.",
+      "add": "Add a passkey",
+      "later": "Not now",
+      "dontAsk": "Don't ask again",
+      "waiting": "Waiting for the browser…",
+      "waitingDescription": "We opened a page in your browser. Follow the steps to create your passkey, then you'll come back to Covey.",
+      "addedTitle": "Passkey added",
+      "addedDescription": "Next time you sign in to Covey, choose “Sign in with a passkey”.",
+      "done": "Done",
+      "errorSession": "For your security, sign in again before adding a passkey.",
+      "errorCanceled": "Canceled. You can try again.",
+      "errorExpired": "The request expired. Please try again.",
+      "errorLimit": "You can add up to 10 passkeys.",
+      "errorFailed": "Passkey verification failed. Please try again.",
+      "codeDescription": "You verified in the browser. If Covey didn't come back on its own, enter the code shown on that page.",
+      "code": "Code",
+      "codeWrong": "That code isn't right. Check it and try again.",
+      "addTitle": "Add a passkey",
+      "passwordDescription": "For your security, enter your current password before adding a passkey.",
+      "password": "Current password",
+      "continue": "Continue",
+      "errorPassword": "Incorrect password.",
+      "manageTitle": "Passkeys",
+      "manageDescription": "Sign in with your fingerprint, face or device passcode instead of a password.",
+      "empty": "No passkeys yet.",
+      "created": "Added {{date}}",
+      "lastUsed": "last used {{date}}",
+      "neverUsed": "never used",
+      "remove": "Remove",
+      "removeTitle": "Remove passkey?",
+      "removeDescription": "After you remove “{{name}}”, it can no longer sign in to Covey. The copy saved on your device can be deleted in your system settings.",
+      "removePassword": "For your security, enter your current password to remove this passkey.",
+      "errorLoad": "Couldn't load your passkeys.",
+      "nativeDescription": "Use Touch ID, your face or your device password in the system window to continue.",
+      "nativeWaiting": "Waiting for the system window…",
+      "nativeWaitingDescription": "Create your passkey in the system window. It's saved to your iCloud Keychain."
+    },
+    "listSeparator": ", ",
+    "crossBorder": "Cross-border data notice"
   },
   "enforcement": {
     "title": "Account status and appeals",

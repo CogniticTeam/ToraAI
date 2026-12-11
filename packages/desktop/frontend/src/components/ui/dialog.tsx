@@ -140,6 +140,7 @@ function DialogDescription({
 
 export {
 	Dialog,
+	DialogPrimitive,
 	DialogClose,
 	DialogContent,
 	DialogDescription,

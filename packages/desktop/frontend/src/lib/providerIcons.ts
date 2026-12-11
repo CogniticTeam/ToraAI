@@ -2,9 +2,22 @@
 // 来源：simpleicons.org（SVG）+ 各官网 favicon/logo（PNG/ICO）
 // StepFun: Lobe Icons (MIT)；OpenAI: 官方品牌包。
 // Grok: Lobe Icons (MIT).
+// Baidu Qianfan, Spark, Baichuan, SenseNova, Mistral, Groq, Together, Fireworks, Cerebras, NVIDIA,
+// Cloudflare: Lobe Icons (@lobehub/icons-static-svg 1.107.0, MIT).
+import baichuan from '@/assets/providers/lobe-baichuan-color.svg';
+import baiducloud from '@/assets/providers/lobe-baiducloud-color.svg';
+import cerebras from '@/assets/providers/lobe-cerebras-color.svg';
+import cloudflare from '@/assets/providers/lobe-cloudflare-color.svg';
+import fireworks from '@/assets/providers/lobe-fireworks-color.svg';
 import gemini from '@/assets/providers/lobe-gemini-color.svg';
 import grok from '@/assets/providers/lobe-grok.svg';
+import groq from '@/assets/providers/lobe-groq.svg';
+import mistral from '@/assets/providers/lobe-mistral-color.svg';
+import nvidia from '@/assets/providers/lobe-nvidia-color.svg';
+import sensenova from '@/assets/providers/lobe-sensenova-color.svg';
+import spark from '@/assets/providers/lobe-spark-color.svg';
 import stepfun from '@/assets/providers/lobe-stepfun.svg';
+import together from '@/assets/providers/lobe-together-color.svg';
 import openai from '@/assets/providers/openai-black-monoblossom.svg';
 // Gemini: Lobe Icons (MIT)；Anthropic: Simple Icons (CC0)。
 import alibabacloud from '@/assets/providers/si-alibabacloud.svg';
@@ -49,4 +62,15 @@ export const PROVIDER_ICONS: Record<string, string> = {
 	hunyuan,
 	ppio,
 	ollama,
+	qianfan: baiducloud,
+	spark,
+	baichuan,
+	sensenova,
+	mistral,
+	groq,
+	together,
+	fireworks,
+	cerebras,
+	nvidia,
+	cloudflare,
 };

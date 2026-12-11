@@ -73,6 +73,18 @@ contextBridge.exposeInMainWorld('toraWindow', {
 		ipcRenderer.on('app:menu-command', handler);
 		return () => ipcRenderer.removeListener('app:menu-command', handler);
 	},
+	// System passkey sheet over this window (macOS release builds). null when unavailable.
+	passkeyNative: ipcRenderer.sendSync('passkey:native-available') ? {
+		run: (purpose, options) => ipcRenderer.invoke('passkey:native', purpose, options),
+	} : null,
+	// covey://passkey?flow=…&code=… from the browser passkey page.
+	onPasskeyReturn: (cb) => {
+		const handler = (_event, link) => cb(link);
+		ipcRenderer.on('passkey:return', handler);
+		const pending = ipcRenderer.sendSync('passkey:take-pending');
+		if (pending) queueMicrotask(() => cb(pending));
+		return () => ipcRenderer.removeListener('passkey:return', handler);
+	},
 });
 
 if (process.isMainFrame) {

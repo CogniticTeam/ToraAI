@@ -14,6 +14,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import './login-surface.css';
 
 import { BrandLogo, LogoLoader, SuccessCheck } from '@/components/auth/LoginAnimation';
+import { PasskeyPrompt } from '@/components/auth/PasskeyPrompt';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n/useI18n';
 import { getToken, delToken, delEmail } from '@/utils/authStore';
@@ -139,7 +140,7 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
     };
   }, [attempt, retry]);
 
-  if (phase === 'ok') return <>{children}</>;
+  if (phase === 'ok') return <>{children}<PasskeyPrompt /></>;
 
   return (
     <div className="app-wallpaper tora-auth-gate fixed inset-0 z-[100]">

@@ -6,7 +6,7 @@ import {createUIUpdateController} from './ui-update-controller.js';
 // 与浏览器打开完全同构。preload 在页面脚本执行前预置本地服务连接，首屏只加载一次。
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, Notification, safeStorage, shell, systemPreferences } from 'electron';
 import electronUpdater from 'electron-updater';
-import { join, dirname, basename } from 'node:path';
+import { join, dirname, basename, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, lstatSync } from 'node:fs';
@@ -20,10 +20,24 @@ import { createWindowIpc } from './window-ipc.js';
 import { createReleaseNotesService, releasePage, releaseVersion } from './release-notes.js';
 
 import { approveToraRegion, DEFAULT_TORA_SERVICE, detectToraCountry } from './regional-service.js';
+import { PASSKEY_SCHEME, parsePasskeyLink, passkeyLinkFromArgv } from './passkey-link.js';
+import { nativePasskeysAvailable, runNativePasskey } from './native-passkeys.js';
 
 app.setName(desktopStorageName(app.getPath('appData')));
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.exit(0);
+
+// covey://passkey links come back from the browser passkey page (see passkey-link.js).
+// In development the protocol is registered to this Electron binary plus the app path.
+if (gotLock) {
+  if (process.defaultApp && process.argv.length >= 2) app.setAsDefaultProtocolClient(PASSKEY_SCHEME, process.execPath, [resolve(process.argv[1])]);
+  else app.setAsDefaultProtocolClient(PASSKEY_SCHEME);
+  app.on('open-url', (event, url) => {
+    if (!url.toLowerCase().startsWith(`${PASSKEY_SCHEME}:`)) return;
+    event.preventDefault();
+    deliverPasskeyLink(parsePasskeyLink(url));
+  });
+}
 
 const regionalCache = join(app.getPath('userData'), 'regional-service.json');
 let storageEdition = null;
@@ -101,6 +115,17 @@ let clearBrowserDriver, setBrowserDriver, disconnectCodex;
 let voiceStatus, transcribeSamples;
 
 let win = null;
+// A link that arrives before the window has loaded waits here for the renderer to ask.
+let pendingPasskeyLink = null;
+function deliverPasskeyLink(link) {
+  if (!link) return;
+  if (win && !win.isDestroyed()) {
+    win.isMinimized() ? win.restore() : win.show();
+    win.focus();
+    if (!win.webContents.isLoading()) { win.webContents.send('passkey:return', link); return; }
+  }
+  pendingPasskeyLink = link;
+}
 let serverUrl = '';
 let localServer = null;
 let windowCreation = null;
@@ -951,8 +976,30 @@ function attachBrowserDriver(win) {
 
 // 单实例
 if (gotLock) {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, argv) => {
     if (win) { win.isMinimized() ? win.restore() : win.focus(); }
+    deliverPasskeyLink(passkeyLinkFromArgv(argv));
+  });
+  // Windows/Linux: a link can also be what started the app.
+  pendingPasskeyLink = passkeyLinkFromArgv(process.argv);
+  ipcMain.on('passkey:take-pending', event => {
+    event.returnValue = isMainWindowSender(event) ? pendingPasskeyLink : null;
+    if (event.returnValue) pendingPasskeyLink = null;
+  });
+  // In-app passkey sheet (macOS release builds); the renderer falls back to the browser otherwise.
+  ipcMain.on('passkey:native-available', event => {
+    event.returnValue = isMainWindowSender(event) && nativePasskeysAvailable(app);
+  });
+  let nativePasskeyBusy = false;
+  ipcMain.handle('passkey:native', async (event, purpose, options) => {
+    if (!isMainWindowSender(event) || !nativePasskeysAvailable(app)) return { ok: false, error: { code: 'failed', message: 'unavailable' } };
+    if (nativePasskeyBusy) return { ok: false, error: { code: 'failed', message: 'busy' } };
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    if (!owner) return { ok: false, error: { code: 'failed', message: 'no window' } };
+    nativePasskeyBusy = true;
+    try { return { ok: true, response: await runNativePasskey(owner, purpose, options) }; }
+    catch (error) { return { ok: false, error: { code: String(error?.code || 'failed'), message: String(error?.message || ''), nativeCode: Number(error?.nativeCode) || 0 } }; }
+    finally { nativePasskeyBusy = false; }
   });
 
   // webview 里的页面尝试弹新窗口（target="_blank"、window.open()）。

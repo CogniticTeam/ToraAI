@@ -70,7 +70,7 @@ function timeGreetingKey(hour: number) {
 function Greeting({ text }: { text: string }) {
 	return <h1
 		data-chat-greeting
-		className="relative mx-auto max-w-full font-serif text-[clamp(1.75rem,2.5vw,2.375rem)] font-normal leading-[1.2] tracking-[-0.01em] text-balance text-foreground [overflow-wrap:anywhere] motion-safe:animate-fade-up"
+		className="relative mx-auto max-w-full text-[clamp(1.5rem,2.1vw,1.875rem)] font-semibold leading-[1.25] tracking-[-0.02em] text-balance text-foreground [overflow-wrap:anywhere] motion-safe:animate-fade-up"
 	>
 		<span>{text}</span>
 	</h1>;

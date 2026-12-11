@@ -3,12 +3,10 @@ import { lazy, Suspense } from 'react';
 import { Toaster } from 'sonner';
 
 import { AccountPresence } from '@/components/auth/AccountPresence';
-import { FirstUseConsent } from '@/components/auth/FirstUseConsent';
 import { LogoLoader } from '@/components/auth/LoginAnimation';
 import { LoginGate } from '@/components/auth/LoginGate';
 import { RequiredUpdate } from '@/components/auth/RequiredUpdate';
 import { WindowDragRegion } from '@/components/layout/WindowDragRegion';
-import { FirstLaunchIntro } from '@/components/onboarding/FirstLaunchIntro';
 import {HotUIBridge,HotUIErrorBoundary} from '@/components/updates/HotUIBridge';
 import { queryClient } from '@/lib/query-client';
 
@@ -21,7 +19,7 @@ export default function App() {
 		<QueryClientProvider client={queryClient}>
 			<HotUIBridge />
 			<WindowDragRegion data-testid="global-window-drag-region" className="fixed inset-x-0 top-0 z-[200] h-4" />
-			<HotUIErrorBoundary><RequiredUpdate><FirstLaunchIntro><FirstUseConsent>
+			<HotUIErrorBoundary><RequiredUpdate>
 				<LoginGate>
 					{/* Wait for the startup session check before polling or opening account events. */}
 					<AccountPresence>
@@ -31,7 +29,7 @@ export default function App() {
 						</Suspense>
 					</AccountPresence>
 				</LoginGate>
-			</FirstUseConsent></FirstLaunchIntro></RequiredUpdate></HotUIErrorBoundary>
+			</RequiredUpdate></HotUIErrorBoundary>
 			<Toaster richColors position="top-right" />
 		</QueryClientProvider>
 	);
