@@ -7,6 +7,7 @@ final class CoveyPromptTests: XCTestCase {
         XCTAssertTrue(CoveyPrompt.base.contains("Your name is \"Covey\""))
         XCTAssertTrue(CoveyPrompt.base.contains("Covey is both the name of this application and your name"))
         XCTAssertTrue(CoveyPrompt.base.contains("honest about what you did and did not verify"))
+        XCTAssertTrue(CoveyPrompt.base.contains("Structure every reply as a lead paragraph followed by the body"))
         for term in ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "RepoMap", "Checkpoint", "Skills", "terminal", "desktop", "worktree", "filesystem"] {
             XCTAssertNil(CoveyPrompt.base.range(of: "\\b" + term + "\\b", options: [.regularExpression, .caseInsensitive]), term)
         }

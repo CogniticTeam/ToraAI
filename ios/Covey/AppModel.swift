@@ -1,5 +1,7 @@
 import Foundation
 import Combine
+import CryptoKit
+import UIKit
 
 @MainActor
 final class AppModel: ObservableObject {
@@ -101,6 +103,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var replyCompletion: ChatReplyCompletion?
     @Published private(set) var appleAccountLink: AppleAccountLink?
     @Published private(set) var account: AccountProfile?
+    /// Unread messages in the account inbox (`/account/messages`), for the Settings badge.
+    @Published var unreadMessages = 0
+    /// Chat-history sync with Covey for desktop (Settings → Sync).
+    @Published var historySync = HistorySyncViewState()
+    var historySyncRunning = false
+    private var historySyncDebounce: Task<Void, Never>?
     @Published private(set) var generationID: UUID?
     @Published private(set) var generatingMessageID: UUID?
 
@@ -332,6 +340,10 @@ final class AppModel: ObservableObject {
         if var current = conversation { current.webSearchEnabled = enabled; touch(&current); conversation = current; await save(current) }
     }
     var canSend: Bool {
+        if conversation?.isDesktopTask == true {
+            return canUseAccount && !isGenerating && !isVoiceBusy && storageError == nil && store != nil && historySync.joined
+                && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
         guard canUseAccount, !isBootstrapping, !isGenerating, !isAppleBusy, !isVoiceBusy, !isImportingAttachments, !isSigningOut, storageError == nil, conversation?.policyClosed != true, store != nil,
               (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draftAttachments.isEmpty),
               let model = selectedModel, model.allowed else { return false }
@@ -340,7 +352,7 @@ final class AppModel: ObservableObject {
         return reasoningEffort == nil || model.efforts.contains(reasoningEffort!)
     }
     var canRetry: Bool {
-        guard canUseAccount, !isGenerating, !isAppleBusy, storageError == nil, let model = selectedModel, model.allowed,
+        guard conversation?.isDesktopTask != true, canUseAccount, !isGenerating, !isAppleBusy, storageError == nil, let model = selectedModel, model.allowed,
               let message = conversation?.messages.last,
               reasoningEffort == nil || model.efforts.contains(reasoningEffort!) else { return false }
         guard mediaValidationError == nil, !isVoiceBusy, !isImportingAttachments else { return false }
@@ -1220,6 +1232,7 @@ final class AppModel: ObservableObject {
     }
 
     func sendDraft() {
+        if conversation?.isDesktopTask == true { sendToDesktopTask(); return }
         sendPreparedDraft()
     }
 
@@ -1335,8 +1348,28 @@ final class AppModel: ObservableObject {
         regenerateReply(id)
     }
 
+    /// A finished message can be removed from this device's copy of the conversation (and from the
+    /// copies it syncs to). It deletes the visible record only; nothing is sent to a server.
+    func canDeleteMessage(_ id: UUID) -> Bool {
+        guard !isGenerating, !isVoiceBusy, storageError == nil, store != nil,
+              let message = conversation?.messages.first(where: { $0.id == id }) else { return false }
+        return message.status != .streaming
+    }
+
+    /// Removes one message right away so the caller can animate it, then saves in the background.
+    @discardableResult
+    func deleteMessage(_ id: UUID) -> Bool {
+        guard canDeleteMessage(id), var updated = conversation,
+              let position = updated.messages.firstIndex(where: { $0.id == id }) else { return false }
+        updated.messages.remove(at: position)
+        touch(&updated)
+        conversation = updated
+        Task { await save(updated) }
+        return true
+    }
+
     func canEditUserMessage(_ id: UUID) -> Bool {
-        guard canUseAccount, !isGenerating, !isVoiceBusy, !isAppleBusy, !isImportingAttachments, storageError == nil,
+        guard conversation?.isDesktopTask != true, canUseAccount, !isGenerating, !isVoiceBusy, !isAppleBusy, !isImportingAttachments, storageError == nil,
               let model = selectedModel, model.allowed,
               reasoningEffort == nil || model.efforts.contains(reasoningEffort!),
               conversation?.messages.contains(where: { $0.id == id && $0.role == .user }) == true else { return false }
@@ -1400,7 +1433,7 @@ final class AppModel: ObservableObject {
     }
 
     func canRegenerateReply(_ id: UUID) -> Bool {
-        guard canUseAccount, !isGenerating, !isVoiceBusy, !isAppleBusy, !isImportingAttachments,
+        guard conversation?.isDesktopTask != true, canUseAccount, !isGenerating, !isVoiceBusy, !isAppleBusy, !isImportingAttachments,
               storageError == nil, let selected = selectedModel, selected.allowed,
               reasoningEffort == nil || selected.efforts.contains(reasoningEffort!),
               let current = conversation, let index = current.messages.firstIndex(where: { $0.id == id }),
@@ -1511,9 +1544,17 @@ final class AppModel: ObservableObject {
             let started = Date()
             do {
                 let url = try await accountDataService().accountEventsURL()
-                try await AccountEvents.listen(at: url) { [weak self] in
+                await refreshUnreadMessages()
+                await refreshHistorySyncStatus()
+                await synchronizeHistory()
+                try await AccountEvents.listen(at: url) { [weak self] type in
                     guard let self, identity == self.contextVersion else { return }
-                    await self.refreshAccount()
+                    switch type {
+                    case "account-changed": await self.refreshAccount()
+                    case "message-received", "messages-changed": await self.refreshUnreadMessages()
+                    case "sync-changed": await self.synchronizeHistory()
+                    default: break
+                    }
                 }
             } catch {
                 guard !Task.isCancelled, identity == contextVersion else { return }
@@ -1930,8 +1971,8 @@ final class AppModel: ObservableObject {
         let content = text
         let thought = reasoning
         if let id = generationID {
-            let rendered = generationConversation?.messages.first(where: { $0.id == assistantID })?.text.count ?? 0
-            generationLifecycle.received(id: id, characters: rendered + content.count)
+            let rendered = generationConversation?.messages.first(where: { $0.id == assistantID })?.text ?? ""
+            generationLifecycle.received(id: id, characters: rendered.count + content.count, text: rendered + content)
         }
         updateMessage(assistantID) { message in
             if !thought.isEmpty {
@@ -1988,8 +2029,18 @@ final class AppModel: ObservableObject {
 
     private func save(_ value: Conversation) async {
         guard let store else { return }
-        do { try await store.save(value); await loadHistory(reset: true) }
+        do { try await store.save(value); await loadHistory(reset: true); scheduleHistorySync() }
         catch { storageError = message(for: error) }
+    }
+
+    /// Local changes reach the other devices a few seconds after the last save.
+    func scheduleHistorySync() {
+        guard historySync.enabled else { return }
+        historySyncDebounce?.cancel()
+        historySyncDebounce = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            await self?.synchronizeHistory()
+        }
     }
 
     private func isCancellation(_ error: Error) -> Bool {
@@ -2846,5 +2897,300 @@ extension AppModel {
         guard value.owner == owner, !isGenerating, canUseAccount else { return }
         if let id = value.conversationID { await openConversation(id) } else { await newConversation() }
         draft = value.text; draftAttachments = value.attachments; sheet = nil; requestComposerFocus()
+    }
+}
+
+
+// MARK: - Chat-history sync with Covey for desktop
+
+struct HistorySyncViewState: Equatable {
+    struct Device: Equatable, Identifiable {
+        let id: String; let name: String; let platform: String; let trusted: Bool; let current: Bool; let code: String?
+    }
+    var enabled = false
+    var joined = false
+    var code = ""
+    var devices: [Device] = []
+    var bytes = 0
+    var limit = 0
+    var lastSync: Date?
+    var error: String?
+}
+
+extension AppModel {
+    private var historySyncDevice: String { "ios-" + preferences.deviceID.lowercased() }
+    private var historySyncOwnerKey: String {
+        Data(SHA256.hash(data: Data(owner.utf8))).base64URL.prefix(24).description
+    }
+    private var historySyncStateURL: URL {
+        URL.applicationSupportDirectory.appending(path: "Covey/history-sync/\(historySyncOwnerKey).json")
+    }
+    private func loadHistorySyncState() -> HistorySyncState {
+        (try? JSONDecoder().decode(HistorySyncState.self, from: Data(contentsOf: historySyncStateURL))) ?? HistorySyncState()
+    }
+    private func saveHistorySyncState(_ state: HistorySyncState) {
+        try? FileManager.default.createDirectory(at: historySyncStateURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(state).write(to: historySyncStateURL, options: [.atomic, .completeFileProtection])
+    }
+    /// The device's P-256 key and the account's sync key live in the Keychain, per account.
+    private func historySyncPrivateKey() throws -> P256.KeyAgreement.PrivateKey {
+        let name = "history-sync.device." + historySyncOwnerKey
+        if let saved = try credentials.string(for: name), let raw = Data(base64URL: saved),
+           let key = try? P256.KeyAgreement.PrivateKey(rawRepresentation: raw) { return key }
+        let key = P256.KeyAgreement.PrivateKey()
+        try credentials.set(key.rawRepresentation.base64URL, for: name)
+        return key
+    }
+    private func historySyncKey() -> Data? {
+        (try? credentials.string(for: "history-sync.key." + historySyncOwnerKey)).flatMap { $0 }.flatMap { Data(base64URL: $0) }
+    }
+    private func setHistorySyncKey(_ key: Data?) throws {
+        try credentials.set(key?.base64URL, for: "history-sync.key." + historySyncOwnerKey)
+    }
+    private func historySyncAPI() throws -> HistorySyncAPI {
+        let service = try accountSecurityService()
+        return HistorySyncAPI(client: client, baseURL: service.baseURL, token: service.token, device: historySyncDevice)
+    }
+
+    func refreshHistorySyncStatus() async {
+        let state = loadHistorySyncState()
+        var view = historySync
+        view.enabled = state.enabled
+        view.joined = state.enabled && historySyncKey() != nil
+        view.lastSync = state.lastSync
+        if let key = try? historySyncPrivateKey() { view.code = HistorySyncCrypto.pairingCode(HistorySyncCrypto.publicKey(key)) }
+        guard state.enabled, canUseAccount else { historySync = view; return }
+        do {
+            let remote = try await historySyncAPI().status()
+            view.bytes = remote.bytes; view.limit = remote.limit
+            view.devices = remote.devices.map { device in
+                .init(id: device.device_id, name: device.name, platform: device.platform, trusted: device.trusted,
+                      current: device.device_id == historySyncDevice, code: device.trusted ? nil : HistorySyncCrypto.pairingCode(device.public_key))
+            }
+            view.error = nil
+        } catch { view.error = error.localizedDescription }
+        historySync = view
+    }
+
+    /// Creates the account's sync space, or asks a device that already syncs to approve this one.
+    func enableHistorySync() async {
+        guard canUseAccount else { return }
+        do {
+            let api = try historySyncAPI()
+            let privateKey = try historySyncPrivateKey()
+            let publicKey = HistorySyncCrypto.publicKey(privateKey)
+            let name = UIDevice.current.name
+            let remote = try await api.status()
+            if !remote.enabled {
+                let key = HistorySyncCrypto.newSyncKey()
+                try await api.setup(publicKey: publicKey, keyCheck: HistorySyncCrypto.keys(key).keyCheck, name: name)
+                try setHistorySyncKey(key)
+            } else {
+                try await api.register(publicKey: publicKey, name: name)
+                if let key = historySyncKey(), HistorySyncCrypto.keys(key).keyCheck != remote.keyCheck { try setHistorySyncKey(nil) }
+            }
+            var state = HistorySyncState(); state.enabled = true
+            saveHistorySyncState(state)
+            await refreshHistorySyncStatus()
+            await synchronizeHistory()
+        } catch { historySync.error = error.localizedDescription }
+    }
+
+    func approveHistorySyncDevice(_ id: String) async {
+        do {
+            let api = try historySyncAPI()
+            guard let key = historySyncKey(), let target = try await api.status().devices.first(where: { $0.device_id == id }) else { return }
+            let privateKey = try historySyncPrivateKey()
+            let wrapped = try HistorySyncCrypto.wrap(key, privateKey: privateKey, targetPublicKey: target.public_key, targetDevice: target.device_id)
+            try await api.approve(target: target, wrapped: wrapped, senderKey: HistorySyncCrypto.publicKey(privateKey))
+        } catch { historySync.error = error.localizedDescription }
+        await refreshHistorySyncStatus()
+    }
+
+    func removeHistorySyncDevice(_ id: String) async {
+        do { try await historySyncAPI().remove(id) } catch { historySync.error = error.localizedDescription }
+        await refreshHistorySyncStatus()
+    }
+
+    /// Stops syncing on this iPhone; `erase` also deletes the encrypted copy for every device.
+    func disableHistorySync(erase: Bool) async {
+        do {
+            let api = try historySyncAPI()
+            if erase { try await api.reset() } else { try? await api.remove(historySyncDevice) }
+        } catch { historySync.error = error.localizedDescription }
+        try? setHistorySyncKey(nil)
+        saveHistorySyncState(HistorySyncState())
+        await refreshHistorySyncStatus()
+    }
+
+    /// A message for a task that runs in Covey for desktop: it is sent there, not to a model here.
+    func sendToDesktopTask() {
+        guard canSend, var current = conversation, current.isDesktopTask else { return }
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        var message = ChatMessage(role: .user, text: text)
+        message.syncFrom = "ios"; message.syncPending = true
+        current.messages.append(message)
+        touch(&current)
+        conversation = current
+        draft = ""
+        draftEpoch = UUID()
+        Task { await save(current); await synchronizeHistory() }
+    }
+
+    private func localHistoryRecords() async throws -> [String: HistorySyncRecord] {
+        var out: [String: HistorySyncRecord] = [:]
+        for value in try await exportConversationRecords(all: true) {
+            let conv = value.syncRemoteID ?? value.id.uuidString.lowercased()
+            out["c:\(conv)"] = HistorySyncRecord(t: "c", id: conv, title: value.title, origin: value.syncOrigin ?? "ios",
+                kind: value.isDesktopTask ? "task" : "chat", createdAt: HistorySyncRecord.string(value.createdAt), updatedAt: HistorySyncRecord.string(value.updatedAt))
+            for message in value.messages where message.role != .tool && message.status != .streaming {
+                guard !message.text.isEmpty || message.syncTools != nil else { continue }
+                let id = message.syncRemoteID ?? message.id.uuidString.lowercased()
+                out["m:\(conv):\(id)"] = HistorySyncRecord(t: "m", id: id, conv: conv, role: message.role.rawValue, text: String(message.text.prefix(60_000)),
+                    tools: message.syncTools, from: message.syncFrom ?? "ios", status: message.status == .failed ? "error" : nil,
+                    run: message.syncPending == true ? true : nil, createdAt: HistorySyncRecord.string(message.createdAt),
+                    updatedAt: HistorySyncRecord.string(message.createdAt))
+            }
+        }
+        return out
+    }
+
+    private func applyHistoryRecord(_ record: HistorySyncRecord) async throws {
+        guard let store else { return }
+        if record.t == "c" {
+            let id = historySyncUUID(record.id)
+            var value = try await store.load(id: id, owner: owner) ?? {
+                var created = Conversation(owner: owner, title: record.title ?? "", modelID: selectedChatModel?.id ?? selectedModelID ?? OfficialChatPolicy.selectionID)
+                created.id = id
+                created.createdAt = HistorySyncRecord.date(record.createdAt) ?? Date()
+                created.syncOrigin = record.origin == "desktop" ? "desktop" : nil
+                created.syncRemoteID = UUID(uuidString: record.id) == nil ? record.id : nil
+                return created
+            }()
+            if let title = record.title, !title.isEmpty { value.title = String(title.prefix(120)) }
+            value.updatedAt = max(value.updatedAt, HistorySyncRecord.date(record.updatedAt) ?? value.updatedAt)
+            try await store.save(value)
+            if conversation?.id == value.id, conversation?.messages.contains(where: { $0.status == .streaming }) != true { conversation = value }
+            return
+        }
+        guard record.t == "m", let conv = record.conv, var value = try await store.load(id: historySyncUUID(conv), owner: owner),
+              !value.messages.contains(where: { $0.status == .streaming }) else { return }
+        let localID = historySyncUUID(record.id)
+        let role: MessageRole = record.role == "assistant" ? .assistant : .user
+        if let index = value.messages.firstIndex(where: { $0.id == localID }) {
+            // Another device edited its own message; this device's own messages are never rewritten.
+            guard value.messages[index].syncFrom != nil, value.messages[index].syncFrom != "ios" || record.from == "ios",
+                  value.messages[index].text != (record.text ?? "") || value.messages[index].syncTools != record.tools else { return }
+            value.messages[index].text = record.text ?? ""
+            value.messages[index].syncTools = record.tools
+        } else {
+            var message = ChatMessage(role: role, text: record.text ?? "")
+            message.id = localID
+            message.createdAt = HistorySyncRecord.date(record.createdAt) ?? Date()
+            message.status = record.status == "error" ? .failed : .complete
+            message.syncRemoteID = UUID(uuidString: record.id) == nil ? record.id : nil
+            message.syncFrom = record.from ?? "desktop"
+            message.syncTools = record.tools
+            message.syncPending = record.run == true ? true : nil
+            value.messages.append(message)
+            value.messages.sort { $0.createdAt < $1.createdAt }
+        }
+        touch(&value)
+        try await store.save(value)
+        if conversation?.id == value.id { conversation = value }
+    }
+
+    private func applyHistoryTombstone(_ recordKey: String) async throws {
+        guard let store else { return }
+        let parts = recordKey.split(separator: ":", maxSplits: 2).map(String.init)
+        guard parts.count >= 2 else { return }
+        let conversationID = historySyncUUID(parts[1])
+        if parts[0] == "c" {
+            try await store.delete(id: conversationID, owner: owner)
+            if conversation?.id == conversationID { conversation = nil }
+            return
+        }
+        guard parts.count == 3, var value = try await store.load(id: conversationID, owner: owner),
+              !value.messages.contains(where: { $0.status == .streaming }) else { return }
+        let localID = historySyncUUID(parts[2])
+        guard value.messages.contains(where: { $0.id == localID }) else { return }
+        value.messages.removeAll { $0.id == localID }
+        touch(&value)
+        try await store.save(value)
+        if conversation?.id == value.id { conversation = value }
+    }
+
+    /// Pulls and applies other devices' changes, then pushes this iPhone's. Safe to call often.
+    func synchronizeHistory() async {
+        var state = loadHistorySyncState()
+        guard state.enabled, canUseAccount, !historySyncRunning, !isGenerating, store != nil else { return }
+        historySyncRunning = true
+        defer { historySyncRunning = false }
+        let identity = contextVersion
+        do {
+            let api = try historySyncAPI()
+            if historySyncKey() == nil {
+                guard let grant = try? await api.grant() else { await refreshHistorySyncStatus(); return }
+                let key = try HistorySyncCrypto.unwrap(grant.wrapped, privateKey: try historySyncPrivateKey(), senderPublicKey: grant.senderKey, device: historySyncDevice)
+                guard try await api.status().keyCheck == HistorySyncCrypto.keys(key).keyCheck else {
+                    historySync.error = L10n.text("同步密钥校验失败，请在已同步的设备上重新确认。"); return
+                }
+                try setHistorySyncKey(key)
+            }
+            guard let key = historySyncKey() else { return }
+            let keys = HistorySyncCrypto.keys(key)
+            // Pull.
+            var byID = Dictionary(uniqueKeysWithValues: state.records.map { ($0.value.id, $0.key) })
+            var applied = Set<String>()
+            while true {
+                let page = try await api.pull(since: state.since)
+                guard identity == contextVersion else { return }
+                for item in page.items {
+                    if item.deleted == true {
+                        if let recordKey = byID[item.id] {
+                            try await applyHistoryTombstone(recordKey)
+                            state.records[recordKey] = nil; byID[item.id] = nil
+                        }
+                        continue
+                    }
+                    guard let payload = item.payload, let record = try? keys.open(payload, id: item.id),
+                          keys.recordID(record.recordKey) == item.id else { continue }
+                    if state.records[record.recordKey]?.hash == record.digest { continue }
+                    try await applyHistoryRecord(record)
+                    state.records[record.recordKey] = .init(id: item.id, hash: record.digest)
+                    byID[item.id] = record.recordKey
+                    applied.insert(record.recordKey)
+                }
+                state.since = page.seq
+                if !page.more { break }
+            }
+            // Push: anything that differs from what was last exchanged, and tombstones for what is gone.
+            let local = try await localHistoryRecords()
+            for recordKey in applied { if let value = local[recordKey] { state.records[recordKey]?.hash = value.digest } }
+            var outgoing: [(String, HistorySyncAPI.Item, String?)] = []
+            let now = HistorySyncRecord.string(Date())
+            for (recordKey, value) in local where state.records[recordKey]?.hash != value.digest {
+                var stamped = value
+                stamped.updatedAt = now
+                let id = state.records[recordKey]?.id ?? keys.recordID(recordKey)
+                outgoing.append((recordKey, .init(id: id, payload: try keys.seal(stamped, id: id)), value.digest))
+            }
+            for (recordKey, known) in state.records where local[recordKey] == nil {
+                outgoing.append((recordKey, .init(id: known.id, deleted: true), nil))
+            }
+            for start in stride(from: 0, to: outgoing.count, by: 100) {
+                let slice = Array(outgoing[start..<min(start + 100, outgoing.count)])
+                try await api.push(slice.map(\.1))
+                for (recordKey, item, digest) in slice { state.records[recordKey] = digest.map { .init(id: item.id, hash: $0) } }
+            }
+            state.lastSync = Date()
+            saveHistorySyncState(state)
+            historySync.error = nil
+            if !applied.isEmpty { await loadHistory(reset: true) }
+        } catch {
+            saveHistorySyncState(state)
+            if !(error is CancellationError) { historySync.error = error.localizedDescription }
+        }
+        await refreshHistorySyncStatus()
     }
 }

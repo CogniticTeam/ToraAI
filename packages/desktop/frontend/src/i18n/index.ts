@@ -122,4 +122,20 @@ export async function setAppLanguage(language: string): Promise<void> {
 	}
 }
 
+/** True when no manual choice is saved, so the interface follows the system language. */
+export function isFollowingSystemLanguage(): boolean {
+	return typeof localStorage === 'undefined' || !normalizeLanguage(localStorage.getItem(LANGUAGE_PREFERENCE_KEY));
+}
+
+/** "Auto-detect": forget the manual choice and switch back to the system language. */
+export async function followSystemLanguage(): Promise<void> {
+	const next = getSystemLanguage();
+	await ensureLanguageResources(next);
+	await i18n.changeLanguage(next);
+	if (typeof localStorage !== 'undefined') {
+		localStorage.removeItem(LANGUAGE_PREFERENCE_KEY);
+		localStorage.removeItem('i18nextLng');
+	}
+}
+
 export default i18n;

@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n/useI18n';
 
 const INDEX_KEY = ['integration-plugin-indexes'] as const;
-const selectClass = 'h-9 min-w-0 rounded-lg border bg-background px-2 text-sm';
+const selectClass = 'h-8 min-w-0 rounded-lg border bg-background px-2 text-sm';
 export type DiscoveryTab = 'plugins' | 'apps' | 'mcp' | 'skills';
 
 export function DesktopDiscovery({ initial, installed, githubConnected, busy, onPreview, onMcp, onGithub, onSkills }: {

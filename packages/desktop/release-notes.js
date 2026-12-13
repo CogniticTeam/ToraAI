@@ -1,11 +1,12 @@
 export const RELEASES_API = 'https://api.github.com/repos/CogniticTeam/ToraAI/releases';
-export const RELEASES_PAGE = 'https://github.com/CogniticTeam/ToraAI/releases';
+// GitHub Releases are retired; notes come from the update feed and the page is the official site.
+export const RELEASES_PAGE = 'https://cogniticteam.com/products/tora/';
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 export const releaseVersion = value => {
   const version = String(value ?? '').replace(/^v/i, '');
   return VERSION.test(version) ? version : null;
 };
-export const releasePage = (version, tag = `v${version}`) => `${RELEASES_PAGE}/tag/${encodeURIComponent(tag)}`;
+export const releasePage = () => RELEASES_PAGE;
 
 /** The updater feed supplies HTML, whereas GitHub's REST body is Markdown. */
 export function updaterNotes(info = {}) {

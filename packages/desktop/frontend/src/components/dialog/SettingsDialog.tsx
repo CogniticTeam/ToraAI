@@ -11,6 +11,7 @@ import {
 import { Dialog as SettingsPrimitive } from 'radix-ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { HistorySyncSection } from './HistorySyncSection';
 import { normalizeProtocol, protocolsForProvider } from '../../../../../core/src/api-protocols.js';
 import { PROVIDER_PRESETS, type ProviderPreset } from '../../../../../core/src/provider-presets.js';
 import { codexApi, CODEX_PROVIDER } from '@/api/codex';
@@ -18,7 +19,7 @@ import { getDesktopPluginBridge } from '@/api/desktopPlugins';
 import { AccountSection } from '@/components/dialog/AccountSection';
 import { CodexSubscriptionView } from '@/components/dialog/CodexSubscriptionView';
 import { DesktopPluginSection } from '@/components/dialog/DesktopPluginSection';
-import { LanguageDialog } from '@/components/dialog/LanguageDialog';
+import { LanguagePopover } from '@/components/dialog/LanguagePopover';
 import { MemorySection } from '@/components/dialog/MemorySection';
 import { QuotaSection } from '@/components/dialog/QuotaSection';
 import { SubscriptionSection } from '@/components/dialog/SubscriptionSection';
@@ -32,7 +33,6 @@ import { AVAILABLE_MODELS_KEY } from '@/hooks/useAvailableModels';
 import { CHAT_WIDTHS, type ChatWidth, useChatWidth } from '@/hooks/useChatWidth';
 import { useTheme } from '@/hooks/useTheme';
 import type { ThemePreference } from '@/hooks/useTheme';
-import i18n, { LANGUAGE_OPTIONS, normalizeLanguage } from '@/i18n';
 import { useTranslation } from '@/i18n/useI18n';
 import { normalizeSettingsSection, type SettingsSection } from '@/lib/openSettings';
 import { PROVIDER_ICONS } from '@/lib/providerIcons';
@@ -48,7 +48,7 @@ import {
 	type SoundSettings,
 } from '@/lib/sound';
 import { getToken } from '@/utils/authStore';
-import { cloudFetch, syncLocalModelMirror } from '@/utils/modelSync';
+import { cloudFetch, localModelProtocol, rememberModelProtocol, syncLocalModelMirror } from '@/utils/modelSync';
 
 interface Props {
 	open: boolean;
@@ -355,6 +355,8 @@ export function ModelSection() {
 		setEditingId(item.id);
 		setFProvider(item.provider);
 		setFProtocol(normalizeProtocol(item.protocol || getProvider(item.provider)?.protocol));
+		// The cloud row has no protocol; use the one this device saved for the model.
+		if (!item.protocol) void localModelProtocol(item.id).then(protocol => { if (protocol) setFProtocol(normalizeProtocol(protocol)); });
 		setFModel(item.model);
 		setFKey('');
 		setFModels(item.model ? [item.model] : []);
@@ -375,6 +377,7 @@ export function ModelSection() {
 		setFErr(null);
 		try {
 			const visionValue = fVision === 'auto' ? null : fVision === 'on';
+			rememberModelProtocol(fDef.key, effBaseURL, selected.length ? selected : [single], fProtocol);
 			if (editingId) {
 				// 编辑单条：走云端 PATCH
 				const payload: Record<string, unknown> = { model: single, baseURL: effBaseURL, protocol: fProtocol, vision: visionValue };
@@ -527,7 +530,7 @@ export function ModelSection() {
 							onChange={(e) => setFKey(e.target.value)}
 						onBlur={() => effBaseURL && fetchModelList()}
 						placeholder={editingId && !fKey ? t('modelSection.form.apiKeyKeepEmpty') : t('modelSection.form.apiKeyPlaceholder')}
-						className="mt-2 h-10 w-full rounded-lg border border-input bg-muted px-3 text-sm outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring"
+						className="mt-2 h-8 w-full rounded-lg border border-input bg-muted px-3 text-sm outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring"
 					/>
 				</div>
 			)}
@@ -582,7 +585,7 @@ export function ModelSection() {
 					value={fModel}
 					onChange={(e) => setFModel(e.target.value)}
 					placeholder={fLoading ? t('modelSection.form.fetchingModels') : t('modelSection.form.modelInputPlaceholder')}
-					className="mt-2 h-10 w-full rounded-lg border border-input bg-muted px-3 text-sm outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring"
+					className="mt-2 h-8 w-full rounded-lg border border-input bg-muted px-3 text-sm outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring"
 				/>
 					{fLoading && (
 						<div className="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -616,7 +619,7 @@ export function ModelSection() {
 										}}
 										readOnly={!baseURLEditable}
 										placeholder="https://your-host/v1"
-										className="mt-1.5 h-10 w-full rounded-lg border border-input bg-muted px-3 text-sm outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring read-only:opacity-70"
+										className="mt-1.5 h-8 w-full rounded-lg border border-input bg-muted px-3 text-sm outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring read-only:opacity-70"
 									/>
 								</div>
 								<div>
@@ -1478,9 +1481,7 @@ export function SettingsDialog({ open, onOpenChange, initialTab = 'general', onI
 	const [section, setSection] = useState<Section>(() => normalizeSettingsSection(initialTab));
 	const [navQuery, setNavQuery] = useState('');
 
-	const [languageOpen, setLanguageOpen] = useState(false);
 	const { width: chatWidth, setWidth: setChatWidth } = useChatWidth();
-	const currentLanguage = LANGUAGE_OPTIONS.find(option => option.value === normalizeLanguage(i18n.language));
 	const [confirmWipe, setConfirmWipe] = useState(false);
 	const [wiping, setWiping] = useState(false);
 	const [wipeError, setWipeError] = useState<string | null>(null);
@@ -1504,7 +1505,6 @@ export function SettingsDialog({ open, onOpenChange, initialTab = 'general', onI
 	useEffect(() => {
 		if (!open) return;
 		setSection(normalizeSettingsSection(initialTab));
-		setLanguageOpen(false);
 		setConfirmWipe(false);
 		setWipeError(null);
 		setUpdateMessage(null);
@@ -1687,7 +1687,7 @@ export function SettingsDialog({ open, onOpenChange, initialTab = 'general', onI
 								<button
 									type="button"
 									className={
-										'flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors duration-150 ' +
+										'flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors duration-150 ' +
 										(section === key
 											? 'bg-accent text-foreground'
 											: 'text-foreground/90 hover:bg-accent/70')
@@ -1753,9 +1753,7 @@ export function SettingsDialog({ open, onOpenChange, initialTab = 'general', onI
 								/>
 							</Row>
 							<Row title={t('settings.general.language.title')} description={t('settings.general.language.desc')}>
-								<Button type="button" variant="outline" onClick={() => setLanguageOpen(true)} aria-label={t('languageDialog.title')}>
-									{currentLanguage?.nativeName ?? t('languageDialog.title')}
-								</Button>
+								<LanguagePopover />
 									</Row>
 									<SoundSection />
 								</div>
@@ -1804,6 +1802,7 @@ export function SettingsDialog({ open, onOpenChange, initialTab = 'general', onI
 								<h3 className="text-lg font-semibold">{t('settings.data.title')}</h3>
 								<div className="mt-2 text-xs text-muted-foreground">{t('settings.data.subtitle')}</div>
 								<div className="mt-3 space-y-3">
+									<HistorySyncSection />
 									{onImportSessions&&<Row title={t('sessionImport.title')} description={t('sessionImport.description')}>
 										<Button type="button" variant="outline" size="sm" data-testid="open-session-import" onClick={onImportSessions}>{t('sessionImport.title')}</Button>
 									</Row>}
@@ -1958,7 +1957,6 @@ export function SettingsDialog({ open, onOpenChange, initialTab = 'general', onI
 		</div>
 		</SettingsPrimitive.Content>
 		</SettingsPrimitive.Portal>
-		{open && languageOpen && <LanguageDialog onClose={() => setLanguageOpen(false)} />}
 		</SettingsPrimitive.Root>
 	);
 }

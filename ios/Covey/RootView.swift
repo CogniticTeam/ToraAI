@@ -9,6 +9,7 @@ struct RootView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var push = PushNotifications.shared
+    @ObservedObject private var updateGate = AppUpdateGate.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -135,6 +136,16 @@ struct RootView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await push.refresh() } }
+        }
+        // Forced update: checked at launch and on every return to the foreground.
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            await updateGate.check(serviceBases: AppUpdateGate.serviceBases(active: model.activeServiceURL))
+        }
+        .background {
+            AppUpdateWindowAnchor(requirement: updateGate.requirement)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
         .task(id: model.speechInputProvider.rawValue + model.speechLocale) {
             guard model.speechInputProvider == .onDevice else { model.localSpeechReady = false; return }

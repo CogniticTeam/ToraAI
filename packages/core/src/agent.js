@@ -1583,7 +1583,7 @@ async function _runAgentImpl(opts, ch, state) {
     const record = (c, res) => {
       recordToolMessage(c.providerCall, c.tc.function?.name, res);
       emit({ type: 'tool-result', id: c.tc.id, name: canonicalToolName(c.tc.function?.name), ok: res.ok,
-        result: res.result, durationMs: res.durationMs, meta: res.meta ?? undefined, verificationEvent: res.verificationEvent });
+        result: res.result, durationMs: res.durationMs, meta: res.meta ?? undefined, verificationEvent: res.verificationEvent, image: res.image ?? undefined });
     };
     if (canParallel) {
       const results = await Promise.all(calls.map(async c => ({ c, res: await executeTool(c.tc, c.args, c.argumentError) })));
@@ -1612,7 +1612,7 @@ async function _runAgentImpl(opts, ch, state) {
       } }),
     });
     opts.onHistoryUpdate?.('append');
-    emit({ type: 'tool-result', id: tc.id, name, ok: res.ok, result: res.result, durationMs: res.durationMs, meta: res.meta ?? undefined, verificationEvent: res.verificationEvent });
+    emit({ type: 'tool-result', id: tc.id, name, ok: res.ok, result: res.result, durationMs: res.durationMs, meta: res.meta ?? undefined, verificationEvent: res.verificationEvent, image: res.image ?? undefined });
   }
 
   async function runUntilCandidate() {

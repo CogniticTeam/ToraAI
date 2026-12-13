@@ -36,9 +36,9 @@
 }
 .language-picker-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:24px; }
 .language-picker-heading h2 { margin:0; font-size:22px; line-height:28px; font-weight:500; text-align:start; }
-.language-picker-heading button { display:flex; align-items:center; justify-content:center; width:32px; height:32px; flex-shrink:0; border-radius:6px; }
+.language-picker-heading button { display:flex; align-items:center; justify-content:center; width:32px; height:32px; flex-shrink:0; border-radius:9px; }
 .language-picker-panel button { border:0; background:transparent; color:inherit; cursor:pointer; }
-.language-picker-panel > input { box-sizing:border-box; width:100%; color:var(--picker-fg); background:var(--picker-surface); border:1px solid var(--picker-border); border-radius:8px; padding:12px 16px; font-size:16px; line-height:24px; margin-bottom:12px; outline:none; }
+.language-picker-panel > input { box-sizing:border-box; width:100%; color:var(--picker-fg); background:var(--picker-surface); border:1px solid var(--picker-border); border-radius:12px; padding:12px 16px; font-size:16px; line-height:24px; margin-bottom:12px; outline:none; }
 .language-picker-panel > input::placeholder { color:var(--picker-muted); }
 .language-picker-panel > input:focus-visible { border-color:var(--picker-muted); }
 .language-picker-panel button:focus-visible { outline:2px solid var(--picker-fg); outline-offset:-2px; }
@@ -46,7 +46,7 @@
 .language-picker-option-name { display:flex; align-items:center; gap:8px; min-width:0; }
 .language-picker-option-name > span { min-width:0; }
 .language-picker-region { display:inline-block; white-space:nowrap; }
-.language-picker-list button { display:flex; align-items:center; justify-content:space-between; gap:16px; text-align:start; font-size:15px; line-height:24px; padding:10px 12px; border-radius:6px; }
+.language-picker-list button { display:flex; align-items:center; justify-content:space-between; gap:16px; text-align:start; font-size:15px; line-height:24px; padding:10px 12px; border-radius:9px; }
 .language-picker-list button:hover,.language-picker-list button[aria-pressed=true],.language-picker-heading button:hover { background:var(--picker-hover); }
 .language-picker-list button:disabled { cursor:wait; opacity:.6; }
 .language-picker-panel > p { font-size:13px; line-height:20px; margin-top:16px; color:var(--picker-muted); }

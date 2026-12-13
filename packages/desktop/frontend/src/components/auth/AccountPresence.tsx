@@ -3,9 +3,13 @@ import { toast } from 'sonner';
 
 import {EnforcementPanel,type EnforcementState} from './EnforcementPanel';
 import { useTranslation } from '@/i18n/useI18n';
+import { registerDesktopDevice } from '@/lib/accountDevices';
 import { systemMessageNotificationsEnabled } from '@/lib/systemNotifications';
 import { clearAll, getToken } from '@/utils/authStore';
 import { cloudApi, cloudFetch } from '@/utils/modelSync';
+
+/** Token whose session already recorded this install as a device. */
+let registeredDeviceToken: string | null = null;
 
 export type AccountSubscriptionStatus = {
   accountKey: string;
@@ -80,6 +84,8 @@ export function AccountPresence({ children,pollOnly=false }: { children: React.R
         // 主进程独立向服务器确认，暂停正在运行的任务并阻止新任务。
         void desktop?.refreshAccount?.();
         if(pollOnly)return;
+        // Lists this install on the account's device page (shared with iOS).
+        if (registeredDeviceToken !== token) { registeredDeviceToken = token; void registerDesktopDevice().catch(() => { registeredDeviceToken = null; }); }
         const messages = await cloudFetch('/account/messages?platform=desktop', { signal: controller.signal });
         if (messages.ok) {
           const data = await messages.json();

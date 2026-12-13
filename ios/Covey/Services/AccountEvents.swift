@@ -1,12 +1,13 @@
 import Foundation
 
 /// The account's live event stream (`/account/events`). The server sends `account-changed` when an
-/// administrator or automatic enforcement bans or restores the account.
+/// administrator or automatic enforcement bans or restores the account, and `message-received` /
+/// `messages-changed` when the inbox changes.
 enum AccountEvents {
     private struct Event: Decodable { let type: String }
 
-    /// Returns when the connection closes; throws if it fails. Calls `onChange` for each account change.
-    static func listen(at url: URL, onChange: @escaping @MainActor () async -> Void) async throws {
+    /// Returns when the connection closes; throws if it fails. Calls `onEvent` with each event's type.
+    static func listen(at url: URL, onEvent: @escaping @MainActor (String) async -> Void) async throws {
         let session = URLSession(configuration: .ephemeral)
         let socket = session.webSocketTask(with: url)
         socket.resume()
@@ -26,7 +27,7 @@ enum AccountEvents {
             while !Task.isCancelled {
                 guard case .string(let text) = try await socket.receive(),
                       let event = try? JSONDecoder().decode(Event.self, from: Data(text.utf8)) else { continue }
-                if event.type == "account-changed" { await onChange() }
+                await onEvent(event.type)
             }
         } onCancel: {
             socket.cancel(with: .goingAway, reason: nil)

@@ -54,7 +54,7 @@
 .tora-auth-mark{display:block;margin:0 auto 24px;width:44px;height:44px}.tora-auth-form .tora-auth-description{margin:-12px 0 32px;font-size:15px;line-height:1.65;color:var(--auth-muted);overflow-wrap:anywhere;text-wrap:balance}
 .tora-auth-primary,.tora-auth-secondary{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:56px;padding:14px 22px;margin-top:16px;border-radius:999px;font-size:15px;font-weight:550;line-height:1.4;cursor:pointer;transition:opacity 150ms ease-out,background 150ms ease-out}
 .tora-auth-primary{color:var(--auth-button-text);background:var(--auth-button)}.tora-auth-secondary{border:1px solid var(--auth-line);background:transparent;color:var(--auth-ink)}.tora-auth-primary:hover{opacity:.88}.tora-auth-secondary:hover{background:color-mix(in srgb,var(--auth-ink) 5%,transparent)}.tora-auth-secondary>svg{width:18px;height:18px}.tora-auth-form button:disabled{opacity:.45;cursor:default}.tora-auth-form button:focus-visible,.tora-auth-form a:focus-visible{outline:2px solid var(--auth-ink);outline-offset:4px}
-.tora-auth-link{color:var(--auth-ink);font-size:14px;line-height:1.5;text-decoration:underline;text-underline-offset:3px;border-radius:4px}.tora-auth-entry-register{display:block;margin:24px auto 0;color:var(--auth-muted)}
+.tora-auth-link{color:var(--auth-ink);font-size:14px;line-height:1.5;text-decoration:underline;text-underline-offset:3px;border-radius:6px}.tora-auth-entry-register{display:block;margin:24px auto 0;color:var(--auth-muted)}
 .tora-auth-field{position:relative;display:flex;align-items:center;min-height:58px;margin-block:16px;border:1px solid var(--auth-line);border-radius:999px;text-align:start}.tora-auth-field>span{position:absolute;inset-block-start:-9px;inset-inline-start:20px;padding-inline:4px;background:var(--auth-bg);font-size:12px;line-height:18px;color:var(--auth-muted);opacity:0;pointer-events:none}.tora-auth-field:has(input:focus)>span,.tora-auth-field:has(input:not(:placeholder-shown))>span{opacity:1}.tora-auth-field:has(input:focus){border-color:var(--auth-ink)}.tora-auth-field input{width:100%;min-width:0;min-height:56px;padding:16px 22px;border:0;border-radius:999px;background:transparent;color:var(--auth-ink);font-size:15px;outline:none}.tora-auth-field input::placeholder{color:var(--auth-muted)}.tora-auth-field:has(.tora-auth-eye) input{padding-inline-end:54px}
 .tora-auth-eye{position:absolute;inset-inline-end:14px;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;color:var(--auth-ink)}.tora-auth-eye>svg{width:20px;height:20px}
 .tora-auth-identity{position:relative;display:flex;align-items:center;gap:12px;border:1px solid var(--auth-line);border-radius:999px;padding:17px 22px;margin:16px 0;font-size:14px;text-align:start}.tora-auth-identity>span:not(.tora-auth-identity-label){min-width:0;flex:1;overflow-wrap:anywhere}.tora-auth-identity-label{position:absolute;inset-block-start:-9px;inset-inline-start:20px;background:var(--auth-bg);padding-inline:4px;color:var(--auth-muted);font-size:12px}.tora-auth-identity>button{flex-shrink:0;font-size:13px;text-decoration:underline;text-underline-offset:3px}
@@ -132,14 +132,14 @@
 .tora-auth-flow{--auth-bg:#fff;--auth-page:#f5f6f8;--auth-ink:#1f2329;--auth-muted:#646a73;--auth-line:#d0d3d9;--auth-hair:#e5e6eb;--auth-button:#2563eb;--auth-button-hover:#1d4ed8;--auth-button-text:#fff;background:var(--auth-page);padding:clamp(72px,12vh,128px) 24px 40px}
 .dark .tora-auth-flow,.dark .tora-auth-flow[data-entry=true]{--auth-bg:#1f2023;--auth-page:#141517;--auth-ink:#ebecee;--auth-muted:#9a9fa7;--auth-line:#3a3c41;--auth-hair:#2e3034;--auth-button:#3b82f6;--auth-button-hover:#2563eb;--auth-button-text:#fff}
 .tora-auth-flow[data-entry=true]{padding-block:72px 40px}
-.tora-auth-form{max-width:400px;padding:36px 36px 28px;border:1px solid var(--auth-hair);border-radius:12px;background:var(--auth-bg);box-shadow:0 1px 2px rgb(15 23 42/.04),0 12px 32px -20px rgb(15 23 42/.18);text-align:start}
+.tora-auth-form{max-width:400px;padding:36px 36px 28px;border:1px solid var(--auth-hair);border-radius:16px;background:var(--auth-bg);box-shadow:0 1px 2px rgb(15 23 42/.04),0 12px 32px -20px rgb(15 23 42/.18);text-align:start}
 .dark .tora-auth-form{box-shadow:0 16px 40px -24px rgb(0 0 0/.7)}
 .tora-auth-form h1{margin:0 0 8px;font-size:22px;font-weight:600;line-height:1.35;letter-spacing:-.01em}
 .tora-auth-form h1+*:not(.tora-auth-description){margin-top:24px}
 .tora-auth-form .tora-auth-description{margin:0 0 24px;font-size:14px;line-height:1.6;text-wrap:pretty}
-.tora-auth-mark{width:36px;height:36px;margin:0 0 20px;border-radius:8px}
+.tora-auth-mark{width:36px;height:36px;margin:0 0 20px;border-radius:12px}
 .tora-auth-passkey-mark{width:32px;height:32px;margin:0 0 20px}
-.tora-auth-primary,.tora-auth-secondary{min-height:40px;padding:8px 16px;margin-top:12px;border-radius:8px;font-size:14px;font-weight:500;gap:8px}
+.tora-auth-primary,.tora-auth-secondary{min-height:36px;padding:6px 14px;margin-top:12px;border-radius:12px;font-size:14px;font-weight:500;gap:8px}
 .tora-auth-primary{background:var(--auth-button);color:var(--auth-button-text)}
 .tora-auth-primary:hover:not(:disabled){opacity:1;background:var(--auth-button-hover)}
 .tora-auth-secondary{border-color:var(--auth-line);background:var(--auth-bg)}
@@ -148,14 +148,14 @@
 @media(hover:hover){.tora-auth-primary:hover:not(:disabled),.tora-auth-secondary:hover:not(:disabled){transform:none;box-shadow:none}}
 .tora-auth-primary:active:not(:disabled),.tora-auth-secondary:active:not(:disabled){transform:none}
 .tora-auth-primary:focus-visible,.tora-auth-secondary:focus-visible{outline:2px solid color-mix(in srgb,var(--auth-button) 55%,transparent);outline-offset:2px}
-.tora-auth-field{min-height:40px;margin-block:12px 0;border-radius:8px;border-color:var(--auth-line);background:var(--auth-bg)}
-.tora-auth-field input{min-height:38px;padding:8px 12px;border-radius:8px;font-size:14px}
+.tora-auth-field{min-height:36px;margin-block:12px 0;border-radius:12px;border-color:var(--auth-line);background:var(--auth-bg)}
+.tora-auth-field input{min-height:34px;padding:6px 12px;border-radius:12px;font-size:14px}
 .tora-auth-field:has(.tora-auth-eye) input{padding-inline-end:44px}
 .tora-auth-field>span{inset-inline-start:9px;inset-block-start:-9px;background:var(--auth-bg)}
 .tora-auth-field:has(input:focus){border-color:var(--auth-button);box-shadow:0 0 0 3px color-mix(in srgb,var(--auth-button) 16%,transparent)}
-.tora-auth-eye{inset-inline-end:8px;width:28px;height:28px;border-radius:6px;color:var(--auth-muted)}
+.tora-auth-eye{inset-inline-end:8px;width:28px;height:28px;border-radius:9px;color:var(--auth-muted)}
 .tora-auth-eye>svg{width:17px;height:17px}
-.tora-auth-identity{border-radius:8px;padding:10px 12px;margin:12px 0;font-size:14px;background:color-mix(in srgb,var(--auth-ink) 3%,var(--auth-bg));border-color:var(--auth-hair)}
+.tora-auth-identity{border-radius:12px;padding:10px 12px;margin:12px 0;font-size:14px;background:color-mix(in srgb,var(--auth-ink) 3%,var(--auth-bg));border-color:var(--auth-hair)}
 .tora-auth-identity-label{inset-inline-start:9px}
 .tora-auth-forgot{margin:10px 0 4px;font-size:13px}
 .tora-auth-link{color:var(--auth-button);text-decoration:none;font-size:13px}
@@ -165,13 +165,13 @@
 .tora-auth-switch{margin:20px 0 0;font-size:13px;text-align:center}
 .tora-auth-entry-register{display:block;margin:20px 0 0;color:var(--auth-muted)}
 .tora-auth-resend{display:block;margin:16px auto 0}
-.tora-auth-password-rule{margin:12px 0;padding:10px 12px;border-radius:8px;border-color:var(--auth-hair);font-size:12px}
-.tora-auth-error{margin:12px 0 0;padding:8px 12px;border-radius:8px;background:color-mix(in srgb,var(--destructive) 8%,var(--auth-bg));font-size:13px}
+.tora-auth-password-rule{margin:12px 0;padding:10px 12px;border-radius:12px;border-color:var(--auth-hair);font-size:12px}
+.tora-auth-error{margin:12px 0 0;padding:8px 12px;border-radius:12px;background:color-mix(in srgb,var(--destructive) 8%,var(--auth-bg));font-size:13px}
 .tora-auth-notice{font-size:13px}
 .tora-auth-legal{margin:24px -36px -28px;padding:14px 36px;border-top:1px solid var(--auth-hair);font-size:12px;line-height:1.6;text-align:center;border-radius:0 0 12px 12px;background:color-mix(in srgb,var(--auth-ink) 2%,var(--auth-bg))}
 .tora-auth-legal a{color:var(--auth-ink);text-decoration:none}
 .tora-auth-legal a:hover{text-decoration:underline}
-.tora-auth-language,.tora-auth-back{inset-block-start:20px;min-height:32px;padding:6px 10px;border-radius:6px;font-size:13px}
+.tora-auth-language,.tora-auth-back{inset-block-start:20px;min-height:32px;padding:6px 10px;border-radius:9px;font-size:13px}
 .tora-auth-language:hover,.tora-auth-back:hover{background:color-mix(in srgb,var(--auth-ink) 6%,transparent);color:var(--auth-ink)}
 @media(hover:hover){.tora-auth-language:hover,.tora-auth-back:hover{transform:none}}
 .tora-auth-form>.tora-auth-link,.tora-auth-form fieldset~.tora-auth-link{display:block;margin:12px auto 0}
@@ -196,3 +196,7 @@
 .tora-auth-identity>button{color:var(--auth-button);font-size:13px;text-decoration:none}
 .tora-auth-identity>button:hover{text-decoration:underline;text-underline-offset:3px}
 .tora-auth-password-rule{padding:0;border:0;border-radius:0;background:transparent}
+
+/* Language picker pill, top-right of the sign-in screen. */
+.tora-auth-language-picker{position:absolute;inset-block-start:24px;inset-inline-end:28px;z-index:2}
+@media(max-width:480px){.tora-auth-language-picker{inset-inline-end:16px;inset-block-start:18px}}

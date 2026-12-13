@@ -11,6 +11,10 @@ struct CoveyReplyActivityAttributes: ActivityAttributes {
         /// One short line, e.g. "Writing · 1,204 characters".
         var status: String
         var endedAt: Date?
+        /// The latest part of the reply, shown in the expanded Dynamic Island. Optional so older payloads still decode.
+        var preview: String? = nil
+        /// A two-to-three character state for the compact island: "思考中", "输出中" or "已完成" (localized).
+        var label: String? = nil
 
         var isRunning: Bool { phase == .preparing || phase == .writing }
     }

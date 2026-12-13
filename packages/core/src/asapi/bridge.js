@@ -17,7 +17,7 @@ import { runAgent } from '../agent.js';
 import { loadConfig, saveConfig, TORA_DIR } from '../config.js';
 import { CODEX_CREDENTIAL_ID, CODEX_PROVIDER, resolveCodexModel, refreshCodexCatalog, assertCodexConnection } from '../codex-auth.js';
 import { createSessionPermissionReader, getCredential, loadSessionRecord, saveForkSnapshot, saveSessionRecord } from './store.js';
-import { E, userMsg, assistantMsgShell, askingToolCall, inputToText } from './protocol.js';
+import { E, userMsg, assistantMsgShell, askingToolCall, inputToText, toolImageBlock } from './protocol.js';
 import { isUserRequest } from '../context.js';
 import { recoverVerification } from './resume-verification.js';
 import {sessionForView,sessionHistoryKind,sessionModelSource} from '../session-mode.js';
@@ -813,6 +813,12 @@ async function _runImpl(sessionId, session, cfg, bus, replyId, replyBlocks, desk
           push(bus, E.toolResultStart(replyId, e.id, e.name));
           for (let i = 0; i < text.length; i += CHUNK) {
             push(bus, E.toolResultTextDelta(replyId, e.id, text.slice(i, i + CHUNK)));
+          }
+          // Screenshots and other images the tool returned: kept in history and shown under the row.
+          const image = e.image ? toolImageBlock(e.image.data_url, ts()) : null;
+          if (image) {
+            block.output.push(image);
+            push(bus, E.toolResultDataDelta(replyId, e.id, image.id, image.source.media_type, image.source.data));
           }
           push(bus, E.toolResultEnd(replyId, e.id, block.state, liveMetadata));
           saveProgress({ includeInternal: !desktopHarness, saveSnapshot: !desktopHarness });

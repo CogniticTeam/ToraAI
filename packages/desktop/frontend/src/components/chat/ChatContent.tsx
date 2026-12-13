@@ -76,6 +76,16 @@ function Greeting({ text }: { text: string }) {
 	</h1>;
 }
 
+/** Text of the nearest user turn before `index`, for reply feedback context. */
+function previousUserText(messages: Msg[], index: number): string {
+	for (let at = index - 1; at >= 0; at -= 1) {
+		const message = messages[at];
+		if (message.role !== 'user') continue;
+		return message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n');
+	}
+	return '';
+}
+
 interface ChatContentProps {
 	onDeleteMessage?: DeleteMessage;
 	/** Mode-specific content; the default work composer layout stays unchanged. */
@@ -494,6 +504,7 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 											onUserConfirm={onUserConfirm}
 											showThinking={message === waitingAssistantMessage}
 											showTimestamp
+											question={message.role === 'assistant' ? previousUserText(msgs, index) : undefined}
 										/>
 									</>}
 										</DeletableMessage>

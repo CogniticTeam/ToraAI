@@ -280,3 +280,14 @@ test('Gemini 的提前 EOF 与非成功终帧不会提交半途收到的工具�
   ]));
   assert.equal((await chatCompletion(client, { messages: question })).usage.total_tokens, 9);
 });
+
+test('saved models keep a protocol the cloud list does not store', async () => {
+  const { resolveModelProtocol } = await import('../src/api-protocols.js');
+  assert.equal(resolveModelProtocol({ provider: 'anthropic' }), 'anthropic_messages');
+  assert.equal(resolveModelProtocol({ provider: 'google' }), 'gemini_generate');
+  assert.equal(resolveModelProtocol({ provider: 'deepseek' }), 'openai_chat');
+  assert.equal(resolveModelProtocol({ provider: 'custom' }, { protocol: 'anthropic_messages' }), 'anthropic_messages');
+  assert.equal(resolveModelProtocol({ provider: 'custom', protocol: 'openai_responses' }, { protocol: 'anthropic_messages' }), 'openai_responses');
+  // A stale OpenAI Chat fallback on an Anthropic model is corrected, not kept.
+  assert.equal(resolveModelProtocol({ provider: 'anthropic', protocol: 'openai_chat' }, { protocol: 'openai_chat' }), 'anthropic_messages');
+});

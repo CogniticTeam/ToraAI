@@ -115,7 +115,7 @@ export function DesktopMcpEditor({ mode, server, template, servers, onSaved, onC
 			{mode === 'app' && (
 				<>
 					<label className={fieldClass}>{t('integrations.backingServer')}
-						<select className="h-9 min-w-0 rounded-md border border-input bg-background px-2" value={target} onChange={event => setTarget(event.target.value)} disabled={Boolean(server) || saving}>
+						<select className="h-8 min-w-0 rounded-md border border-input bg-background px-2" value={target} onChange={event => setTarget(event.target.value)} disabled={Boolean(server) || saving}>
 							{(server ? [server] : attachable).map(row => <option key={row.name} value={row.name}>{row.name}</option>)}
 							{!server && <option value={NEW_SERVER}>{t('integrations.newServer')}</option>}
 						</select>
@@ -137,7 +137,7 @@ export function DesktopMcpEditor({ mode, server, template, servers, onSaved, onC
 						<Input required readOnly={Boolean(server)} pattern={String.raw`[A-Za-z0-9_\-]+`} dir="ltr" value={name} onChange={event => setName(event.target.value)} />
 					</label>
 					<label className={fieldClass}>{t('discovery.transport')}
-						<select value={transport} onChange={event => setTransport(event.target.value === 'http' ? 'http' : 'stdio')} className="h-9 rounded-md border border-input bg-background px-2">
+						<select value={transport} onChange={event => setTransport(event.target.value === 'http' ? 'http' : 'stdio')} className="h-8 rounded-md border border-input bg-background px-2">
 							<option value="stdio">{t('discovery.localMcp')} · stdio</option>
 							<option value="http">{t('discovery.remoteMcp')} · Streamable HTTP</option>
 						</select>

@@ -10,6 +10,15 @@ import type {
 	Msg,
 } from './types';
 
+export interface SessionSearchHit {
+	id: string;
+	agent_id: string;
+	name: string;
+	updated_at: string;
+	message_count: number;
+	snippet: string;
+}
+
 export interface MessagesResponse {
 	messages: Msg[];
 	is_running: boolean;
@@ -60,6 +69,12 @@ export const sessionApi = {
  deleteMessage: (sessionId:string, agentId:string, messageId:string) => client.delete(`/sessions/${sessionId}/messages/${encodeURIComponent(messageId)}`, {agent_id:agentId}),
   preview: (sessionId: string, agentId: string, replyId: string) => client.post<{kind: 'html' | 'server';url: string;entry?: string}>(`/sessions/${sessionId}/preview`, {reply_id:replyId}, {agent_id:agentId}, {silent:true}),
 	list: (agentId: string) => client.get<SessionListResponse>('/sessions/', { agent_id: agentId }),
+
+	/** Full-text search over titles and visible messages, newest first. */
+	search: (query: string, agentId: string, signal?: AbortSignal) =>
+		client.get<{ results: SessionSearchHit[]; total: number; query: string }>(
+			'/sessions/search', { q: query, agent_id: agentId, limit: '40' }, { silent: true, signal },
+		),
 
 	create: async (body: CreateSessionRequest) => {
 		const res = await client.post<CreateSessionResponse>('/sessions/', body);

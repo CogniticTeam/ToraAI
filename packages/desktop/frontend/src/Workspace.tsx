@@ -14,6 +14,7 @@ const CredentialPage = lazy(async () => ({ default: (await import('@/pages/crede
 const KnowledgePage = lazy(async () => ({ default: (await import('@/pages/knowledge')).KnowledgePage }));
 const SchedulePage = lazy(async () => ({ default: (await import('@/pages/schedule')).SchedulePage }));
 const MCPHubPage = lazy(async () => ({ default: (await import('./pages/mcp')).MCPHubPage }));
+const SuperagentPage = lazy(async () => ({ default: (await import('@/pages/superagent')).SuperagentPage }));
 const SkillHubPage = lazy(async () => ({ default: (await import('./pages/skill')).SkillHubPage }));
 
 function PageLoading() {
@@ -46,6 +47,7 @@ const router = createBrowserRouter([
 					{ path: '/mcp/:hubId', element: <Suspense fallback={<PageLoading />}><MCPHubPage /></Suspense> },
 					{ path: '/skill', element: <Suspense fallback={<PageLoading />}><SkillHubPage /></Suspense> },
 					{ path: '/skill/:hubId', element: <Suspense fallback={<PageLoading />}><SkillHubPage /></Suspense> },
+					{ path: '/superagent', element: <Suspense fallback={<PageLoading />}><SuperagentPage /></Suspense> },
 					{ path: '/browser', element: <Suspense fallback={<PageLoading />}><BrowserPage /></Suspense> },
 					{ path: '/music', element: <Navigate to="/chat" replace /> },
 					{ path: '/polls/*', element: <Navigate to="/chat" replace /> },

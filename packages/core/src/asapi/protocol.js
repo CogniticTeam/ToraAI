@@ -38,6 +38,8 @@ export const E = {
     ev({ type: 'TOOL_RESULT_START', reply_id, tool_call_id, tool_call_name }),
   toolResultTextDelta: (reply_id, tool_call_id, delta) =>
     ev({ type: 'TOOL_RESULT_TEXT_DELTA', reply_id, tool_call_id, delta }),
+  toolResultDataDelta: (reply_id, tool_call_id, block_id, media_type, data) =>
+    ev({ type: 'TOOL_RESULT_DATA_DELTA', reply_id, tool_call_id, block_id, media_type, data }),
   toolResultEnd: (reply_id, tool_call_id, state, metadata) =>
     ev({ type: 'TOOL_RESULT_END', reply_id, tool_call_id, state, ...(metadata ? { metadata } : {}) }),
   /**
@@ -112,6 +114,16 @@ export function assistantMsgShell(reply_id) {
  * 本次运行的增量（internal OpenAI 格式）→ display Msg[]（一条 user + 一条 assistant）。
  * assistant Msg 按 agentscope 语义归并：text 块 + tool_call 块 + tool_result 块同属一条回复。
  */
+/** Largest inline image kept in session history (base64 characters). */
+export const MAX_TOOL_IMAGE_CHARS = 4 * 1024 * 1024;
+
+/** A tool's data-URL image as a display data block, or null when it is not a usable image. */
+export function toolImageBlock(dataUrl, t = now()) {
+  const m = /^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/=]+)$/.exec(typeof dataUrl === 'string' ? dataUrl : '');
+  if (!m || m[2].length > MAX_TOOL_IMAGE_CHARS) return null;
+  return { type: 'data', id: uid(), name: 'image', source: { type: 'base64', media_type: m[1], data: m[2] }, created_at: t };
+}
+
 export function deltaToMsgs(delta, reply_id) {
   const out = [];
   const userTexts = [];
@@ -133,9 +145,15 @@ export function deltaToMsgs(delta, reply_id) {
       }
     } else if (m.role === 'tool') {
       const t = now();
+      // Multimodal tool output arrives as OpenAI parts: text plus image_url data URLs.
+      const parts = Array.isArray(m.content) ? m.content : null;
+      const text = parts ? parts.filter((p) => p?.type === 'text').map((p) => p.text).join('\n') : (m.content ?? '');
       blocks.push({
         type: 'tool_result', id: m.tool_call_id, name: m.tool_name || '',
-        output: [{ type: 'text', id: uid(), text: m.content ?? '', created_at: t, finished_at: t }],
+        output: [
+          { type: 'text', id: uid(), text, created_at: t, finished_at: t },
+          ...(parts ? parts.map((p) => toolImageBlock(p?.image_url?.url, t)).filter(Boolean) : []),
+        ],
         state: m.tool_state === 'error' ? 'error' : 'success',
         metadata: m.tool_metadata,
         created_at: t, finished_at: t

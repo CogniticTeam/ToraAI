@@ -6,7 +6,7 @@ import { releaseNotesBridge, type ReleaseNotes } from '@/lib/releaseNotes';
 import { downloadMetrics, formatDownloadSpeed, formatRemainingTime, type DownloadProgress } from '@/lib/updateDownload';
 
 const NotesView = lazy(() => import('@/components/updates/ReleaseNotesView'));
-type State = DownloadProgress & { version: string; platform: string; status: 'available' | 'downloading' | 'ready' | 'error'; percent?: number; releaseNotes?: ReleaseNotes | null };
+type State = DownloadProgress & { version: string; platform: string; status: 'available' | 'downloading' | 'ready' | 'error' | 'manual'; percent?: number; message?: string | null; releaseNotes?: ReleaseNotes | null };
 type Bridge = { getRequiredUpdate: () => State | null; onRequiredUpdate: (cb: (value: State | null) => void) => () => void; updateAction: (action: string) => Promise<unknown> };
 const bridge = () => (window as unknown as { toraWindow?: Bridge }).toraWindow;
 
@@ -42,6 +42,7 @@ export function RequiredUpdate({ children }: { children: React.ReactNode }) {
     <div className="app-no-drag w-full max-w-2xl space-y-5 rounded-2xl border border-border bg-card p-7 shadow-xl">
       <h1 id="required-update-title" className="text-xl font-medium">{t('requiredUpdate.title')}</h1>
       <p className="text-sm text-muted-foreground">{t('requiredUpdate.description', { version: state.version })}</p>
+      {state.status === 'manual' && <p className="whitespace-pre-line text-sm leading-6 text-muted-foreground">{state.message || t('requiredUpdate.manualHint')}</p>}
       {state.platform === 'darwin' && state.status === 'error' && <p className="text-sm leading-6 text-muted-foreground">{t('requiredUpdate.macHint')}</p>}
       {state.status === 'downloading' && <div className="space-y-2.5 py-2">
         <div className="flex items-baseline justify-between gap-4 text-xs">
@@ -69,6 +70,7 @@ export function RequiredUpdate({ children }: { children: React.ReactNode }) {
       <div className="flex flex-wrap gap-2">
         {state.status === 'ready' && <button autoFocus onClick={() => action('install')} className="rounded-xl bg-primary px-4 py-2 text-sm text-primary-foreground">{t('requiredUpdate.install')}</button>}
         {state.status === 'error' && <button onClick={() => action('retry')} className="rounded-xl bg-primary px-4 py-2 text-sm text-primary-foreground">{t('requiredUpdate.retry')}</button>}
+        {state.status === 'manual' && <button autoFocus onClick={() => action('download')} className="rounded-xl bg-primary px-4 py-2 text-sm text-primary-foreground">{t('requiredUpdate.download')}</button>}
         {state.status === 'error' && <button onClick={() => action('download')} className="rounded-xl border border-border px-4 py-2 text-sm">{t('requiredUpdate.download')}</button>}
         <button onClick={() => action('quit')} className="rounded-xl border border-border px-4 py-2 text-sm">{t('requiredUpdate.quit')}</button>
       </div>

@@ -40,7 +40,7 @@ import { rankDesktopMemories } from './desktop-memory-recall.js';
 import { discoverLocalModels } from '../discover.js';
 import { loadCommands } from '../commands.js';
 import { detectVision, thinkingParameterProperties } from '../model.js';
-import { API_PROTOCOLS, normalizeProtocol } from '../api-protocols.js';
+import { API_PROTOCOLS, normalizeProtocol, resolveModelProtocol } from '../api-protocols.js';
 import { describeHooks, HOOK_EVENTS } from '../hooks.js';
 import { ensureUsageHistoryImported, usageStats } from './usage.js';
 import { acknowledgeUsageMilestone, usageMilestoneStatus } from './usage-store.js';
@@ -53,6 +53,7 @@ import {recordedSessionDiff} from './session-diff.js';
 import {openReplyPreview} from '../web-preview.js';
 import {sessionHistoryKind} from '../session-mode.js';
 import {deleteDisplayedMessage} from './message-delete.js';
+import { approveHistorySyncDevice, configureHistorySync, disableHistorySync, enableHistorySync, historySyncStatus, removeHistorySyncDevice, startHistorySync, syncHistoryNow } from './history-sync.js';
 import { listBranches, createBranch, switchBranch, deleteBranch, listWorktrees, createWorktree, removeWorktree, stageFiles, unstageFiles, statusFiles, commit, log as gitLog } from '../tools/tora-git.js';
 import { listAutomations, createAutomation, updateAutomation, deleteAutomation, drainNotifications } from '../tools/automations.js';
 import {
@@ -373,7 +374,7 @@ function isLoopbackHost(req) {
   return host === '127.0.0.1' || host === 'localhost' || host === '';
 }
 
-export { accessBlockReason };
+export { accessBlockReason, configureHistorySync };
 
 export function startASAPIServer({
   port = 0, host = '127.0.0.1', uiResources, desktopMemory = false, desktopPlugins = null, desktopHarness = false,
@@ -436,6 +437,16 @@ export function startASAPIServer({
       if (started?.error) throw new Error(started.error);
     },
   });
+  // 聊天记录同步：iOS 在桌面任务里发的消息由本机继续执行，和定时任务一样无人值守。
+  configureHistorySync({
+    isRunning,
+    startRun: ({ sessionId, text }) => {
+      if (accessBlockReason()) return;
+      const record = loadSessionRecord(sessionId);
+      const agent = record && getAgent(record.agent_id);
+      if (agent) startChatRun(sessionId, agent, { userText: text }, { desktopMemory, desktopHarness, scheduled: true });
+    },
+  });
   return new Promise((resolve, reject) => {
     // listen 失败（如固定端口被占）必须 reject，否则 Promise 永远挂起，
     // 调用方连降级重试的机会都没有。
@@ -443,6 +454,7 @@ export function startASAPIServer({
     server.listen(port, host, () => {
       startScheduler(); // 幂等单例；interval 已 unref
       startSuperagent(); // 未启用时每次 tick 直接返回
+      startHistorySync(); // 未开启同步时不启动定时器
       resolve(server);
     });
   });
@@ -559,6 +571,19 @@ async function route(req, res, uiResources, { desktopMemory, desktopPlugins, des
         return ticket ? json(res, 200, ticket) : apiError(res, 404, '工单不存在');
       } catch (e) { return apiError(res, 409, e?.message || String(e)); }
     }
+    return apiError(res, 404, 'not found');
+  }
+  // 聊天记录同步（仅本机）：状态、开启、确认新设备、移除设备、关闭、立即同步。
+  if (p.startsWith('/admin/history-sync')) {
+    try {
+      if (p === '/admin/history-sync' && method === 'GET') return json(res, 200, await historySyncStatus());
+      if (p === '/admin/history-sync/enable' && method === 'POST') return json(res, 200, await enableHistorySync());
+      if (p === '/admin/history-sync/sync' && method === 'POST') return json(res, 200, await syncHistoryNow());
+      const body = method === 'POST' ? await readBody(req).catch(() => ({})) : {};
+      if (p === '/admin/history-sync/approve' && method === 'POST') return json(res, 200, await approveHistorySyncDevice(String(body.device || '')));
+      if (p === '/admin/history-sync/remove' && method === 'POST') return json(res, 200, await removeHistorySyncDevice(String(body.device || '')));
+      if (p === '/admin/history-sync/disable' && method === 'POST') return json(res, 200, await disableHistorySync({ erase: body.erase === true }));
+    } catch (e) { return apiError(res, e.status === 401 ? 401 : 400, e?.message || String(e)); }
     return apiError(res, 404, 'not found');
   }
   if (p === '/admin/reset' && method === 'POST') {
@@ -1116,6 +1141,11 @@ async function route(req, res, uiResources, { desktopMemory, desktopPlugins, des
     try {
       const body = await readBody(req);
       const models = Array.isArray(body.models) ? body.models : [];
+      // Keep each model's protocol across mirror rewrites: match the previous local entry by id,
+      // or by provider + endpoint + model for rows the cloud recreated.
+      const previousList = Array.isArray(loadConfig().modelList) ? loadConfig().modelList : [];
+      const modelKey = (m) => `${String(m?.provider ?? 'custom')}|${String(m?.baseURL ?? '').trim().replace(/\/+$/, '')}|${String(m?.model ?? '').trim().toLowerCase()}`;
+      const previousFor = (m) => previousList.find((x) => x.id && x.id === m.id) ?? previousList.find((x) => modelKey(x) === modelKey(m));
       const list = models
 		.filter(isCustomModel)
         .map((m) => ({
@@ -1124,7 +1154,7 @@ async function route(req, res, uiResources, { desktopMemory, desktopPlugins, des
           label: String(m.label ?? m.provider ?? ''),
           model: String(m.model ?? '').trim(),
           baseURL: String(m.baseURL ?? '').trim().replace(/\/+$/, ''),
-          protocol: normalizeProtocol(m.protocol),
+          protocol: resolveModelProtocol(m, previousFor(m)),
           apiKey: String(m.apiKey ?? ''),
           enabled: m.enabled !== false,
           ...(m.vision === null || typeof m.vision === 'boolean' ? { vision: m.vision } : {}),

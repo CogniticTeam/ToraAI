@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 
 import type { ChatModelConfig } from '@/api';
 import { isChatModelAvailable, type CredentialWithModels } from '@/hooks/useAvailableModels';
@@ -34,18 +34,15 @@ export function useRoleModel({ agentId, sessionId, sessionModel, defaultModel, g
 		scope,
 		model: !sessionId && !pending ? restoreUIState<ChatModelConfig | null>(checkpointKey, null) : null,
 	}));
-	const created = useRef<{ scope: string; sessionId: string; model: ChatModelConfig | null } | null>(null);
+	const [created, setCreated] = useState<{ scope: string; sessionId: string; model: ChatModelConfig | null } | null>(null);
 	const explicitModel = draft.scope === scope ? draft.model : null;
-	const handoff = created.current?.scope === scope && created.current.sessionId === sessionId ? created.current.model : null;
+	const handoff = created?.scope === scope && created.sessionId === sessionId ? created.model : null;
 	const inheritedModel = remembered && (modelsLoading || isChatModelAvailable(groups, remembered)) ? remembered : defaultModel;
 	const model = pending ? null : sessionId
 		? (sessionModel !== undefined ? sessionModel : handoff)
 		: (explicitModel ?? inheritedModel ?? null);
 
 	useUICheckpoint(checkpointKey, !sessionId && !pending ? explicitModel : null);
-	useEffect(() => {
-		if (sessionModel !== undefined && created.current?.sessionId === sessionId) created.current = null;
-	}, [sessionId, sessionModel]);
 
 	const selectModel = useCallback((next: ChatModelConfig) => {
 		const preference = { type: next.type, credential_id: next.credential_id, model: next.model };
@@ -54,7 +51,7 @@ export function useRoleModel({ agentId, sessionId, sessionModel, defaultModel, g
 		try { localStorage.setItem(preferenceKey, JSON.stringify(preference)); } catch { /* Storage failure must not block model selection. */ }
 	}, [scope, sessionId, preferenceKey]);
 	const sessionCreated = useCallback((id: string) => {
-		created.current = { scope, sessionId: id, model };
+		setCreated({ scope, sessionId: id, model });
 		setDraft({ scope, model: null });
 	}, [scope, model]);
 

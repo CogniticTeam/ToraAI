@@ -56,7 +56,7 @@ export function TimezoneSelect({ className, value, onChange, disabled, ...props 
 				</Button>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="start" className="w-64">
-				<div className="flex h-9 items-center gap-2 border-b px-2">
+				<div className="flex h-8 items-center gap-2 border-b px-2">
 					<Search className="size-3.5 shrink-0 text-muted-foreground" />
 					<Input
 						ref={inputRef}

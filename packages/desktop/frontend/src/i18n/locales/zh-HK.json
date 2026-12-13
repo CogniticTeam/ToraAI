@@ -159,7 +159,8 @@
     "switch": "切換至{{language}}",
     "later": "暫不切換",
     "close": "關閉語言選擇",
-    "switchError": "切換語言失敗"
+    "switchError": "切換語言失敗",
+    "auto": "自動偵測"
   },
   "usageMilestone": {
     "title": "Token 里程碑達成",
@@ -227,7 +228,8 @@
     "install": "重啓並安裝",
     "retry": "重試下載",
     "error": "自動更新失敗，請重試或前往官網下載。",
-    "quit": "退出 Covey"
+    "quit": "退出 Covey",
+    "manualHint": "請前往官網下載並安裝新版本，安裝後即可繼續使用。"
   },
   "sponsors": {
     "title": "本月贊助者名單",
@@ -446,6 +448,11 @@
       "mcp": "{{count}} 次 MCP 調用",
       "separator": "、",
       "fallback": "{{count}} 次工具調用"
+    },
+    "media": {
+      "image": "圖片",
+      "enlarge": "放大檢視{{name}}",
+      "file": "檔案"
     }
   },
   "textInput": {
@@ -591,7 +598,30 @@
     "copy": "複製",
     "actions": "訊息操作",
     "deleteFailed": "刪除訊息失敗",
-    "deleteWait": "請等待回覆完成後刪除訊息"
+    "deleteWait": "請等待回覆完成後刪除訊息",
+    "readAloud": {
+      "start": "朗讀",
+      "stop": "停止朗讀",
+      "failed": "暫時無法朗讀這則回答"
+    },
+    "feedback": {
+      "good": "有幫助",
+      "bad": "沒有幫助",
+      "title": "告訴我們哪裡不好",
+      "description": "你的意見會幫助我們改進回答。",
+      "reasons": "原因",
+      "reason": {
+        "unsafe": "有害 / 不安全",
+        "inaccurate": "錯誤資訊",
+        "unhelpful": "沒有幫助",
+        "other": "其他"
+      },
+      "placeholder": "你認為更好的回答是什麼？（選填）",
+      "privacy": "意見會連同這則回答和你的問題一起傳送給 Covey 團隊。",
+      "submit": "提交",
+      "thanks": "感謝你的意見",
+      "failed": "意見沒有提交成功，請稍後重試"
+    }
   },
   "questionPanel": {
     "supplementTitle": "是否有更多的補充信息需要提供？",
@@ -1888,7 +1918,12 @@
         "newPassword": "新密碼（至少 8 位）",
         "save": "保存",
         "passwordSaved": "密碼已更新",
-        "emailSaved": "郵箱已更新"
+        "emailSaved": "郵箱已更新",
+        "statusTitle": "帳號狀態",
+        "statusGood": "狀態正常",
+        "statusHint": "如果帳號受到限制，原因和申訴入口會顯示在這裡。",
+        "actionsTitle": "登入與帳號",
+        "emailLabel": "電子郵件"
       },
       "accountLabel": "用户名或郵箱",
       "accountPlaceholder": "用户名或郵箱",
@@ -1900,7 +1935,38 @@
       "showPassword": "顯示密碼",
       "hidePassword": "隱藏密碼",
       "sendCode": "發送驗證碼",
-      "codeCooldown": "{{s}}s 後重發"
+      "codeCooldown": "{{s}}s 後重發",
+      "devices": {
+        "title": "已登入的裝置",
+        "description": "這些裝置曾登入 Covey。不認識的裝置可以隨時登出。",
+        "thisDevice": "此裝置",
+        "activeNow": "目前在線",
+        "lastActive": "{{time}}活躍",
+        "unknown": "未命名裝置",
+        "signOut": "登出",
+        "signOutAll": "登出所有裝置",
+        "allHint": "包括此裝置，所有裝置都需要重新登入。",
+        "confirmTitle": "登出「{{name}}」？",
+        "confirmBody": "該裝置會立即登出，下次使用時需要重新登入。",
+        "confirmAllTitle": "登出所有裝置？",
+        "confirmAllBody": "所有裝置（包括這台電腦）都會立即登出。",
+        "failed": "操作沒有完成，請重試。",
+        "loadError": "無法載入裝置列表。"
+      },
+      "delete": {
+        "title": "刪除帳號",
+        "hint": "永久刪除帳號和伺服器上的所有資料。",
+        "open": "刪除帳號…",
+        "body": "刪除後，帳號、模型設定、訂閱權益和伺服器上的紀錄都會被刪除，無法復原。本機的對話不會被刪除。",
+        "code": "寄到 {{email}} 的驗證碼",
+        "send": "傳送驗證碼",
+        "resend": "重新傳送",
+        "confirm": "我了解此操作無法復原，並確認永久刪除此帳號。",
+        "action": "永久刪除",
+        "useApp": "這個帳號透過 Apple 或 QQ 登入，需要在 Covey iOS App 的「設定 → 帳號管理」中完成身分確認後刪除。",
+        "loadError": "暫時無法檢查刪除條件，請稍後重試。",
+        "failed": "刪除沒有完成，請重試。"
+      }
     }
   },
   "agentSection": {
@@ -2392,5 +2458,170 @@
     },
     "autoRestore": "本項自動限制將於期限屆滿時解除；其他獨立限制需另行審核。",
     "observing": "此帳戶處於觀察期，適用已公示的較低請求頻率限制。"
+  },
+  "conversationSearch": {
+    "nav": "搜尋",
+    "title": "搜尋對話",
+    "placeholder": "搜尋對話標題和內容",
+    "searching": "正在搜尋…",
+    "clear": "清除",
+    "empty": "還沒有對話",
+    "noResults": "沒有找到相符的對話",
+    "noResultsHint": "換個關鍵字試試，多個詞之間用空格分開。",
+    "navigate": "選擇",
+    "open": "開啟",
+    "close": "關閉",
+    "groups": {
+      "today": "今天",
+      "yesterday": "昨天",
+      "week": "過去 7 天",
+      "month": "過去 30 天",
+      "older": "更早"
+    }
+  },
+  "superagent": {
+    "title": "超級代理",
+    "subtitle": "在 GitHub 上 @ 代理，它會在獨立分支裡完成工作，再把結果回覆到原討論串。",
+    "enable": "啟用超級代理",
+    "on": "已啟用",
+    "off": "已停用",
+    "checkNow": "立即檢查",
+    "lastChecked": "{{time}}檢查過",
+    "waitingFirstCheck": "等待首次檢查",
+    "pollFailed": "上次檢查失敗",
+    "lastError": "上次檢查 GitHub 時出錯：{{error}}",
+    "untitled": "（無標題）",
+    "tabs": {
+      "tickets": "工單",
+      "settings": "設定",
+      "activity": "紀錄"
+    },
+    "groups": {
+      "live": "進行中",
+      "ended": "已結束"
+    },
+    "status": {
+      "queued": "排隊中",
+      "running": "執行中",
+      "needs_person": "需要你確認",
+      "waiting": "等待回覆",
+      "failed": "失敗",
+      "done": "已完成",
+      "stopped": "已停止"
+    },
+    "pullState": {
+      "open": "開放",
+      "closed": "已關閉",
+      "merged": "已合併"
+    },
+    "empty": {
+      "title": "還沒有工單",
+      "listening": "名單裡的人在 Issue 或 PR 上 @ 代理後，工單會出現在這裡。",
+      "paused": "超級代理已停用。打開右上角的開關後開始監聽。"
+    },
+    "setup": {
+      "title": "讓代理接手 GitHub 上的請求",
+      "description": "設定要監聽的儲存庫和可以發起工作的人。代理只回應名單裡的人，而且每個請求都在單獨的 worktree 裡完成。",
+      "action": "開始設定",
+      "steps": {
+        "github": {
+          "title": "連接 GitHub",
+          "body": "在終端機執行 gh auth login，代理用這個帳號讀取留言和回覆。"
+        },
+        "repo": {
+          "title": "選擇儲存庫",
+          "body": "填寫 owner/name 和本機複本的位置。"
+        },
+        "people": {
+          "title": "加入名單",
+          "body": "只有名單裡的 GitHub 使用者能叫代理工作。"
+        }
+      }
+    },
+    "actions": {
+      "open": "開啟對話",
+      "more": "更多操作",
+      "github": "在 GitHub 上查看",
+      "retry": "重試",
+      "stop": "停止工單",
+      "cleanup": "刪除 worktree"
+    },
+    "github": {
+      "checking": "正在檢查 GitHub 登入…",
+      "connected": "GitHub 已連接，代理將以此身分回覆：",
+      "missing": "沒有偵測到 GitHub 登入。請在終端機執行"
+    },
+    "settings": {
+      "repository": "儲存庫",
+      "repo": "GitHub 儲存庫",
+      "repoHint": "格式為 owner/name，也可以貼上儲存庫網址。",
+      "path": "本機複本",
+      "pathHint": "工單的 worktree 從這裡切出，遠端須名為 origin。",
+      "choose": "選擇…",
+      "access": "誰可以使用",
+      "handle": "喚起名",
+      "handleHint": "留言裡 @ 這個名字才算在叫代理。",
+      "allowlist": "允許名單",
+      "allowlistHint": "可以發起工作的 GitHub 使用者。按 Enter 或空白鍵加入。",
+      "allowlistPlaceholder": "輸入 GitHub 使用者名稱",
+      "removePerson": "移除 @{{name}}",
+      "execution": "執行",
+      "permission": "權限模式",
+      "bypassWarning": "完全存取權限下，執行器可以用你的系統帳戶執行任意指令，也擁有 gh 帳號的全部權限。只在專用機器上使用，而且名單只放可信任的人。",
+      "concurrency": "同時執行",
+      "concurrencyHint": "超出的工單會排隊。",
+      "interval": "檢查間隔",
+      "every": "每 {{count}} {{unit}}",
+      "minutes": "分鐘",
+      "seconds": "秒",
+      "language": "回覆語言",
+      "languageHint": "代理在 GitHub 上確認和回報時使用的語言。",
+      "save": "儲存變更",
+      "saved": "設定已儲存"
+    },
+    "activity": {
+      "description": "代理收到的每個 @ 都會在這裡留下紀錄，包括沒有接單的原因。",
+      "empty": "還沒有紀錄。",
+      "actions": {
+        "new": "新建工單",
+        "followup": "追加到工單",
+        "stop": "停止工單",
+        "ignore": "未處理"
+      },
+      "reasons": {
+        "explicit_request": "名單內的請求",
+        "followup": "同一討論串的後續留言",
+        "requested_stop": "要求停止",
+        "not_on_list": "不在名單中",
+        "bot": "機器人帳號",
+        "not_addressed": "沒有 @ 代理",
+        "own_reply": "代理自己的回覆"
+      }
+    }
+  },
+  "historySync": {
+    "title": "與 iPhone 同步聊天紀錄",
+    "description": "在 Covey iOS App 中查看並繼續這裡的任務；iPhone 上的聊天也會出現在這裡，可以接著聊。只同步文字。",
+    "on": "已開啟",
+    "enable": "開啟同步",
+    "syncNow": "立即同步",
+    "disable": "關閉",
+    "privacy": "端對端加密：伺服器只保存密文，讀不到你的聊天內容。",
+    "codeLabel": "配對碼",
+    "waiting": "在已開啟同步的裝置（例如 iPhone 的「設定 → 同步」）上確認這台電腦，並核對兩邊顯示的配對碼一致。",
+    "pendingTitle": "「{{name}}」請求加入同步",
+    "pendingHint": "確認它顯示的配對碼是",
+    "approve": "確認",
+    "reject": "拒絕",
+    "thisDevice": "此裝置",
+    "remove": "移除",
+    "lastSync": "{{time}}同步",
+    "notYet": "尚未同步",
+    "justNow": "剛剛",
+    "usage": "同步空間用量",
+    "disableTitle": "關閉聊天紀錄同步？",
+    "disableBody": "只關閉此裝置時，雲端的加密紀錄和其他裝置不受影響。選擇「關閉並刪除雲端紀錄」會讓所有裝置停止同步，並永久刪除伺服器上的加密副本；各裝置本機的聊天不會被刪除。",
+    "disableErase": "關閉並刪除雲端紀錄",
+    "disableHere": "只關閉此裝置"
   }
 }

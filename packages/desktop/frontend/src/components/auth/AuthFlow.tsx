@@ -1,9 +1,10 @@
 import {motion} from 'framer-motion';
-import {ArrowLeft,Camera,Eye,EyeOff,KeyRound,Languages,LoaderCircle,QrCode} from 'lucide-react';
-import {lazy,Suspense,useEffect,useRef,useState} from 'react';
+import {ArrowLeft,Camera,Eye,EyeOff,KeyRound,LoaderCircle,QrCode} from 'lucide-react';
+import {useEffect,useRef,useState} from 'react';
 
 import {DesktopProviderButtons,DesktopQRLogin,type QRProvider} from './DesktopQRLogin';
 import {Turnstile,type TurnstileHandle} from './Turnstile';
+import {LanguagePopover} from '@/components/dialog/LanguagePopover';
 import {useMotionSettings} from '@/hooks/useMotionSettings';
 import {useTranslation} from '@/i18n/useI18n';
 import {AuthFlowError,authRequest,type AuthProfile} from '@/lib/authFlow';
@@ -12,7 +13,6 @@ import {formatReturnCode,nativePasskeysAvailable,RETURN_CODE,reopenPasskeyPage,r
 import {getToken,type AuthCommitOperation} from '@/utils/authStore';
 import './login-surface.css';
 
-const LanguageDialog=lazy(async()=>({default:(await import('@/components/dialog/LanguageDialog')).LanguageDialog}));
 type Stage='entry'|'methods'|'qr'|'passkey'|'email'|'password'|'signupPassword'|'challenge'|'code'|'resetPassword';
 type Intent='login'|'signup'|'reset';
 const validEmail=(value:string)=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
@@ -40,7 +40,7 @@ export function AuthFlow({onAuthenticated}:{onAuthenticated:(profile:AuthProfile
  const[account,setAccount]=useState(''),[password,setPassword]=useState(''),[code,setCode]=useState(''),[resetToken,setResetToken]=useState('');
  const[username,setUsername]=useState(''),[avatar,setAvatar]=useState('');
  const avatarInput=useRef<HTMLInputElement>(null);
- const[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null),[notice,setNotice]=useState<string|null>(null),[languageOpen,setLanguageOpen]=useState(false);
+ const[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null),[notice,setNotice]=useState<string|null>(null);
  const[proof,setProof]=useState(''),[cooldown,setCooldown]=useState(0);
  const[passkeyFlow,setPasskeyFlow]=useState<PasskeyFlowHandle|null>(null);
  const[passkeyAwaiting,setPasskeyAwaiting]=useState(false),[returnCode,setReturnCode]=useState(''),[codeRejected,setCodeRejected]=useState(false);
@@ -118,7 +118,7 @@ export function AuthFlow({onAuthenticated}:{onAuthenticated:(profile:AuthProfile
  const identity=<div className="tora-auth-identity"><span className="tora-auth-identity-label">{copy('email')}</span><span dir="auto">{account}</span><button type="button" disabled={busy} onClick={()=>move('email')}>{copy('edit')}</button></div>;
  const footer=<p className="tora-auth-legal">{copy('legal')} <a href="https://cogniticteam.com/terms/" target="_blank" rel="noopener noreferrer">{copy('terms')}</a>{copy('listSeparator')}<a href="https://cogniticteam.com/privacy/" target="_blank" rel="noopener noreferrer">{copy('privacy')}</a> {copy('and')} <a href="https://cogniticteam.com/#cross-border" target="_blank" rel="noopener noreferrer">{copy('crossBorder')}</a></p>;
  return <main className="app-drag tora-auth-flow" data-entry={stage==='entry'} data-motion={motionSettings.effective} data-page-motion={motionSettings.pageEnabled} data-click-motion={motionSettings.clickEnabled} dir={i18n.language==='ar'?'rtl':undefined}>
-  <button type="button" className="app-no-drag tora-auth-language" aria-label={t('settings.general.language.title')} onClick={()=>setLanguageOpen(true)}><Languages/><span>{t('settings.general.language.title')}</span></button>
+  <div className="app-no-drag tora-auth-language-picker"><LanguagePopover/></div>
   {stage!=='entry'&&<button type="button" className="app-no-drag tora-auth-back" aria-label={copy('back')} disabled={busy} onClick={()=>move(stage==='email'||stage==='methods'||stage==='qr'||stage==='passkey'?'entry':stage==='password'||stage==='signupPassword'?'email':stage==='challenge'?'password':stage==='resetPassword'?'code':'email')}><ArrowLeft/></button>}
   <motion.section className="app-no-drag tora-auth-form" initial={false} layout={motionSettings.effective!=='off'&&motionSettings.pageEnabled?'position':false} layoutDependency={stage} transition={{layout:{duration:motionSettings.effective==='fast'?.24:.38,ease:[.22,1,.36,1]}}}><fieldset key={stage} data-auth-step={stage} disabled={busy&&stage!=='passkey'} className="m-0 min-w-0 border-0 p-0">
    {stage==='entry'?<><img className="tora-auth-mark" src="/icon.png" alt="Covey" width={44} height={44}/><h1>{copy('loginTitle')}</h1><AuthAction loading={busy} label={busy?copy('working'):copy('continueLogin')} onClick={()=>{setIntent('login');setLoginMethod('password');move('email');}} disabled={busy}/><div className="tora-auth-or">{copy('or')}</div><AuthAction secondary icon={<QrCode aria-hidden="true"/>} label={copy('qrLogin')} onClick={()=>{setQRProvider(undefined);move('qr');}} disabled={busy}/><AuthAction secondary icon={<KeyRound aria-hidden="true"/>} label={copy('passkey.login')} onClick={()=>void signInPasskey()} disabled={busy}/><AuthAction secondary label={copy('otherMethods')} onClick={()=>move('methods')} disabled={busy}/><p className="tora-auth-switch tora-auth-entry-register">{copy('newAccount')} <button type="button" className="tora-auth-link" onClick={()=>{setIntent('signup');move('email');}}>{copy('signUp')}</button></p>{notice&&<p role="status" className="tora-auth-notice">{notice}</p>}{footer}</>
@@ -166,6 +166,5 @@ export function AuthFlow({onAuthenticated}:{onAuthenticated:(profile:AuthProfile
    </>:null}
    {error&&<p className="tora-auth-error" role="alert">{error}</p>}
   </fieldset>{busy&&<button type="button" className="tora-auth-link" onClick={cancel}>{copy('cancel')}</button>}</motion.section>
-  {languageOpen&&<Suspense fallback={null}><LanguageDialog onClose={()=>setLanguageOpen(false)}/></Suspense>}
  </main>;
 }

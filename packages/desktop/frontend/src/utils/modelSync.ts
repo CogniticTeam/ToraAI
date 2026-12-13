@@ -62,13 +62,45 @@ export async function cloudFetch(path: string, init?: RequestInit): Promise<Resp
 	});
 }
 
+// The account's cloud model list has no protocol field, so the protocol picked in the form
+// would be lost on the next mirror write. Remember it per provider + endpoint + model and add it
+// to the matching rows before they reach the local runtime (which also keeps earlier choices).
+const chosenProtocols = new Map<string, string>();
+const protocolKey = (provider: unknown, baseURL: unknown, model: unknown) =>
+	`${String(provider ?? 'custom')}|${String(baseURL ?? '').trim().replace(/\/+$/, '')}|${String(model ?? '').trim().toLowerCase()}`;
+
+export function rememberModelProtocol(provider: string, baseURL: string, models: string[], protocol: string): void {
+	for (const model of models) chosenProtocols.set(protocolKey(provider, baseURL, model), protocol);
+}
+
+/** The protocol this device's runtime uses for a saved model, if it has one. */
+export async function localModelProtocol(id: string): Promise<string | null> {
+	try {
+		const response = await fetch(`${localApi()}/admin/models-config`, { signal: AbortSignal.timeout(5000) });
+		if (!response.ok) return null;
+		const body = await response.json() as { models?: { id?: string; protocol?: string }[] };
+		return body.models?.find((model) => model.id === id)?.protocol ?? null;
+	} catch {
+		return null;
+	}
+}
+
+function withChosenProtocols(models: unknown[]): unknown[] {
+	return models.map((item) => {
+		if (!item || typeof item !== 'object') return item;
+		const model = item as { provider?: unknown; baseURL?: unknown; model?: unknown; protocol?: unknown };
+		const chosen = chosenProtocols.get(protocolKey(model.provider, model.baseURL, model.model));
+		return chosen && !model.protocol ? { ...model, protocol: chosen } : item;
+	});
+}
+
 /** Serialize mirror writes and discard responses belonging to a signed-out account. */
 export function syncLocalModelMirror(models: unknown[], token: string): Promise<void> {
 	const write = mirrorWrites.then(async () => {
 		if (!token || getToken() !== token) return;
 		const response = await fetch(`${localApi()}/admin/models-config`, {
 			method: 'PUT', headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ models }),
+			body: JSON.stringify({ models: withChosenProtocols(models) }),
 		});
 		if (!response.ok) throw new Error('Model mirror update failed');
 	});

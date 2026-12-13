@@ -4,6 +4,7 @@ import mime from 'mime';
 import type {ToChatModelAvailability} from './tochatModels';
 import {IMAGE_MIME_TYPES,normalizeMediaType,mediaInputPart} from '../../../../core/src/chat-media.js';
 
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- kept for callers that pass the chat mode
 export const chatAttachmentTypes = (model: string, _mode = 'chat', models?:ToChatModelAvailability[]) => models?.find(item=>item.id===model)?.input_modalities?.flatMap(type=>type==='image'?IMAGE_MIME_TYPES:[]) ?? (model === 'glm-5.3' ? [] : IMAGE_MIME_TYPES);
 
 export async function processChatAttachment(file: File, model: string, mode: string, imageLimit = 32 * 1024 * 1024, models?:ToChatModelAvailability[]): Promise<ContentBlock> {

@@ -624,7 +624,9 @@ export function searchSessions(q, { agent_id, limit = 50 } = {}) {
       name: rec.config?.name || '(未命名)',
       updated_at: rec.updated_at,
       message_count: (rec.display || []).length,
-      snippet: at >= 0 ? text.slice(Math.max(0, at - 40), at + 120).replace(/\s+/g, ' ') : ''
+      snippet: at >= 0
+        ? `${at > 40 ? '…' : ''}${text.slice(Math.max(0, at - 40), at + 120).replace(/\s+/g, ' ').trim()}${at + 120 < text.length ? '…' : ''}`
+        : ''
     });
     if (out.length >= limit) break;
   }

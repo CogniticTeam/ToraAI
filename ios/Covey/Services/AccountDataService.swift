@@ -186,3 +186,55 @@ struct AccountDataService: Sendable {
             body: JSONEncoder().encode(Body(submissionId: submission.uuidString, items: choices.map { Item(optionId: $0,score: scores[$0]) }, deviceId: deviceID)))
     }
 }
+
+/// A message from Covey in the account inbox. `platform=app` limits the list to messages meant for the app.
+struct AccountMessage: Decodable, Identifiable, Equatable, Sendable {
+    let id: String
+    let title: String
+    let body: String
+    let created_at: String
+    var read_at: String?
+    let source_language: String?
+
+    var isUnread: Bool { read_at == nil }
+    var date: Date? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.date(from: created_at) ?? ISO8601DateFormatter().date(from: created_at)
+    }
+}
+
+struct AccountMessagePage: Decodable, Sendable {
+    let messages: [AccountMessage]
+    let unread: Int
+    let nextOffset: Int?
+}
+
+struct AccountMessageTranslation: Decodable, Sendable {
+    let translated: Bool
+    let title: String?
+    let body: String?
+}
+
+extension AccountDataService {
+    private func inboxURL(_ path: String, _ items: [URLQueryItem] = []) -> URL {
+        baseURL.appending(path: path).appending(queryItems: [.init(name: "platform", value: "app")] + items)
+    }
+
+    func messages(offset: Int = 0) async throws -> AccountMessagePage {
+        try await client.json(at: inboxURL("account/messages", [.init(name: "offset", value: String(offset))]), token: token)
+    }
+
+    func markMessagesRead(_ ids: [String]) async throws {
+        struct Body: Encodable { let ids: [String] }
+        let _: OK = try await client.json(at: inboxURL("account/messages/read"), method: "POST", token: token,
+                                          body: JSONEncoder().encode(Body(ids: Array(ids.prefix(50)))))
+    }
+
+    /// Server-side translation into the interface language; cached on the server per message.
+    func translateMessage(_ id: String, to targetLanguage: String) async throws -> AccountMessageTranslation {
+        struct Body: Encodable { let id: String; let targetLanguage: String }
+        return try await client.json(at: inboxURL("account/messages/translate"), method: "POST", token: token,
+                                     body: JSONEncoder().encode(Body(id: id, targetLanguage: targetLanguage)), timeout: 75)
+    }
+}

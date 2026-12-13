@@ -9,7 +9,7 @@ export function NavHighlight({ active }: { active: boolean }) {
 		<motion.span
 			layoutId="tora-nav-highlight"
 			aria-hidden
-			className="pointer-events-none absolute inset-0 rounded-[10px] bg-sidebar-accent shadow-[var(--nav-active-shadow)]"
+			className="pointer-events-none absolute inset-0 rounded-[14px] bg-sidebar-accent shadow-[var(--nav-active-shadow)]"
 			transition={{ layout: { type: 'tween', duration: 0.22, ease: EASE } }}
 		/>
 	);

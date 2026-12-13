@@ -503,6 +503,17 @@ struct AuthenticationView: View {
 
     private var signInMethods: some View {
         VStack(spacing: 12) {
+            Button(action: signInWithPasskey) {
+                Label(L10n.text("使用通行密钥登录"), systemImage: "person.badge.key")
+                    .font(.body.weight(.medium))
+                    .frame(maxWidth: .infinity, minHeight: 48)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(CoveyColor.ink)
+            .background(CoveyColor.signInProviderSurface, in: Capsule())
+            .overlay { Capsule().strokeBorder(CoveyColor.line, lineWidth: 1).allowsHitTesting(false) }
+            .contentShape(Capsule())
+            .accessibilityIdentifier("login-passkey")
             providerButton(.google, authorize: signInWithGoogle)
             providerButton(.apple, authorize: signInWithApple)
             providerButton(.github, authorize: signInWithGitHub)
@@ -1095,6 +1106,29 @@ struct AuthenticationView: View {
         authorizeAfterTerms {
             appleAuthorization.start(model: model, linking: false, window: window,
                                      onRegistration: beginFederatedSignup)
+        }
+    }
+
+    private func signInWithPasskey() {
+        guard stage == .methods else { return }
+        CoveyHaptics.tap()
+        let identity = model.identityGeneration
+        authorizeAfterTerms {
+            perform(requiresForm: false) {
+                guard let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+                    .flatMap(\.windows).first(where: \.isKeyWindow) else { throw PasskeySignIn.Failure.unavailable }
+                let service = try model.authenticationService()
+                let session: AuthSession
+                do {
+                    session = try await service.passkeySignIn(anchor: window, language: L10n.language.resolved().rawValue)
+                } catch PasskeySignIn.Failure.canceled {
+                    throw CancellationError()
+                }
+                try Task.checkCancellation()
+                guard identity == model.identityGeneration else { throw CancellationError() }
+                try await model.acceptSession(session, from: service.baseURL, rememberPasswordAccount: false)
+                if model.account?.banned == true { returnToEntry() }
+            }
         }
     }
 

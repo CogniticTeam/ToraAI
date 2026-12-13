@@ -17,7 +17,7 @@ import {AuthFlowError} from '@/lib/authFlow';
 import {dismissPasskeySuggestion,listPasskeys,reopenPasskeyPage,runPasskeyFlow,takePasskeySuggestion} from '@/lib/passkeys';
 
 type Step={name:'offer'}|{name:'password'}|{name:'waiting';url:string;native:boolean}|{name:'done'}|{name:'error';code:string};
-const INPUT='h-10 w-full rounded-lg border border-input bg-muted px-3 text-sm outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring';
+const INPUT='h-8 w-full rounded-lg border border-input bg-muted px-3 text-sm outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring';
 
 export function PasskeyAddDialog({open,onClose,onAdded,suggestion}:{open:boolean;onClose:()=>void;onAdded?:()=>void;suggestion?:{email:string}}){
  const{t,i18n}=useTranslation();const copy=(key:string)=>t(`authFlow.passkey.${key}`);

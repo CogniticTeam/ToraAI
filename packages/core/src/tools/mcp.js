@@ -357,18 +357,25 @@ function summarizeCallResult(result, limit) {
   const parts = [];
   let hadImage = false;
   let hadResource = false;
+  let image = null;
   for (const c of content) {
     if (c?.type === 'text' && typeof c.text === 'string') parts.push(c.text);
-    else if (c?.type === 'image') hadImage = true;
-    else hadResource = true;
+    else if (c?.type === 'image') {
+      hadImage = true;
+      // The first image goes to the model and the chat as a data URL, like Browser screenshots.
+      if (!image && /^image\/(?:png|jpeg|gif|webp)$/.test(c.mimeType || '') && typeof c.data === 'string' && c.data.length <= 4 * 1024 * 1024) {
+        image = { media_type: c.mimeType, data_url: `data:${c.mimeType};base64,${c.data}` };
+      }
+    } else hadResource = true;
   }
   let text = parts.join('\n').trim();
+  if (!text && image) text = '（服务器返回了一张图片，已作为输入附上）';
   if (!text && hadImage) text = '（返回了一张图片 —— 当前会话不支持把 MCP 图片转为输入，可让服务器改返回文本）';
   if (!text && hadResource) text = '（返回了非文本内容，无法在此展示）';
   if (!text) text = '（服务器返回了空内容）';
   if (text.length > limit) text = `${text.slice(0, limit)}\n…（截断，共 ${text.length} 字符）`;
   if (result?.isError) return failedCall(`工具执行失败（服务器标记 isError）：\n${text}`);
-  return text;
+  return image ? { text, image } : text;
 }
 
 /**

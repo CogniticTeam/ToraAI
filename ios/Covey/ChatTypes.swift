@@ -209,6 +209,13 @@ struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
     var activityTrace: ReplyActivityTrace?
     var pluginActivities: [LegacyPluginActivity]?
     var tokenUsage: ChatTokenUsage?
+    /// Chat-history sync: the id on the device that wrote the message when it is not a UUID,
+    /// which device wrote it, the tools a desktop reply used, and a message still waiting for
+    /// Covey for desktop to run it.
+    var syncRemoteID: String?
+    var syncFrom: String?
+    var syncTools: String?
+    var syncPending: Bool?
 }
 
 struct Conversation: Identifiable, Codable, Equatable, Sendable {
@@ -238,6 +245,12 @@ struct Conversation: Identifiable, Codable, Equatable, Sendable {
     var workspace: ChatWorkspace?
     var inputMode: ChatWorkspace?
     var imageModelID: String?
+    /// "desktop" for a task that runs in Covey for desktop; its replies come from there.
+    var syncOrigin: String?
+    /// The conversation's id on the device that created it, when that is not this UUID.
+    var syncRemoteID: String?
+
+    var isDesktopTask: Bool { syncOrigin == "desktop" }
 
     var summary: ConversationSummary {
         ConversationSummary(

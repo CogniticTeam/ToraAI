@@ -18,31 +18,8 @@ struct CoveyReplyLiveActivity: Widget {
                 .widgetURL(context.attributes.openURL)
         } dynamicIsland: { context in
             DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) {
-                    HStack(spacing: 6) {
-                        CoveyMark().frame(width: 18, height: 18)
-                        Text("Covey").font(.system(size: 15, weight: .semibold))
-                    }
-                    .padding(.leading, 4)
-                }
-                DynamicIslandExpandedRegion(.trailing) {
-                    ElapsedText(attributes: context.attributes, state: context.state)
-                        .font(.system(size: 15, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .padding(.trailing, 4)
-                }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(context.attributes.title)
-                            .font(.system(size: 16, weight: .semibold))
-                            .lineLimit(1)
-                        HStack(spacing: 10) {
-                            StatusLine(state: context.state)
-                            Spacer(minLength: 8)
-                            if context.state.isRunning { StopButton(attributes: context.attributes) }
-                        }
-                    }
-                    .padding(.horizontal, 4)
+                    ExpandedReplyView(attributes: context.attributes, state: context.state)
                 }
             } compactLeading: {
                 CoveyMark().frame(width: 16, height: 16).padding(.leading, 2)
@@ -54,6 +31,67 @@ struct CoveyReplyLiveActivity: Widget {
             .widgetURL(context.attributes.openURL)
             .keylineTint(.white)
         }
+    }
+}
+
+/// The expanded island is the reply itself: large white text on the black island, newest words last,
+/// like reading over the model's shoulder. Before any text arrives it shows the question and progress.
+private struct ExpandedReplyView: View {
+    let attributes: CoveyReplyActivityAttributes
+    let state: CoveyReplyActivityAttributes.ContentState
+
+    var body: some View {
+        if let preview = state.preview, !preview.isEmpty {
+            // Show the newest words: try longer tails first and keep the longest one that fits the island,
+            // so the text always ends with what the model just wrote instead of being cut mid-line.
+            ViewThatFits(in: .vertical) {
+                ForEach([200, 150, 120, 96, 80, 64, 48, 32], id: \.self) { length in
+                    previewText(tail(of: preview, length: length))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .padding(.horizontal, 10)
+            // The camera sits right above the first line, so the text can't move up any further; a
+            // little extra room below balances it inside the black island instead.
+            .padding(.top, -3)
+            .padding(.bottom, 12)
+            .accessibilityLabel(preview)
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(attributes.title)
+                    .font(.system(size: 19, weight: .regular))
+                    .foregroundStyle(.white)
+                    .lineLimit(3)
+                HStack(spacing: 10) {
+                    StatusLine(state: state)
+                    Spacer(minLength: 8)
+                    if state.isRunning { StopButton(attributes: attributes) }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 6)
+        }
+    }
+
+    private func previewText(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 18, weight: .regular))
+            .lineSpacing(1)
+            .foregroundStyle(.white)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func tail(of text: String, length: Int) -> String {
+        guard text.count > length else { return text }
+        var tail = String(text.suffix(length))
+        if let cut = tail.prefix(length / 3).lastIndex(where: { " \n，。！？,.!?".contains($0) }) {
+            tail = String(tail[tail.index(after: cut)...])
+        }
+        let body = tail.trimmingCharacters(in: .whitespacesAndNewlines)
+        return body.hasPrefix("…") ? body : "…" + body
     }
 }
 
@@ -157,24 +195,19 @@ private struct ElapsedText: View {
     }
 }
 
+/// The state in words, "思考中", "输出中" or "已完成", where the elapsed clock used to be.
 private struct CompactTrailing: View {
     let attributes: CoveyReplyActivityAttributes
     let state: CoveyReplyActivityAttributes.ContentState
 
     var body: some View {
-        switch state.phase {
-        case .preparing, .writing:
-            Text(timerInterval: attributes.startedAt...Date.distantFuture, countsDown: false)
-                .font(.system(size: 13, weight: .medium).monospacedDigit())
-                .multilineTextAlignment(.trailing)
-                .frame(maxWidth: 44)
-        case .complete:
-            Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(.green)
-        case .stopped:
-            Image(systemName: "stop.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(.secondary)
-        case .failed:
-            Image(systemName: "exclamationmark").font(.system(size: 13, weight: .bold)).foregroundStyle(.orange)
-        }
+        Text(state.label ?? state.status)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(state.phase == .failed ? Color.orange : Color.white)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .contentTransition(.opacity)
+            .padding(.trailing, 2)
     }
 }
 

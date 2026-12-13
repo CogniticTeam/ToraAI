@@ -159,7 +159,8 @@
     "switch": "Switch to {{language}}",
     "later": "Not now",
     "close": "Close language selector",
-    "switchError": "Unable to switch language"
+    "switchError": "Unable to switch language",
+    "auto": "Auto-detect"
   },
   "usageMilestone": {
     "title": "Token milestone reached",
@@ -227,7 +228,8 @@
     "install": "Restart and install",
     "retry": "Retry download",
     "error": "Automatic update failed. Retry or download from the official website.",
-    "quit": "Quit Covey"
+    "quit": "Quit Covey",
+    "manualHint": "Download and install the new version from the website to keep using Covey."
   },
   "sponsors": {
     "title": "This month's supporters",
@@ -446,6 +448,11 @@
       "mcp": "{{count}} MCP calls",
       "separator": ", ",
       "fallback": "{{count}} tool calls"
+    },
+    "media": {
+      "image": "Image",
+      "enlarge": "Enlarge {{name}}",
+      "file": "File"
     }
   },
   "textInput": {
@@ -591,7 +598,30 @@
     "copy": "Copy",
     "actions": "Message actions",
     "deleteFailed": "Could not delete message",
-    "deleteWait": "Wait for the reply to finish before deleting"
+    "deleteWait": "Wait for the reply to finish before deleting",
+    "readAloud": {
+      "start": "Read aloud",
+      "stop": "Stop reading",
+      "failed": "Couldn't read this reply aloud"
+    },
+    "feedback": {
+      "good": "Good response",
+      "bad": "Bad response",
+      "title": "What went wrong?",
+      "description": "Your feedback helps us improve Covey's answers.",
+      "reasons": "Reasons",
+      "reason": {
+        "unsafe": "Harmful or unsafe",
+        "inaccurate": "Not true",
+        "unhelpful": "Not helpful",
+        "other": "Other"
+      },
+      "placeholder": "What would a better answer have been? (optional)",
+      "privacy": "Your feedback is sent to the Covey team along with this reply and your question.",
+      "submit": "Submit",
+      "thanks": "Thanks for the feedback",
+      "failed": "Feedback wasn't sent. Try again later."
+    }
   },
   "questionPanel": {
     "supplementTitle": "Anything else you'd like to add?",
@@ -1888,7 +1918,12 @@
         "newPassword": "New password (at least 8 characters)",
         "save": "Save",
         "passwordSaved": "Password updated",
-        "emailSaved": "Email updated"
+        "emailSaved": "Email updated",
+        "statusTitle": "Account status",
+        "statusGood": "In good standing",
+        "statusHint": "If your account is ever limited, the reason and how to appeal appear here.",
+        "actionsTitle": "Sign-in and account",
+        "emailLabel": "Email"
       },
       "accountLabel": "Username or email",
       "accountPlaceholder": "Username or email",
@@ -1900,7 +1935,38 @@
       "showPassword": "Show password",
       "hidePassword": "Hide password",
       "sendCode": "Send code",
-      "codeCooldown": "Resend in {{s}}s"
+      "codeCooldown": "Resend in {{s}}s",
+      "devices": {
+        "title": "Signed-in devices",
+        "description": "Devices that are signed in to Covey. Sign out any you don't recognize.",
+        "thisDevice": "This device",
+        "activeNow": "Active now",
+        "lastActive": "Active {{time}}",
+        "unknown": "Unnamed device",
+        "signOut": "Sign out",
+        "signOutAll": "Sign out of all devices",
+        "allHint": "Every device, including this one, will need to sign in again.",
+        "confirmTitle": "Sign out of “{{name}}”?",
+        "confirmBody": "The device is signed out right away and will need to sign in again.",
+        "confirmAllTitle": "Sign out of all devices?",
+        "confirmAllBody": "Every device, including this computer, is signed out right away.",
+        "failed": "That didn't work. Try again.",
+        "loadError": "Couldn't load your devices."
+      },
+      "delete": {
+        "title": "Delete account",
+        "hint": "Permanently delete your account and all of its data on our servers.",
+        "open": "Delete account…",
+        "body": "Your account, model settings, subscription benefits and server records are deleted and can't be recovered. Conversations stored on this computer are kept.",
+        "code": "Code sent to {{email}}",
+        "send": "Send code",
+        "resend": "Resend",
+        "confirm": "I understand this can't be undone and want to permanently delete this account.",
+        "action": "Delete permanently",
+        "useApp": "This account signs in with Apple or QQ. Delete it from Settings → Account in the Covey iOS app, where you can confirm your identity.",
+        "loadError": "Couldn't check whether this account can be deleted. Try again later.",
+        "failed": "The account wasn't deleted. Try again."
+      }
     }
   },
   "agentSection": {
@@ -2392,5 +2458,170 @@
     },
     "autoRestore": "This automatic restriction expires at its deadline. Other independent restrictions require separate review.",
     "observing": "This account is in its observation period and uses the published lower rate limits."
+  },
+  "conversationSearch": {
+    "nav": "Search",
+    "title": "Search conversations",
+    "placeholder": "Search conversation titles and messages",
+    "searching": "Searching…",
+    "clear": "Clear",
+    "empty": "No conversations yet",
+    "noResults": "No matching conversations",
+    "noResultsHint": "Try different keywords. Separate words with spaces.",
+    "navigate": "Select",
+    "open": "Open",
+    "close": "Close",
+    "groups": {
+      "today": "Today",
+      "yesterday": "Yesterday",
+      "week": "Previous 7 days",
+      "month": "Previous 30 days",
+      "older": "Older"
+    }
+  },
+  "superagent": {
+    "title": "Superagent",
+    "subtitle": "Mention the agent on GitHub. It does the work on its own branch and replies in the original thread.",
+    "enable": "Enable Superagent",
+    "on": "On",
+    "off": "Off",
+    "checkNow": "Check now",
+    "lastChecked": "Checked {{time}}",
+    "waitingFirstCheck": "Waiting for first check",
+    "pollFailed": "Last check failed",
+    "lastError": "The last GitHub check failed: {{error}}",
+    "untitled": "(Untitled)",
+    "tabs": {
+      "tickets": "Tickets",
+      "settings": "Settings",
+      "activity": "Activity"
+    },
+    "groups": {
+      "live": "In progress",
+      "ended": "Finished"
+    },
+    "status": {
+      "queued": "Queued",
+      "running": "Running",
+      "needs_person": "Needs you",
+      "waiting": "Waiting",
+      "failed": "Failed",
+      "done": "Done",
+      "stopped": "Stopped"
+    },
+    "pullState": {
+      "open": "Open",
+      "closed": "Closed",
+      "merged": "Merged"
+    },
+    "empty": {
+      "title": "No tickets yet",
+      "listening": "Tickets appear here when someone on the allowlist mentions the agent on an issue or pull request.",
+      "paused": "Superagent is off. Turn it on at the top right to start listening."
+    },
+    "setup": {
+      "title": "Let the agent pick up requests on GitHub",
+      "description": "Choose the repository to watch and who can start work. The agent only answers people on the allowlist and handles every request in its own worktree.",
+      "action": "Set up",
+      "steps": {
+        "github": {
+          "title": "Connect GitHub",
+          "body": "Run gh auth login in a terminal. The agent reads and replies with this account."
+        },
+        "repo": {
+          "title": "Choose a repository",
+          "body": "Enter owner/name and where the local clone lives."
+        },
+        "people": {
+          "title": "Add people",
+          "body": "Only GitHub users on the allowlist can ask the agent to work."
+        }
+      }
+    },
+    "actions": {
+      "open": "Open conversation",
+      "more": "More actions",
+      "github": "View on GitHub",
+      "retry": "Retry",
+      "stop": "Stop ticket",
+      "cleanup": "Remove worktree"
+    },
+    "github": {
+      "checking": "Checking GitHub sign-in…",
+      "connected": "GitHub is connected. The agent replies as",
+      "missing": "No GitHub sign-in found. In a terminal, run"
+    },
+    "settings": {
+      "repository": "Repository",
+      "repo": "GitHub repository",
+      "repoHint": "Use owner/name, or paste the repository URL.",
+      "path": "Local clone",
+      "pathHint": "Ticket worktrees are created from here. The remote must be named origin.",
+      "choose": "Choose…",
+      "access": "Who can use it",
+      "handle": "Mention name",
+      "handleHint": "A comment calls the agent only when it mentions this name.",
+      "allowlist": "Allowlist",
+      "allowlistHint": "GitHub users who can start work. Press Return or Space to add.",
+      "allowlistPlaceholder": "GitHub username",
+      "removePerson": "Remove @{{name}}",
+      "execution": "Execution",
+      "permission": "Permission mode",
+      "bypassWarning": "With full access, the executor can run any command as your system user and has every permission of your gh account. Use it only on a dedicated machine with trusted people on the allowlist.",
+      "concurrency": "Concurrent tickets",
+      "concurrencyHint": "Extra tickets wait in a queue.",
+      "interval": "Check every",
+      "every": "{{count}} {{unit}}",
+      "minutes": "min",
+      "seconds": "sec",
+      "language": "Reply language",
+      "languageHint": "Language the agent uses for acknowledgements and reports on GitHub.",
+      "save": "Save changes",
+      "saved": "Settings saved"
+    },
+    "activity": {
+      "description": "Every mention the agent receives is logged here, including why it was not picked up.",
+      "empty": "Nothing yet.",
+      "actions": {
+        "new": "Opened ticket",
+        "followup": "Added to ticket",
+        "stop": "Stopped ticket",
+        "ignore": "Ignored"
+      },
+      "reasons": {
+        "explicit_request": "request from allowlist",
+        "followup": "follow-up in the same thread",
+        "requested_stop": "asked to stop",
+        "not_on_list": "not on the allowlist",
+        "bot": "bot account",
+        "not_addressed": "agent not mentioned",
+        "own_reply": "agent's own reply"
+      }
+    }
+  },
+  "historySync": {
+    "title": "Sync chats with iPhone",
+    "description": "See and continue these tasks in the Covey iOS app; chats from your iPhone show up here too, ready to continue. Text only.",
+    "on": "On",
+    "enable": "Turn on sync",
+    "syncNow": "Sync now",
+    "disable": "Turn off",
+    "privacy": "End-to-end encrypted: the server stores ciphertext only and can't read your chats.",
+    "codeLabel": "Pairing code",
+    "waiting": "Approve this computer on a device that already syncs (on iPhone: Settings → Sync), and check that both show the same pairing code.",
+    "pendingTitle": "“{{name}}” wants to join sync",
+    "pendingHint": "Check that it shows the pairing code",
+    "approve": "Approve",
+    "reject": "Decline",
+    "thisDevice": "This device",
+    "remove": "Remove",
+    "lastSync": "Synced {{time}}",
+    "notYet": "Not synced yet",
+    "justNow": "just now",
+    "usage": "Sync storage used",
+    "disableTitle": "Turn off chat sync?",
+    "disableBody": "Turning it off here leaves the encrypted copy and your other devices as they are. “Turn off and delete from server” stops sync on every device and permanently deletes the encrypted copy on the server; chats stored on each device are kept.",
+    "disableErase": "Turn off and delete from server",
+    "disableHere": "Turn off here only"
   }
 }

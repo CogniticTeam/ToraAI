@@ -111,6 +111,14 @@ struct ChatView: View {
                                     .accessibilityHidden(composerExpanded)
                             } else {
                                 VStack(alignment: .leading, spacing: CoveyLayout.messageSpacing) {
+                                    if model.conversation?.isDesktopTask == true {
+                                        Label(L10n.text("这是 Covey 桌面版上的任务。你发送的消息会交给 Mac 执行，结果同步回来。"), systemImage: "laptopcomputer")
+                                            .font(.footnote).foregroundStyle(CoveyColor.stone)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .padding(12)
+                                            .background(CoveyColor.card, in: RoundedRectangle(cornerRadius: 14))
+                                            .accessibilityIdentifier("desktop-task-note")
+                                    }
                                     // Measure long Markdown rows directly; lazy estimates can recycle visible text mid-stream.
                                     ForEach(messages) { message in messageRow(message) }
                                     Color.clear
@@ -443,6 +451,7 @@ struct ChatView: View {
             else { pauseFollowing() }
             model.regenerateReply(message.id)
         }
+        .transition(reduceMotion ? AnyTransition.opacity : .asymmetric(insertion: .identity, removal: AnyTransition(SandDissolve())))
         .opacity(enteringMessage == message.id ? 0 : 1)
         .offset(y: enteringMessage == message.id && !reduceMotion ? 10 : 0)
         .opacity(conversationVisible ? 1 : 0)
@@ -1085,6 +1094,11 @@ private struct MessageRow: View {
                         MobileAttachmentStrip(attachments: attached)
                             .frame(maxWidth: 400, alignment: .trailing)
                     }
+                    if message.syncPending == true {
+                        Label(L10n.text("已发送到 Mac，等待执行…"), systemImage: "laptopcomputer.and.arrow.down")
+                            .font(.caption).foregroundStyle(CoveyColor.stone)
+                            .accessibilityIdentifier("desktop-task-pending")
+                    }
                 }.frame(maxWidth: .infinity, alignment: .trailing)
             } else {
                 assistant
@@ -1139,7 +1153,19 @@ private struct MessageRow: View {
             menuAction("选择文本", "text.cursor", action: beginTextSelection),
             menuAction("添加到记忆", "brain.head.profile") { CoveyHaptics.tap(); model.remember(message.text) },
             menuAction("分享提示", "square.and.arrow.up") { sharePresented = true },
+            deleteMenuItem,
         ]
+    }
+
+    /// Deletes this message with the sand-away removal; the row's transition plays the effect.
+    private var deleteMenuItem: MessageMenuAction {
+        MessageMenuAction(title: L10n.text("删除"), symbol: "trash", enabled: model.canDeleteMessage(message.id), role: .destructive) {
+            CoveyHaptics.tap()
+            if readout.messageID == message.id { readout.stop() }
+            withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .easeInOut(duration: 0.7)) {
+                _ = model.deleteMessage(message.id)
+            }
+        }
     }
 
     private var replyMenuItems: [MessageMenuAction] {
@@ -1157,6 +1183,7 @@ private struct MessageRow: View {
                 items.append(menuAction("朗读回答", "speaker.wave.2", enabled: !model.isVoiceBusy && !model.isGenerating) { readout.toggle(message, model: model) })
             }
         }
+        items.append(deleteMenuItem)
         return items
     }
 
@@ -1170,6 +1197,10 @@ private struct MessageRow: View {
 
     private var assistant: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if let tools = message.syncTools, !tools.isEmpty {
+                Label(L10n.text("在 Mac 上使用了：\(tools)"), systemImage: "wrench.and.screwdriver")
+                    .font(.footnote).foregroundStyle(CoveyColor.stone)
+            }
             if !message.reasoning.isEmpty {
                 Button {
                     CoveyHaptics.tap()

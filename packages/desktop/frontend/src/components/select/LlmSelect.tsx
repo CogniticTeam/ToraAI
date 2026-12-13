@@ -261,7 +261,7 @@ export function LlmSelect({
 		items[next].focus();
 	};
 
-	const itemClass = 'flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] text-foreground outline-none motion-safe:transition-colors hover:bg-accent focus-visible:bg-accent disabled:cursor-not-allowed disabled:opacity-50';
+	const itemClass = 'flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] text-foreground outline-none motion-safe:transition-colors hover:bg-accent focus-visible:bg-accent disabled:cursor-not-allowed disabled:opacity-50';
 	const separator = <div role="separator" className="mx-2.5 my-1.5 h-px bg-border" />;
 	// Beside the menu where there is room; on a narrow window, inside it below a hairline.
 	const submenuClass = submenuSide === 'inline'

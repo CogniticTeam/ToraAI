@@ -22,14 +22,14 @@ enum GenerationOutcome: Equatable, Sendable {
 @MainActor
 protocol GenerationLifecycle: AnyObject {
     func begin(id: UUID, context: GenerationContext, cancel: @escaping @MainActor () -> Void)
-    func received(id: UUID, characters: Int)
+    func received(id: UUID, characters: Int, text: String)
     func finish(id: UUID, outcome: GenerationOutcome, conversationID: UUID?, text: String)
     func updateHistory(_ rows: [ConversationSummary], owner: String?)
 }
 @MainActor
 final class EmptyGenerationLifecycle: GenerationLifecycle {
     func begin(id: UUID, context: GenerationContext, cancel: @escaping @MainActor () -> Void) {}
-    func received(id: UUID, characters: Int) {}
+    func received(id: UUID, characters: Int, text: String) {}
     func finish(id: UUID, outcome: GenerationOutcome, conversationID: UUID?, text: String) {}
     func updateHistory(_ rows: [ConversationSummary], owner: String?) {}
 }

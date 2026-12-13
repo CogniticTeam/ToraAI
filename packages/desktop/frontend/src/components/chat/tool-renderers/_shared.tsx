@@ -67,10 +67,13 @@ export function ToolCallRow({
 	pair,
 	header,
 	body,
+	media,
 }: {
 	pair: ToolCallWithResult;
 	header: ReactNode;
 	body?: ReactNode;
+	/** Always-visible output under the row, such as a screenshot the tool returned. */
+	media?: ReactNode;
 }) {
 	const expandable = body != null && body !== false;
 	const Row = expandable ? 'button' : 'div';
@@ -103,7 +106,7 @@ export function ToolCallRow({
 		</Row>
 	);
 
-	if (!expandable) return row;
+	if (!expandable) return media ? <div>{row}{media}</div> : row;
 
 	return (
 		<Collapsible>
@@ -113,6 +116,7 @@ export function ToolCallRow({
 			<CollapsibleContent className="grid grid-rows-[0fr] transition-[grid-template-rows] duration-200 ease-out data-[state=open]:grid-rows-[1fr] [&[data-state=open]>div]:overflow-visible [&>div]:overflow-hidden">
 				<div className="min-h-0">{body}</div>
 			</CollapsibleContent>
+			{media}
 		</Collapsible>
 	);
 }

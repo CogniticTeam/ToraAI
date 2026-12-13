@@ -5497,6 +5497,231 @@
       "source": "我们对您的账户进行了检测，结果表明您可能违反了《AI 模型使用准则》。因此，我们已撤销您对 Covey 的访问权限。\n\n如果您需对我们的决定提出申诉，请将您的申诉邮件发送至 %1$@，我们将对您的账户信息进行重新审核。\n\n（注意，这是您唯一的一次申诉机会，若您后续再次违反我们的使用准则，我们的团队将不再对您的账户进行恢复）",
       "file": "Covey/Services/AppFeedbackNotice.swift",
       "line": 1
+    },
+    "输出中": {
+      "source": "输出中",
+      "file": "Covey/ReplyLiveActivityController.swift",
+      "line": 0
+    },
+    "已完成": {
+      "source": "已完成",
+      "file": "Covey/ReplyLiveActivityController.swift",
+      "line": 0
+    },
+    "未完成": {
+      "source": "未完成",
+      "file": "Covey/ReplyLiveActivityController.swift",
+      "line": 0
+    },
+    "%1$@ 条未读": {
+      "source": "%1$@ 条未读",
+      "file": "Covey/SettingsView.swift",
+      "line": 1
+    },
+    "无法加载消息": {
+      "source": "无法加载消息",
+      "file": "Covey/InboxView.swift",
+      "line": 1
+    },
+    "没有消息": {
+      "source": "没有消息",
+      "file": "Covey/InboxView.swift",
+      "line": 1
+    },
+    "Covey 发给你的通知会显示在这里。": {
+      "source": "Covey 发给你的通知会显示在这里。",
+      "file": "Covey/InboxView.swift",
+      "line": 1
+    },
+    "全部已读": {
+      "source": "全部已读",
+      "file": "Covey/InboxView.swift",
+      "line": 1
+    },
+    "未读": {
+      "source": "未读",
+      "file": "Covey/InboxView.swift",
+      "line": 1
+    },
+    "正在翻译…": {
+      "source": "正在翻译…",
+      "file": "Covey/InboxView.swift",
+      "line": 1
+    },
+    "显示原文": {
+      "source": "显示原文",
+      "file": "Covey/InboxView.swift",
+      "line": 1
+    },
+    "使用通行密钥登录": {
+      "source": "使用通行密钥登录",
+      "file": "Covey/AuthenticationView.swift",
+      "line": 1
+    },
+    "已取消通行密钥登录。": {
+      "source": "已取消通行密钥登录。",
+      "file": "Covey/PasskeySignIn.swift",
+      "line": 1
+    },
+    "没有找到 Covey 的通行密钥。请先用其他方式登录，再在桌面版添加通行密钥。": {
+      "source": "没有找到 Covey 的通行密钥。请先用其他方式登录，再在桌面版添加通行密钥。",
+      "file": "Covey/PasskeySignIn.swift",
+      "line": 1
+    },
+    "通行密钥登录暂时不可用，请使用其他方式登录。": {
+      "source": "通行密钥登录暂时不可用，请使用其他方式登录。",
+      "file": "Covey/PasskeySignIn.swift",
+      "line": 1
+    },
+    "无法验证此通行密钥，请重试。": {
+      "source": "无法验证此通行密钥，请重试。",
+      "file": "Covey/PasskeySignIn.swift",
+      "line": 1
+    },
+    "同步密钥校验失败，请在已同步的设备上重新确认。": {
+      "source": "同步密钥校验失败，请在已同步的设备上重新确认。",
+      "file": "Covey/AppModel.swift",
+      "line": 1
+    },
+    "与 Covey 桌面版同步": {
+      "source": "与 Covey 桌面版同步",
+      "file": "Covey/SettingsView.swift",
+      "line": 1
+    },
+    "等待确认": {
+      "source": "等待确认",
+      "file": "Covey/SettingsView.swift",
+      "line": 1
+    },
+    "未开启": {
+      "source": "未开启",
+      "file": "Covey/SettingsView.swift",
+      "line": 1
+    },
+    "端到端加密：服务器只保存密文，读不到你的聊天内容。只同步文字，图片和附件不同步。": {
+      "source": "端到端加密：服务器只保存密文，读不到你的聊天内容。只同步文字，图片和附件不同步。",
+      "file": "Covey/HistorySyncView.swift",
+      "line": 1
+    },
+    "在 iPhone 上查看并继续 Mac 上的任务，iPhone 上的聊天也会出现在 Covey 桌面版中。": {
+      "source": "在 iPhone 上查看并继续 Mac 上的任务，iPhone 上的聊天也会出现在 Covey 桌面版中。",
+      "file": "Covey/HistorySyncView.swift",
+      "line": 1
+    },
+    "开启同步": {
+      "source": "开启同步",
+      "file": "Covey/HistorySyncView.swift",
+      "line": 1
+    },
+    "配对码 %1$@": {
+      "source": "配对码 %1$@",
+      "file": "Covey/HistorySyncView.swift",
+      "line": 1
+    },
+    "在已开启同步的 Covey 桌面版“设置 → 数据管理”中确认这台 iPhone，并核对两边的配对码一致。": {
+      "source": "在已开启同步的 Covey 桌面版“设置 → 数据管理”中确认这台 iPhone，并核对两边的配对码一致。",
+      "file": "Covey/HistorySyncView.swift",
+      "line": 1
+    },
+    "请求加入的设备": {
+      "source": "请求加入的设备",
+      "file": "Covey/HistorySyncView.swift",
+      "line": 1
+    },
+    "确认它显示的配对码是 %1$@": {
+      "source": "确认它显示的配对码是 %1$@",
+      "file": "Covey/HistorySyncView.swift",
+      "line": 1
+    },
+    "拒绝": {
+      "source": "拒绝",
+      "file": "Covey/HistorySyncView.swift",
+      "line": 1
+    },
+    "已同步的设备": {
+      "source": "已同步的设备",
+      "file": "Covey/HistorySyncView.swift",
+      "line": 1
+    },
+    "关闭同步": {
+      "source": "关闭同步",
+      "file": "Covey/HistorySyncView.swift",
+      "line": 1
+    },
+    "同步": {
+      "source": "同步",
+      "file": "Covey/HistorySyncView.swift",
+      "line": 1
+    },
+    "关闭聊天记录同步？": {
+      "source": "关闭聊天记录同步？",
+      "file": "Covey/HistorySyncView.swift",
+      "line": 1
+    },
+    "只关闭此设备": {
+      "source": "只关闭此设备",
+      "file": "Covey/HistorySyncView.swift",
+      "line": 1
+    },
+    "关闭并删除云端记录": {
+      "source": "关闭并删除云端记录",
+      "file": "Covey/HistorySyncView.swift",
+      "line": 1
+    },
+    "删除云端记录会让所有设备停止同步；各设备本地的聊天不会被删除。": {
+      "source": "删除云端记录会让所有设备停止同步；各设备本地的聊天不会被删除。",
+      "file": "Covey/HistorySyncView.swift",
+      "line": 1
+    },
+    "上次同步：%1$@": {
+      "source": "上次同步：%1$@",
+      "file": "Covey/HistorySyncView.swift",
+      "line": 1
+    },
+    "尚未同步": {
+      "source": "尚未同步",
+      "file": "Covey/HistorySyncView.swift",
+      "line": 1
+    },
+    "%1$@ · 已用 %2$@ / %3$@": {
+      "source": "%1$@ · 已用 %2$@ / %3$@",
+      "file": "Covey/HistorySyncView.swift",
+      "line": 1
+    },
+    "已发送到 Mac，等待执行…": {
+      "source": "已发送到 Mac，等待执行…",
+      "file": "Covey/ChatView.swift",
+      "line": 1
+    },
+    "这是 Covey 桌面版上的任务。你发送的消息会交给 Mac 执行，结果同步回来。": {
+      "source": "这是 Covey 桌面版上的任务。你发送的消息会交给 Mac 执行，结果同步回来。",
+      "file": "Covey/ChatView.swift",
+      "line": 1
+    },
+    "在 Mac 上使用了：%1$@": {
+      "source": "在 Mac 上使用了：%1$@",
+      "file": "Covey/ChatView.swift",
+      "line": 1
+    },
+    "请更新 Covey": {
+      "source": "请更新 Covey",
+      "file": "Covey/AppUpdateRequiredView.swift",
+      "line": 1
+    },
+    "前往 App Store 更新": {
+      "source": "前往 App Store 更新",
+      "file": "Covey/AppUpdateRequiredView.swift",
+      "line": 1
+    },
+    "当前版本 %1$@ 已停止使用。请前往 App Store 更新到 %2$@ 或更高版本后继续使用 Covey。": {
+      "source": "当前版本 %1$@ 已停止使用。请前往 App Store 更新到 %2$@ 或更高版本后继续使用 Covey。",
+      "file": "Covey/AppUpdateRequiredView.swift",
+      "line": 1
+    },
+    "当前版本已停止使用。请前往 App Store 更新到最新版本后继续使用 Covey。": {
+      "source": "当前版本已停止使用。请前往 App Store 更新到最新版本后继续使用 Covey。",
+      "file": "Covey/AppUpdateRequiredView.swift",
+      "line": 1
     }
   },
   "excluded": [

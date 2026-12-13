@@ -131,7 +131,7 @@ svg.lucide {
 	--chart-5: oklch(0.269 0 0);
 
 	/* 圆角：统一使用紧凑的圆边矩形，避免按钮、卡片和浮层呈胶囊形。 */
-	--radius: 0.5rem;
+	--radius: 0.75rem;
 	--sidebar: #f5f6f7;
 	--sidebar-foreground: #2b2f36;
 	--sidebar-primary: #2563eb;
@@ -232,8 +232,8 @@ svg.lucide {
 	--radius-2xl: calc(var(--radius) * 1.2);
 	--radius-3xl: calc(var(--radius) * 1.2);
 	--radius-4xl: calc(var(--radius) * 1.2);
-	--radius-rect: 14px;
-	--radius-rect-sm: 10px;
+	--radius-rect: 16px;
+	--radius-rect-sm: 12px;
 	--shadow-panel: var(--panel-shadow);
 	--shadow-tab: var(--tab-shadow); /* → shadow-tab (active tab) */
 }
@@ -451,7 +451,7 @@ html[data-app-background='custom'] .app-wallpaper {
 	min-height: 2rem;
 	padding: 0 0.7rem;
 	gap: 8px;
-	border-radius: 10px;
+	border-radius: 14px;
 	font-size: 13px;
 	line-height: 18px;
 }
@@ -909,7 +909,7 @@ body {
 .app-stage {
 	background: var(--background);
 	border: 1px solid var(--border);
-	border-radius: 14px;
+	border-radius: 18px;
 	box-shadow: var(--panel-shadow);
 }
 html[data-app-background='custom'] .app-stage {
@@ -920,7 +920,7 @@ html[data-app-background='custom'] .app-stage {
 	position: relative;
 	z-index: 1;
 	height: 2.125rem;
-	border-radius: 10px;
+	border-radius: 14px;
 	padding-inline: 0.7rem;
 	background: transparent;
 	transition-property: background-color, color;

@@ -28,7 +28,7 @@ export function DropdownSelect({ value, onChange, options, placeholder, disabled
 	return (
 		<Select.Root value={value} onValueChange={onChange} disabled={disabled}>
 			<Select.Trigger aria-label={label} className={cn(
-				'flex h-10 w-full items-center justify-between gap-2 rounded-lg border border-input bg-card px-3 text-left text-sm outline-none transition-colors',
+				'flex h-8 w-full items-center justify-between gap-2 rounded-lg border border-input bg-card px-3 text-left text-sm outline-none transition-colors',
 				'focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-70',
 				'data-placeholder:text-muted-foreground', className,
 			)}>

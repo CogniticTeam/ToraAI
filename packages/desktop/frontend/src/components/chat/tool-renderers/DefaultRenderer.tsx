@@ -1,5 +1,4 @@
 import type { ToolCallBlock } from '@agentscope-ai/agentscope/message';
-import * as mime from 'mime-types';
 import type { ReactNode } from 'react';
 
 import { getResultText, toolArgClass, toolLabelClass } from './_shared';
@@ -58,20 +57,11 @@ export function defaultRenderBody(pair: ToolCallWithResult, t: TFunction): React
 		);
 	}
 
-	// TODO: render multimodal outputs
-	let text: string;
-	if (typeof result.output === 'string') {
-		text = result.output;
-	} else {
-		text = result.output
-			.map((b) => {
-				if (b.type === 'text') return b.text;
-				const mainType = b.source.media_type.split('/')[0].toUpperCase();
-				const ext = (mime.extension(b.source.media_type) || 'bin').toLowerCase();
-				return `[${mainType}.${ext}]`;
-			})
-			.join('\n');
-	}
+	// Images, audio and files are shown under the row by ToolResultMedia; the body keeps the text.
+	const text = typeof result.output === 'string'
+		? result.output
+		: result.output.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n');
+	if (!text.trim()) return null;
 
 	return (
 		<pre className="rounded-sm bg-muted/40 p-2 text-xs overflow-auto max-h-[200px] whitespace-pre-wrap">

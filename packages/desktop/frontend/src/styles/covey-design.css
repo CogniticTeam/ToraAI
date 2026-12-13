@@ -53,9 +53,9 @@
 	--destructive-soft: #fef3f2;
 
 	--brand: #2563eb;
-	--radius: 0.5rem;
-	--radius-rect: 12px;
-	--radius-rect-sm: 8px;
+	--radius: 0.75rem;
+	--radius-rect: 16px;
+	--radius-rect-sm: 12px;
 }
 
 .dark {
@@ -110,8 +110,11 @@
    as they do on Apple platforms. :where() keeps specificity at zero so any
    component can still opt out.
    ------------------------------------------------------------------------- */
-:where(*, *::before, *::after) { corner-shape: superellipse(1.6); }
-:where(.rounded-full, [data-slot="avatar"], [data-slot="avatar"] *, [data-slot="switch-thumb"]) { corner-shape: round; }
+:where(*, *::before, *::after) { corner-shape: squircle; }
+:where(.rounded-full, [class*="rounded-full"], [data-slot="avatar"], [data-slot="avatar"] *, [data-slot="switch-thumb"],
+	::-webkit-scrollbar-thumb, .auth-aurora, .composer-shell[data-composer-variant="capsule"],
+	.browser-navigation, .browser-navigation .browser-icon-button, .browser-address, .browser-toolbar-actions > .browser-icon-button,
+	.tora-auth-eye, .tora-auth-avatar-pick, .tora-subscription-celebration__close) { corner-shape: round; }
 
 /* ---------------------------------------------------------------------------
    Shell: sidebar and canvas meet at a hairline, no floating stage
@@ -132,7 +135,7 @@ html[data-app-background='custom'] .app-stage {
 [data-sidebar="menu"] { row-gap: 2px; }
 [data-sidebar="menu-button"] {
 	min-height: 2rem;
-	border-radius: 6px;
+	border-radius: 9px;
 	font-size: 13px;
 }
 [data-sidebar="menu-button"][data-active="true"] { font-weight: 500; }
@@ -154,7 +157,7 @@ html[data-app-background='custom'] .app-stage {
 	align-items: stretch;
 	gap: 2px;
 	padding: 2px;
-	border-radius: 8px;
+	border-radius: 12px;
 	background: var(--muted);
 }
 .ink-seg > button {
@@ -164,7 +167,7 @@ html[data-app-background='custom'] .app-stage {
 	min-height: 28px;
 	padding: 0 10px;
 	border: 0;
-	border-radius: 6px;
+	border-radius: 9px;
 	background: transparent;
 	color: var(--muted-foreground);
 	font-size: 12px;
@@ -202,13 +205,13 @@ html[data-app-background='custom'] .app-stage {
 	box-shadow: 0 0 0 3px color-mix(in oklab, var(--primary) 14%, transparent);
 }
 .dark .composer-shell:focus-within { box-shadow: 0 0 0 3px color-mix(in oklab, var(--primary) 22%, transparent); }
-.composer-shell:not([data-composer-variant="capsule"]) { border-radius: 12px; }
+.composer-shell:not([data-composer-variant="capsule"]) { border-radius: 16px; }
 /* Composer: one line that grows into a card for long text. */
 .composer-shell[data-composer-variant="capsule"],
-.composer-shell[data-composer-variant="capsule"][data-notice-layout="inline"] { border-radius: 12px; padding: 5px 6px; }
+.composer-shell[data-composer-variant="capsule"][data-notice-layout="inline"] { border-radius: 16px; padding: 5px 6px; }
 .composer-shell[data-composer-variant="capsule"][data-multiline="true"],
 .composer-shell[data-composer-variant="capsule"][data-has-attachments="true"],
-.composer-shell[data-composer-variant="capsule"][data-notice-layout="stacked"] { border-radius: 12px; padding: 8px 8px 6px; }
+.composer-shell[data-composer-variant="capsule"][data-notice-layout="stacked"] { border-radius: 16px; padding: 8px 8px 6px; }
 
 /* Send: a solid brand-blue square once there is something to send */
 .composer-shell .btn-brand,
@@ -216,7 +219,7 @@ html[data-app-background='custom'] .app-stage {
 	width: 32px !important;
 	height: 32px !important;
 	border: 0;
-	border-radius: 8px !important;
+	border-radius: 12px !important;
 	background: var(--primary);
 	color: var(--primary-foreground);
 	box-shadow: none;
@@ -271,7 +274,7 @@ html[data-app-background='custom'] .app-stage {
 [data-streamdown="inline-code"] {
 	padding: 0.1em 0.35em;
 	border: 1px solid var(--border);
-	border-radius: 5px;
+	border-radius: 7px;
 	background: var(--muted);
 	font-size: 0.86em;
 }
@@ -286,7 +289,7 @@ html[data-app-background='custom'] .app-stage {
 	padding: 0 !important;
 	overflow: hidden;
 	border: 1px solid var(--border) !important;
-	border-radius: 8px !important;
+	border-radius: 12px !important;
 	background: var(--muted) !important;
 }
 [data-streamdown="code-block-header"] {

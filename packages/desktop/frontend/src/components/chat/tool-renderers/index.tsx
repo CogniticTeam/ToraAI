@@ -14,6 +14,7 @@ import { GlobRenderer } from './GlobRenderer';
 import { GrepRenderer } from './GrepRenderer';
 import { ReadRenderer } from './ReadRenderer';
 import { TaskCreateRenderer } from './TaskCreateRenderer';
+import { resultMedia, ToolResultMedia } from './ToolResultMedia';
 import type { TFunction, ToolCallWithResult, ToolRenderer } from './types';
 import { WriteRenderer } from './WriteRenderer';
 
@@ -51,5 +52,6 @@ export function renderToolCall(pair: ToolCallWithResult, t: TFunction): ReactNod
 	const r = getRenderer(pair.call.name);
 	const header = r.renderHeader?.(pair, t) ?? defaultRenderHeader(pair, t);
 	const body = r.renderBody?.(pair, t) ?? defaultRenderBody(pair, t);
-	return <ToolCallRow key={pair.call.id} pair={pair} header={header} body={body} />;
+	const media = resultMedia(pair.result);
+	return <ToolCallRow key={pair.call.id} pair={pair} header={header} body={body} media={media.length ? <ToolResultMedia blocks={media} /> : undefined} />;
 }

@@ -354,12 +354,12 @@ export function DesktopPluginSection({ onClose }: { onClose: () => void }) {
 						if (sourceInput.trim() && !busy) void perform(() => preview(pluginSource === 'github'
 							? { type: 'github', url: sourceInput.trim() } : { type: 'npm', spec: sourceInput.trim(), registry }));
 					}}>
-						<select aria-label={t('discovery.installSource')} className="h-9 rounded-lg border bg-background px-2" value={pluginSource} disabled={busy} onChange={event => { setPluginSource(event.target.value === 'npm' ? 'npm' : 'github'); setSourceInput(''); }}>
+						<select aria-label={t('discovery.installSource')} className="h-8 rounded-lg border bg-background px-2" value={pluginSource} disabled={busy} onChange={event => { setPluginSource(event.target.value === 'npm' ? 'npm' : 'github'); setSourceInput(''); }}>
 							<option value="github">GitHub</option><option value="npm">{t('discovery.npmPackage')}</option>
 						</select>
 						<Input type={pluginSource === 'github' ? 'url' : 'text'} aria-label={t(pluginSource === 'github' ? 'desktopPlugins.github' : 'discovery.npmPackage')} dir="ltr" placeholder={pluginSource === 'github' ? 'https://github.com/owner/repository' : '@owner/tora-plugin@1.0.0'} required maxLength={2048}
 							value={sourceInput} disabled={busy} onChange={event => setSourceInput(event.target.value)} />
-						{pluginSource === 'npm' && <select aria-label={t('discovery.packageRegistry')} className="h-9 rounded-lg border bg-background px-2" value={registry} disabled={busy} onChange={event => setRegistry(event.target.value === 'mirror' ? 'mirror' : 'npm')}>
+						{pluginSource === 'npm' && <select aria-label={t('discovery.packageRegistry')} className="h-8 rounded-lg border bg-background px-2" value={registry} disabled={busy} onChange={event => setRegistry(event.target.value === 'mirror' ? 'mirror' : 'npm')}>
 							<option value="npm">{t('discovery.npmOfficial')}</option><option value="mirror">{t('discovery.npmMirror')}</option>
 						</select>}
 						<Button type="submit" className="justify-self-end" disabled={busy || !sourceInput.trim()}>{t(busy ? 'common.loading' : 'desktopPlugins.preview')}</Button>
@@ -561,7 +561,7 @@ export function DesktopPluginSection({ onClose }: { onClose: () => void }) {
 				</Tabs.List>
 				<label className="relative block">
 					<Search aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-					<Input ref={searchRef} type="search" className="h-9 ps-9" aria-label={t('integrations.search')} placeholder={t('integrations.search')}
+					<Input ref={searchRef} type="search" className="h-8 ps-9" aria-label={t('integrations.search')} placeholder={t('integrations.search')}
 						value={search} onChange={event => setSearch(event.target.value)} />
 				</label>
 				{!panel && error && <p role="alert" className="text-sm text-destructive">{error}</p>}

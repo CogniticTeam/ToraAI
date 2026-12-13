@@ -66,6 +66,7 @@ struct MessageMenuAction: Identifiable {
     let title: String
     let symbol: String
     let enabled: Bool
+    var role: ButtonRole? = nil
     let action: () -> Void
     var id: String { title }
 }
@@ -93,7 +94,7 @@ struct MessageLongPressMenu: ViewModifier {
 
     private var menuActions: some View {
         ForEach(actions()) { item in
-            Button(item.title, systemImage: item.symbol, action: item.action)
+            Button(item.title, systemImage: item.symbol, role: item.role, action: item.action)
                 .disabled(!item.enabled)
         }
     }

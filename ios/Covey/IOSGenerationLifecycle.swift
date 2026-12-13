@@ -76,10 +76,10 @@ final class IOSGenerationLifecycle: GenerationLifecycle {
         grace = .invalid
         UIApplication.shared.endBackgroundTask(task)
     }
-    func received(id: UUID, characters: Int) {
+    func received(id: UUID, characters: Int, text: String) {
         guard current == id else { return }
         self.characters = characters
-        liveActivity.received(id: id, characters: characters)
+        liveActivity.received(id: id, characters: characters, text: text)
         guard Date().timeIntervalSince(lastUpdate) >= 1 else { return }; lastUpdate = Date()
         continued?.updateTitle(L10n.text("Covey 正在回答"), subtitle: L10n.text("已接收 \(characters) 个字符"))
         // Unknown output length is genuinely indeterminate, not a fabricated percent.
@@ -89,7 +89,7 @@ final class IOSGenerationLifecycle: GenerationLifecycle {
     func finish(id: UUID, outcome: GenerationOutcome, conversationID: UUID?, text: String) {
         guard current == id else { return }
         let success = outcome == .complete
-        liveActivity.finish(id: id, outcome: outcome, appIsActive: UIApplication.shared.applicationState == .active)
+        liveActivity.finish(id: id, outcome: outcome, text: text, appIsActive: UIApplication.shared.applicationState == .active)
         if success { continued?.progress.totalUnitCount = max(1,continued?.progress.completedUnitCount ?? 0); continued?.progress.completedUnitCount = continued?.progress.totalUnitCount ?? 1 }
         continued?.setTaskCompleted(success: success); continued = nil
         if let scheduledIdentifier {

@@ -20,6 +20,7 @@ import { createWindowIpc } from './window-ipc.js';
 import { createReleaseNotesService, releasePage, releaseVersion } from './release-notes.js';
 
 import { approveCoveyRegion, DEFAULT_TORA_SERVICE, detectCoveyCountry } from './regional-service.js';
+import { checkDesktopVersionPolicy } from './app-version-policy.js';
 import { PASSKEY_SCHEME, parsePasskeyLink, passkeyLinkFromArgv } from './passkey-link.js';
 import { nativePasskeysAvailable, runNativePasskey } from './native-passkeys.js';
 
@@ -109,7 +110,7 @@ const coreRoot = app.isPackaged ? join(process.resourcesPath, 'core') : join(__d
 const { autoUpdater } = electronUpdater;
 let coveyService;
 let desktopStarted = false;
-let startASAPIServer, setDesktopAccessBlocked, acquireUIUpdateLock;
+let startASAPIServer, setDesktopAccessBlocked, acquireUIUpdateLock, configureHistorySync;
 let desktopPlugins, desktopMcpWorkshop, desktopAccessBlockReason, DesktopPluginError;
 let clearBrowserDriver, setBrowserDriver, disconnectCodex;
 let voiceStatus, transcribeSamples;
@@ -224,7 +225,8 @@ ipcMain.on('app:quit', () => app.quit());
 
 // macOS 和 Windows 均由 electron-updater 下载、校验并安装 GitHub Release。
 // macOS 更新元数据不可用时，再通过公开 Release 检测新版并提供官网下载兜底。
-const RELEASES_API_URL = 'https://api.github.com/repos/CogniticTeam/ToraAI/releases/latest';
+// Installers and latest*.yml live on the official site (GitHub Releases are retired).
+const UPDATE_FEED_URL = 'https://cogniticteam.com/downloads/';
 const OFFICIAL_DOWNLOAD_URL = 'https://cogniticteam.com/products/tora/#download';
 const UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 let updaterReady = false;
@@ -342,27 +344,26 @@ function compareVersions(left, right) {
   return 0;
 }
 
+/** Reads the website's update feed directly when electron-updater cannot (for example, a broken download). */
 async function checkMacForUpdateFallback() {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10_000);
   let response;
   try {
-    response = await fetch(RELEASES_API_URL, {
-      headers: { Accept: 'application/vnd.github+json', 'User-Agent': `Covey/${app.getVersion()}` },
-      signal: controller.signal,
+    response = await fetch(UPDATE_FEED_URL + 'latest-mac.yml', {
+      headers: { 'User-Agent': `Covey/${app.getVersion()}` }, cache: 'no-store', signal: controller.signal,
     });
   } finally {
     clearTimeout(timeout);
   }
   if (!response.ok) throw new Error(`更新服务返回 ${response.status}`);
-  const release = await response.json();
-  const version = String(release.tag_name || release.name || '').replace(/^v/i, '');
-  if (release.draft || release.prerelease) return { status: 'up-to-date', currentVersion: app.getVersion() };
+  const feed = await response.text();
+  const version = (/^version:\s*['"]?([^'"\s]+)/m.exec(feed)?.[1] || '').replace(/^v/i, '');
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('更新服务返回的版本号无效');
-  if (!version || compareVersions(version, app.getVersion()) <= 0) {
+  if (compareVersions(version, app.getVersion()) <= 0) {
     return { status: 'up-to-date', currentVersion: app.getVersion() };
   }
-  return { status: 'available', version, url: OFFICIAL_DOWNLOAD_URL, currentVersion: app.getVersion(), releaseInfo: { version, releaseNotes: release.body } };
+  return { status: 'available', version, url: OFFICIAL_DOWNLOAD_URL, currentVersion: app.getVersion(), releaseInfo: { version } };
 }
 
 function setupUpdater() {
@@ -402,6 +403,25 @@ async function checkDesktopForUpdate() {
   return { status: 'downloading', version: result.updateInfo?.version || '' };
 }
 
+// Server rule (forced update): the website has no update feed, so the server names the version that
+// must be installed. Blocks with a download-from-website screen; any failure blocks nothing.
+async function checkServerVersionPolicy() {
+  const result = await checkDesktopVersionPolicy({
+    installed: app.getVersion(),
+    fetcher: (url, init) => net.fetch(url, { ...init, bypassCustomProtocolHandlers: true }),
+  });
+  lastPolicyCheck = Date.now();
+  if (result.status === 'required') {
+    if (requiredUpdate?.status !== 'manual' || requiredUpdate.version !== result.version || requiredUpdate.message !== result.message) {
+      publishRequiredUpdate({ version: result.version, status: 'manual', platform: process.platform, message: result.message, percent: 0, releaseNotes: null });
+    }
+    return { status: 'available', version: result.version, url: OFFICIAL_DOWNLOAD_URL, currentVersion: app.getVersion() };
+  }
+  if (result.status === 'current' && requiredUpdate?.status === 'manual') clearRequiredUpdate();
+  return null;
+}
+let lastPolicyCheck = 0;
+
 async function checkForUpdates() {
   if (!app.isPackaged) return { status: 'development' };
   if (requiredUpdate && ['downloading', 'ready'].includes(requiredUpdate.status)) {
@@ -410,6 +430,8 @@ async function checkForUpdates() {
   if (updateCheckPromise) return updateCheckPromise;
   updateCheckPromise = (async () => {
     try {
+      const policy = await checkServerVersionPolicy();
+      if (policy) return policy;
       if (['darwin', 'win32'].includes(process.platform)) return await checkDesktopForUpdate();
       return { status: 'unavailable' };
     } catch (error) {
@@ -435,10 +457,14 @@ async function checkForUpdates() {
 }
 
 function scheduleUpdateChecks() {
-  if (!app.isPackaged || process.platform === 'linux' || updateChecksScheduled) return;
+  if (!app.isPackaged || updateChecksScheduled) return;
   updateChecksScheduled = true;
   void checkForUpdates();
   setInterval(() => { void checkForUpdates(); }, UPDATE_INTERVAL_MS).unref();
+  // Like iOS returning to the foreground: re-check the server rule when Covey is brought back.
+  app.on('browser-window-focus', () => {
+    if (Date.now() - lastPolicyCheck > 10 * 60 * 1000) void checkForUpdates();
+  });
 }
 
 ipcMain.handle('updates:check', async event => {
@@ -693,6 +719,20 @@ async function createWindow() {
     } catch { return { status: 'unavailable' }; /* 断网不覆盖已确认的限制状态。 */ }
   }
   windowIpc.handle('account:refresh', refreshAccountAccess);
+  // Chat-history sync talks to the account service with the signed-in token; the sync key and the
+  // device key are kept with safeStorage like the token. Without OS encryption they stay readable
+  // only to this user account's files (mode 0600).
+  configureHistorySync?.({
+    account: (path, init = {}) => {
+      const token = getSecure('token');
+      if (!token) return Promise.reject(Object.assign(new Error('请先登录 Covey'), { code: 'signed_out' }));
+      return net.fetch(coveyService.origin + path, { ...init, redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(30000), headers: { ...init.headers, authorization: `Bearer ${token}` } });
+    },
+    ...(safeStorage.isEncryptionAvailable() ? {
+      protect: text => 'safe:' + safeStorage.encryptString(text).toString('base64'),
+      unprotect: text => text.startsWith('safe:') ? safeStorage.decryptString(Buffer.from(text.slice(5), 'base64')) : text,
+    } : {}),
+  });
   void refreshAccountAccess();
   const KEYS = ['token', 'email', 'username'];
   for (const k of KEYS) {
@@ -1033,7 +1073,7 @@ if (gotLock) {
       import(pathToFileURL(join(coreRoot, 'src', 'tools', 'mcp-http.js')).href),
       import(pathToFileURL(join(coreRoot, 'src', 'tools', 'mcp-workshop.js')).href),
     ]);
-    ({ startASAPIServer, setDesktopAccessBlocked, acquireUIUpdateLock, accessBlockReason: desktopAccessBlockReason } = asapi);
+    ({ startASAPIServer, setDesktopAccessBlocked, acquireUIUpdateLock, configureHistorySync, accessBlockReason: desktopAccessBlockReason } = asapi);
     ({ DesktopPluginError } = pluginRuntime);
     desktopPlugins = pluginRuntime.createDesktopPluginRegistry({ fetcher: (url, init) => net.fetch(url, init) });
     desktopMcpWorkshop = mcpWorkshop;
