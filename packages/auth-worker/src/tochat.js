@@ -138,7 +138,7 @@ export async function handleToChat(request,env,ctx,user,{deepSeekOnly=false,mobi
     if(!deepSeekOnly&&input.model==='deepseek-flash'&&!titleQuota.subscription&&humanState.required&&!humanState.verified)return json(verificationRequired(),403);
     const selected=modelConfig(input.model,models);
     const candidate=modelConfig('gemini-3.8-flash',models);
-    const fast=!deepSeekOnly&&selected.url.startsWith('https://shuliuyun.com/')&&env.SHULIUYUN_API_KEY&&candidate?.enabled&&candidate.channel?.enabled&&!candidate.channel.deleted&&new URL(candidate.url).origin===new URL(selected.url).origin&&modelAccessAllowed(candidate.id,titleQuota,candidate.minimumPlan)?candidate:selected;
+    const fast=!deepSeekOnly&&selected.url.startsWith('https://shuliuyun.com/')&&candidate?.enabled&&(!!candidate.channel?.keyCipher||!!env[candidate.secret])&&candidate.channel?.enabled&&!candidate.channel.deleted&&new URL(candidate.url).origin===new URL(selected.url).origin&&modelAccessAllowed(candidate.id,titleQuota,candidate.minimumPlan)?candidate:selected;
     const namingInput={...input,model:fast.id};
     let namingKey;try{namingKey=await channelApiKey(env,fast.channel);}catch{return fail('标题服务暂不可用',503);}
     const result=await generateOfficialTitle({...env,OFFICIAL_REQUEST_KEY:namingKey},namingInput,{...fast,secret:'OFFICIAL_REQUEST_KEY'});return json(result.data,result.status);

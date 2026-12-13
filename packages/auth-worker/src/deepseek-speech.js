@@ -1,4 +1,5 @@
 import {authLimit,authJSON} from './auth-security.js';
+import {officialSecret} from './official-model-catalog.js';
 
 const failure=(detail,status)=>authJSON({detail},status);
 async function boundedBody(source, maximum) {
@@ -17,7 +18,9 @@ export async function handleDeepSeekSpeech(request,env,user) {
   if(request.method!=='POST')return failure('Method Not Allowed',405);
   const asr=new URL(request.url).pathname==='/tochat/audio/transcriptions';
   if(!asr&&new URL(request.url).pathname!=='/tochat/audio/speech')return failure('Not Found',404);
-  if(!env.DEEPSEEK_API_KEY)return failure('DeepSeek 语音服务暂未配置',503);
+  // Same key as the DeepSeek channel in /admin, so a rotated key applies here too (env only as fallback).
+  let apiKey;try{apiKey=await officialSecret(env,'DEEPSEEK_API_KEY');}catch{return failure('DeepSeek 语音服务暂不可用，请稍后重试',503);}
+  if(!apiKey)return failure('DeepSeek 语音服务暂未配置',503);
   if(!await authLimit(env.DB,`deepseek-speech:${asr?'asr':'tts'}:${user.id}`,asr?60:30))return failure('语音请求过于频繁，请稍后重试',429);
   let body;
   try {
@@ -37,7 +40,7 @@ export async function handleDeepSeekSpeech(request,env,user) {
     }
   }catch(error){return failure(error.message==='TOO_LARGE'?'语音请求过大':'语音请求格式无效',error.message==='TOO_LARGE'?413:400);}
   let upstream;
-  try{upstream=await fetch(`https://api.deepseek.com/v1/tools/${asr?'asr':'tts'}`,{method:'POST',redirect:'manual',headers:{authorization:`Bearer ${env.DEEPSEEK_API_KEY}`,...(!asr?{'content-type':'application/json'}:{})},body,signal:AbortSignal.any([request.signal,AbortSignal.timeout(190000)])});}
+  try{upstream=await fetch(`https://api.deepseek.com/v1/tools/${asr?'asr':'tts'}`,{method:'POST',redirect:'manual',headers:{authorization:`Bearer ${apiKey}`,...(!asr?{'content-type':'application/json'}:{})},body,signal:AbortSignal.any([request.signal,AbortSignal.timeout(190000)])});}
   catch{return failure('DeepSeek 语音连接中断，请重试',502);}
   if(!upstream.ok){
     // An upstream key failure must never invalidate the user's Covey session or reveal the key.

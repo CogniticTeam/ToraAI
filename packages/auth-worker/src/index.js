@@ -66,6 +66,7 @@ import { querySponsorPage, SponsorQueryFailure } from './sponsors.js';
 import { handlePublicToChat } from './tochat.js';
 import {ensureEnforcement,readEnforcement,gateOfficialRequest,handleUserEnforcement,handleAdminEnforcement} from './enforcement.js';
 import { ensureMobileModelAccess, handleMobileOfficialModels } from './mobile-official-models.js';
+import {handleAdminModels} from './official-model-catalog.js';
 import subscriptionSchemaSql from '../migrations/0003_subscriptions.sql';
 import quotaResetSchemaSql from '../migrations/0004_quota_resets.sql';
 import removeNewUserResetCardsSql from '../migrations/0007_remove_new_user_reset_cards.sql';
@@ -487,6 +488,8 @@ async function handle(request, env, ctx) {
       if(['/admin/mobile/policy','/admin/mobile/reports','/admin/mobile/reopen'].includes(p))return handleAdminMobile(request,env);
       if (p === '/admin/feedback' && method === 'GET') return handleAdminReplyFeedback(request, env);
       if(p.startsWith('/admin/enforcement'))return handleAdminEnforcement(request,env);
+      // Channel API keys only (rotate / roll back) plus the read-only catalog; model editing stays retired since v1.1.3.
+      if((p==='/admin/official-models'&&method==='GET')||p==='/admin/model-channels'||p.startsWith('/admin/model-channels/'))return handleAdminModels(request,env);
       if (p === '/admin/presence' && method === 'GET') {
         const hub = env.ACCOUNT_EVENTS.get(env.ACCOUNT_EVENTS.idFromName('accounts'));
         const response = await hub.fetch('https://internal/presence');

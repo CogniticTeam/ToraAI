@@ -1,6 +1,7 @@
 import { authError, authJSON, authLimit, digest, randomToken, readAuthBody } from './auth-security.js';
 import { gateOfficialRequest } from './enforcement.js';
 import { handleToChat } from './tochat.js';
+import { channelApiKey, secretChannel } from './official-model-catalog.js';
 
 const modelBase = '/mobile/official-models';
 const standardEfforts = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -23,6 +24,20 @@ const global = [
   definition('gpt-6.1-terra', 'GPT-6.1 Terra', { efforts: ['none', ...standardEfforts] }),
   definition('gpt-6-luna', 'GPT-6 Luna'),
 ];
+// Keys follow the /admin channel that owns each secret (DeepSeek channel, or a channel with id
+// tora_ios_openai_api_key), so rotating it there applies to iOS too; the env variable is the fallback.
+async function withRotatedKeys(env, list) {
+  const owners = new Map();
+  for (const secret of new Set(list.map(model => model.secret))) owners.set(secret, await secretChannel(env, secret));
+  return list.map(model => {
+    const owner = owners.get(model.secret);
+    return { ...model, channel: owner ? { ...owner, enabled: true, deleted: undefined } : model.channel };
+  });
+}
+async function keyAvailable(env, model) {
+  try { if (await channelApiKey(env, model.channel)) return true; } catch { return false; }
+  return !!env[model.secret];
+}
 const opaque = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
 export async function ensureMobileModelAccess(db) {
@@ -60,10 +75,14 @@ export async function handleMobileOfficialModels(request, env, ctx, user) {
   if (user.banned) return authError('account_unavailable', '此账号目前不可用。', 403);
   const edition = await mobileEdition(request, env);
   if (!edition) return authError('mobile_region_unavailable', '此版本无法访问官方模型。', 403);
-  const models = Object.fromEntries((edition === 'china' ? china : global).map(model => [model.id, model]));
+  const listed = edition === 'china' ? china : global;
   const path = new URL(request.url).pathname;
+  const needsKeys = (path === modelBase && request.method === 'GET') || path === modelBase + '/chat/completions';
+  const models = Object.fromEntries((needsKeys ? await withRotatedKeys(env, listed) : listed).map(model => [model.id, model]));
   if (path === modelBase && request.method === 'GET') {
-    return authJSON({ models: Object.values(models).filter(model => env.MOBILE_APP_ATTEST && env[model.secret]).map(model => ({
+    const available = [];
+    for (const model of Object.values(models)) if (env.MOBILE_APP_ATTEST && await keyAvailable(env, model)) available.push(model);
+    return authJSON({ models: available.map(model => ({
       id: model.id, name: model.name, efforts: model.efforts, input_modalities: model.inputModalities,
       allowed: true, enabled: true, modes: model.modes,
     })) });

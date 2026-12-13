@@ -92,12 +92,64 @@ export async function readOfficialCatalog(env){
  return withoutRetiredProviders({...doc,revision:row.revision});
 }
 export function resolvedModels(catalog){return Object.fromEntries(withoutRetiredProviders(catalog).models.filter(model=>!model.deleted).map(model=>{const channel=catalog.channels.find(item=>item.id===model.channelId);return [model.id,{...model,channel,url:channel?.url,protocol:channel?.protocol,adapter:channel?.adapter,secret:channel?.secretRef,thinking:model.thinking==='default'?undefined:{type:model.thinking},inputModalities:model.inputModalities}];}));}
-export function adminCatalog(catalog,env){return {revision:catalog.revision,models:catalog.models.map(model=>({...model})),channels:catalog.channels.map(({keyCipher,secretRef,...channel})=>({...channel,keySet:!!keyCipher||!!env[secretRef],managedSecret:!!secretRef})),encryptionReady:!!env.MODEL_CATALOG_ENCRYPTION_KEY};}
+export function adminCatalog(catalog,env){return {revision:catalog.revision,models:catalog.models.map(model=>({...model})),channels:catalog.channels.map(({keyCipher,secretRef,previousKey,...channel})=>({...channel,keySet:!!keyCipher||!!env[secretRef],managedSecret:!!secretRef,previousKeySet:!!previousKey,...(previousKey?{previousKeySavedAt:previousKey.savedAt}:{})})),encryptionReady:!!env.MODEL_CATALOG_ENCRYPTION_KEY};}
+const deepSeekHost=url=>{try{const parsed=new URL(url);return parsed.protocol==='https:'&&parsed.hostname==='api.deepseek.com'&&(!parsed.port||parsed.port==='443');}catch{return false;}};
+/**
+ * Channel that owns a built-in server secret, so admin key rotation reaches every feature using it.
+ * DEEPSEEK_API_KEY follows the channel serving deepseek-flash (when it still points at api.deepseek.com);
+ * any other name uses the preset channel whose id is the lower-cased variable name. Deleted channels are ignored.
+ */
+export async function secretChannel(env,secretName){
+ let catalog;try{catalog=await readOfficialCatalog(env);}catch{return null;}
+ const live=channel=>channel&&!channel.deleted;
+ if(secretName==='DEEPSEEK_API_KEY'){const channel=resolvedModels(catalog)['deepseek-flash']?.channel;if(live(channel)&&deepSeekHost(channel.url))return channel;}
+ const channel=catalog.channels.find(item=>item.id===secretName.toLowerCase());
+ return live(channel)?channel:null;
+}
+/**
+ * Resolve a built-in secret. Order: 1) key stored on the owning catalog channel (encrypted, set in /admin);
+ * 2) that channel's preset environment variable; 3) env[secretName] when no channel owns it or the catalog is unreadable.
+ * A stored key that cannot be decrypted throws (503) instead of silently using the old environment key.
+ */
+export async function officialSecret(env,secretName){
+ const channel=await secretChannel(env,secretName);
+ if(channel){const key=await channelApiKey(env,channel);if(key)return key;}
+ return env[secretName]||'';
+}
+const currentKey=channel=>channel?.keyCipher?{keyCipher:channel.keyCipher}:channel?.secretRef?{secretRef:channel.secretRef}:null;
+async function writeCatalog(env,catalog,action,target,detail){
+ const revision=catalog.revision+1,writeId=crypto.randomUUID(),now=Date.now();
+ const results=await env.DB.batch([
+  env.DB.prepare('UPDATE official_model_catalog SET document=?,revision=?,write_id=?,updated_at=? WHERE id=1 AND revision=?').bind(JSON.stringify({models:catalog.models,channels:catalog.channels}),revision,writeId,now,catalog.revision),
+  env.DB.prepare('INSERT INTO official_catalog_audit(id,revision,action,target,detail,created_at) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM official_model_catalog WHERE id=1 AND write_id=?)').bind(writeId,revision,action,target,JSON.stringify(detail),now,writeId),
+ ]);
+ if(results[0]?.meta?.changes!==1)throw error('配置已更新，请刷新后重试',409);
+ return revision;
+}
+/** Swap a channel's current key with the single saved previous key. Calling it again undoes the rollback. */
+async function rollbackChannelKey(request,env,catalog,id){
+ if(request.method!=='POST')return json({detail:'方法不允许'},405);
+ const raw=await request.text();if(raw.length>4096)throw error('请求过大',413);
+ const body=JSON.parse(raw||'{}');if(!Number.isSafeInteger(body.revision)||body.revision!==catalog.revision)throw error('配置已被其他管理员修改，请刷新后重试',409);
+ const index=catalog.channels.findIndex(item=>item.id===id),previous=catalog.channels[index];
+ if(index<0||previous.deleted)throw error('配置不存在',404);
+ const saved=previous.previousKey;if(!saved||(!saved.keyCipher&&!saved.secretRef))throw error('没有可回滚的上一个密钥',409);
+ // Never send a saved key to a different endpoint than the one it was saved for.
+ if(saved.url!==previous.url)throw error('上一个密钥属于不同的 API 地址，不能回滚；请重新填写密钥',409);
+ const {keyCipher:_k,secretRef:_s,previousKey:_p,...rest}=previous,current=currentKey(previous);
+ const next={...rest,...(saved.keyCipher?{keyCipher:saved.keyCipher}:{secretRef:saved.secretRef}),...(current?{previousKey:{...current,url:previous.url,savedAt:Date.now()}}:{})};
+ if(next.keyCipher)await channelApiKey(env,{...next,id});
+ catalog.channels[index]=next;
+ const revision=await writeCatalog(env,catalog,'channels:rollback-key',id,{id,name:next.name,url:next.url,enabled:next.enabled,apiKeyRolledBack:true});
+ return json(adminCatalog({...catalog,revision},env));
+}
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json','cache-control':'no-store','access-control-allow-origin':'*'}});
 export async function handleAdminModels(request,env){
  try{
   const catalog=await readOfficialCatalog(env),path=new URL(request.url).pathname;
   if(path==='/admin/official-models'&&request.method==='GET')return json(adminCatalog(catalog,env));
+  const rollback=path.match(/^\/admin\/model-channels\/([a-zA-Z0-9._-]{1,120})\/rollback-key$/);
+  if(rollback)return await rollbackChannelKey(request,env,catalog,rollback[1]);
   const match=path.match(/^\/admin\/(official-models|model-channels)(?:\/([a-zA-Z0-9._-]{1,120}))?$/);
   if(!match)return json({detail:'接口不存在'},404);
   if(!['POST','PATCH','DELETE'].includes(request.method))return json({detail:'方法不允许'},405);
@@ -114,22 +166,18 @@ export async function handleAdminModels(request,env){
   }else if(kind==='models'){
    next=validateModel({...previous,...body,id},catalog.channels.filter(channel=>!channel.deleted));
   }else{
-   next={...validateChannel({...previous,...body,id}),...(previous?.secretRef?{secretRef:previous.secretRef}:{}),...(previous?.keyCipher?{keyCipher:previous.keyCipher}:{})};
+   next={...validateChannel({...previous,...body,id}),...(previous?.secretRef?{secretRef:previous.secretRef}:{}),...(previous?.keyCipher?{keyCipher:previous.keyCipher}:{}),...(previous?.previousKey?{previousKey:previous.previousKey}:{})};
    if(body.apiKey!==undefined&&typeof body.apiKey!=='string')throw error('API Key 无效');
-   if(body.apiKey?.trim()){if(body.apiKey.length>4096||/[\r\n\x00]/.test(body.apiKey))throw error('API Key 无效');next.keyCipher=await encryptApiKey(env,id,body.apiKey.trim());delete next.secretRef;}
+   if(body.apiKey?.trim()){if(body.apiKey.length>4096||/[\r\n\x00]/.test(body.apiKey))throw error('API Key 无效');next.keyCipher=await encryptApiKey(env,id,body.apiKey.trim());delete next.secretRef;const prior=currentKey(previous);if(prior)next.previousKey={...prior,url:previous.url,savedAt:Date.now()};}
    if(!next.secretRef&&!next.keyCipher)throw error('新渠道需要 API Key');
    if(next.secretRef&&next.url!==previous.url&&!body.apiKey?.trim())throw error('更换预置渠道地址需要同时提供新 API Key');
    for(const model of catalog.models.filter(model=>!model.deleted&&model.channelId===id))validateModel(model,[next]);
   }
   if(create)items.push(next);else items[index]=next;
   if(items.length>200)throw error('最多支持 200 项配置');
-  const revision=catalog.revision+1,writeId=crypto.randomUUID(),now=Date.now(),action=`${kind}:${request.method.toLowerCase()}`;
+  const action=`${kind}:${request.method.toLowerCase()}`;
   const safeDetails=kind==='models'?next:{id:next.id,name:next.name,url:next.url,protocol:next.protocol,adapter:next.adapter,enabled:next.enabled,deleted:next.deleted,apiKeyChanged:!!body.apiKey?.trim()};
-  const results=await env.DB.batch([
-   env.DB.prepare('UPDATE official_model_catalog SET document=?,revision=?,write_id=?,updated_at=? WHERE id=1 AND revision=?').bind(JSON.stringify({models:catalog.models,channels:catalog.channels}),revision,writeId,now,catalog.revision),
-   env.DB.prepare('INSERT INTO official_catalog_audit(id,revision,action,target,detail,created_at) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM official_model_catalog WHERE id=1 AND write_id=?)').bind(writeId,revision,action,id,JSON.stringify(safeDetails),now,writeId),
-  ]);
-  if(results[0]?.meta?.changes!==1)throw error('配置已更新，请刷新后重试',409);
+  const revision=await writeCatalog(env,catalog,action,id,safeDetails);
   return json(adminCatalog({...catalog,revision},env));
  }catch(e){return json({detail:e instanceof SyntaxError?'配置 JSON 无效':e.message},e.status||400);}
 }
